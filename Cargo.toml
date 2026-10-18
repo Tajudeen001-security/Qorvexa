@@ -3,7 +3,6 @@ name = "qorvexa"
 version = "0.1.0"
 edition = "2021"
 description = "Early compiler foundation for the Qorvexa programming language"
-license = "UNLICENSED"
 readme = "README.md"
 
 [[bin]]
