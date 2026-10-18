@@ -56,11 +56,28 @@ pub fn validate(code: &[Instruction]) -> Result<(), ValidationError> {
         message: message.to_string(),
     };
     let mut labels = HashSet::new();
+    let mut label_positions = std::collections::HashMap::new();
     for (index, instruction) in code.iter().enumerate() {
         if let Instruction::Label(label) = instruction {
             if !labels.insert(*label) {
                 return Err(fail(index, &format!("duplicate label L{label}")));
             }
+            label_positions.insert(*label, index);
+        }
+    }
+
+    // Track which function body each instruction belongs to. A jump must never
+    // cross the top-level/function boundary or jump into a function declaration.
+    let mut regions: Vec<Option<usize>> = vec![None; code.len()];
+    let mut active_function: Option<usize> = None;
+    for (index, instruction) in code.iter().enumerate() {
+        match instruction {
+            Instruction::Function(_, _) => active_function = Some(index),
+            Instruction::EndFunction => {
+                regions[index] = active_function;
+                active_function = None;
+            }
+            _ => regions[index] = active_function,
         }
     }
     for (index, instruction) in code.iter().enumerate() {
@@ -69,8 +86,14 @@ pub fn validate(code: &[Instruction]) -> Result<(), ValidationError> {
             _ => None,
         };
         if let Some(label) = target {
-            if !labels.contains(&label) {
+            let Some(&target_index) = label_positions.get(&label) else {
                 return Err(fail(index, &format!("jump targets missing label L{label}")));
+            };
+            if matches!(code[target_index], Instruction::Function(_, _) | Instruction::EndFunction) {
+                return Err(fail(index, &format!("jump target L{label} is a function boundary")));
+            }
+            if regions[index] != regions[target_index] {
+                return Err(fail(index, &format!("jump to L{label} crosses a function boundary")));
             }
         }
     }
@@ -256,6 +279,49 @@ mod tests {
     fn validator_rejects_scope_underflow() {
         let error = validate(&[Instruction::ExitScope]).unwrap_err();
         assert!(error.message.contains("without matching ENTER_SCOPE"));
+    }
+
+    #[test]
+    fn validator_rejects_jump_from_top_level_into_function() {
+        let code = [
+            Instruction::Jump(1),
+            Instruction::Function("f".into(), vec![]),
+            Instruction::Label(1),
+            Instruction::Null,
+            Instruction::Return,
+            Instruction::EndFunction,
+        ];
+        let error = validate(&code).unwrap_err();
+        assert!(error.message.contains("function boundary"));
+    }
+
+    #[test]
+    fn validator_rejects_jump_from_function_to_top_level() {
+        let code = [
+            Instruction::Function("f".into(), vec![]),
+            Instruction::Jump(9),
+            Instruction::Null,
+            Instruction::Return,
+            Instruction::EndFunction,
+            Instruction::Label(9),
+            Instruction::Null,
+        ];
+        let error = validate(&code).unwrap_err();
+        assert!(error.message.contains("function boundary"));
+    }
+
+    #[test]
+    fn validator_rejects_jump_directly_to_function_boundary() {
+        let code = [
+            Instruction::Jump(4),
+            Instruction::Function("f".into(), vec![]),
+            Instruction::Null,
+            Instruction::Return,
+            Instruction::EndFunction,
+            Instruction::Label(4),
+        ];
+        let error = validate(&code).unwrap_err();
+        assert!(error.message.contains("function boundary"));
     }
 
     #[test]
