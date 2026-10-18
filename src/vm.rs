@@ -50,6 +50,7 @@ impl Vm {
     pub fn run(&mut self, code: &[Instruction]) -> Result<Vec<String>, VmError> {
         validate(code).map_err(|e| VmError { instruction: e.instruction, message: e.message })?;
         self.output.clear();
+        self.scopes = vec![HashMap::new()];
         self.steps = 0;
         self.call_depth = 0;
         self.functions.clear();
@@ -176,12 +177,13 @@ impl Vm {
                     }
                     arguments.reverse();
                     self.call_depth += 1;
+                    let scope_base = self.scopes.len();
                     self.scopes.push(HashMap::new());
                     for (parameter, value) in function.parameters.iter().zip(arguments) {
                         self.scopes.last_mut().unwrap().insert(parameter.clone(), (value, false));
                     }
                     let result = self.execute_range(code, function.start, function.end, depth + 1);
-                    self.scopes.pop();
+                    self.scopes.truncate(scope_base);
                     self.call_depth -= 1;
                     match result? {
                         Flow::Continue => stack.push(Value::Null),
@@ -341,6 +343,11 @@ mod tests {
     #[test]
     fn executes_function_calls() {
         assert_eq!(run_source("fn add(a, b) { return a + b } print(add(8, 5))").unwrap(), vec!["13"]);
+    }
+
+    #[test]
+    fn restores_scopes_when_returning_from_nested_block() {
+        assert_eq!(run_source("fn value() { { return 9 } } print(value()); print(2)").unwrap(), vec!["9", "2"]);
     }
 
     #[test]
