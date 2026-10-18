@@ -7,6 +7,7 @@ pub enum Expr {
     String(String),
     Boolean(bool),
     Variable(String),
+    Assign { name: String, value: Box<Expr> },
     Unary { operator: TokenKind, right: Box<Expr> },
     Binary { left: Box<Expr>, operator: TokenKind, right: Box<Expr> },
     Grouping(Box<Expr>),
@@ -144,7 +145,24 @@ impl Parser {
         Ok(statements)
     }
 
-    fn expression(&mut self) -> Result<Expr, ParseError> { self.equality() }
+    fn expression(&mut self) -> Result<Expr, ParseError> { self.assignment() }
+
+    fn assignment(&mut self) -> Result<Expr, ParseError> {
+        let expr = self.equality()?;
+        if self.matches(&[TokenKind::Equal]) {
+            let equals = self.previous().clone();
+            let value = self.assignment()?;
+            if let Expr::Variable(name) = expr {
+                return Ok(Expr::Assign { name, value: Box::new(value) });
+            }
+            return Err(ParseError {
+                message: "invalid assignment target; assign to a variable name".into(),
+                line: equals.line,
+                column: equals.column,
+            });
+        }
+        Ok(expr)
+    }
 
     fn equality(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.comparison()?;
