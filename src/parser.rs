@@ -328,6 +328,23 @@ mod tests {
             "multiplication should bind more tightly than addition");
     }
 
+
+    #[test]
+    fn parses_right_associative_assignment() {
+        let statements = parse("mut a = 0; mut b = 0; a = b = 4").unwrap();
+        let Stmt::Expression(Expr::Assign { name, value }) = &statements[2] else {
+            panic!("expected assignment expression");
+        };
+        assert_eq!(name, "a");
+        assert!(matches!(value.as_ref(), Expr::Assign { name, .. } if name == "b"));
+    }
+
+    #[test]
+    fn rejects_non_variable_assignment_target() {
+        let error = parse("(a + b) = 4").unwrap_err();
+        assert!(error.message.contains("invalid assignment target"));
+    }
+
     #[test]
     fn parses_function_parameters_and_body() {
         let statements = parse("fn sum(a, b) { return a + b }").unwrap();
