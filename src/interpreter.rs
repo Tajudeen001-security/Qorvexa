@@ -353,6 +353,19 @@ mod tests {
         assert!(execute("print(8 / 0)").unwrap_err().contains("division by zero"));
     }
 
+
+    #[test]
+    fn reports_integer_overflow() {
+        let error = execute("print(9223372036854775807 + 1)").unwrap_err();
+        assert!(error.contains("integer overflow"));
+    }
+
+    #[test]
+    fn reports_immutable_parameter_assignment() {
+        let error = execute("fn update(value) { value = 2 } update(1)").unwrap_err();
+        assert!(error.contains("immutable variable"));
+    }
+
     #[test]
     fn executes_mutable_assignment_and_loop() {
         let source = "mut n = 0; while (n < 3) { print(n); n = n + 1; }";
