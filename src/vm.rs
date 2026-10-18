@@ -1,0 +1,356 @@
+use crate::ir::{validate, Instruction};
+use crate::interpreter::Value;
+use crate::lexer::TokenKind;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VmError {
+    pub instruction: usize,
+    pub message: String,
+}
+
+#[derive(Clone)]
+struct FunctionInfo {
+    parameters: Vec<String>,
+    start: usize,
+    end: usize,
+}
+
+enum Flow {
+    Continue,
+    Return(Value),
+}
+
+/// Executes validated Qorvexa IR. This is a first bytecode engine, not native code.
+pub struct Vm {
+    scopes: Vec<HashMap<String, (Value, bool)>>,
+    functions: HashMap<String, FunctionInfo>,
+    labels: HashMap<usize, usize>,
+    output: Vec<String>,
+    steps: usize,
+    max_steps: usize,
+    call_depth: usize,
+    max_call_depth: usize,
+}
+
+impl Vm {
+    pub fn new() -> Self {
+        Self {
+            scopes: vec![HashMap::new()],
+            functions: HashMap::new(),
+            labels: HashMap::new(),
+            output: Vec::new(),
+            steps: 0,
+            max_steps: 1_000_000,
+            call_depth: 0,
+            max_call_depth: 128,
+        }
+    }
+
+    pub fn run(&mut self, code: &[Instruction]) -> Result<Vec<String>, VmError> {
+        validate(code).map_err(|e| VmError { instruction: e.instruction, message: e.message })?;
+        self.output.clear();
+        self.steps = 0;
+        self.call_depth = 0;
+        self.functions.clear();
+        self.labels.clear();
+        for (index, instruction) in code.iter().enumerate() {
+            if let Instruction::Label(label) = instruction {
+                self.labels.insert(*label, index);
+            }
+        }
+        self.register_functions(code)?;
+        match self.execute_range(code, 0, code.len(), 0)? {
+            Flow::Continue => Ok(self.output.clone()),
+            Flow::Return(_) => Err(self.error(0, "RETURN escaped top-level execution")),
+        }
+    }
+
+    fn register_functions(&mut self, code: &[Instruction]) -> Result<(), VmError> {
+        let mut index = 0;
+        while index < code.len() {
+            if let Instruction::Function(name, parameters) = &code[index] {
+                let mut end = index + 1;
+                while end < code.len() && !matches!(code[end], Instruction::EndFunction) {
+                    end += 1;
+                }
+                if end == code.len() {
+                    return Err(self.error(index, "function is missing END_FUNCTION"));
+                }
+                if self.functions.contains_key(name) {
+                    return Err(self.error(index, &format!("function '{name}' is already declared")));
+                }
+                self.functions.insert(name.clone(), FunctionInfo {
+                    parameters: parameters.clone(),
+                    start: index + 1,
+                    end,
+                });
+                index = end;
+            }
+            index += 1;
+        }
+        Ok(())
+    }
+
+    fn execute_range(&mut self, code: &[Instruction], start: usize, end: usize, depth: usize) -> Result<Flow, VmError> {
+        let mut stack: Vec<Value> = Vec::new();
+        let mut pc = start;
+        while pc < end {
+            self.steps += 1;
+            if self.steps > self.max_steps {
+                return Err(self.error(pc, "execution step limit exceeded"));
+            }
+            let instruction = &code[pc];
+            match instruction {
+                Instruction::Int(v) => stack.push(Value::Integer(*v)),
+                Instruction::Decimal(v) => stack.push(Value::Decimal(*v)),
+                Instruction::Text(v) => stack.push(Value::String(v.clone())),
+                Instruction::Bool(v) => stack.push(Value::Boolean(*v)),
+                Instruction::Null => stack.push(Value::Null),
+                Instruction::Load(name) => stack.push(self.lookup(name).map_err(|m| self.error(pc, &m))?),
+                Instruction::Declare(name, mutable) => {
+                    let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    let scope = self.scopes.last_mut().expect("VM always has a scope");
+                    if scope.contains_key(name) {
+                        return Err(self.error(pc, &format!("'{name}' is already declared in this scope")));
+                    }
+                    scope.insert(name.clone(), (value, *mutable));
+                }
+                Instruction::Store(name) => {
+                    let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    self.assign(name, value).map_err(|m| self.error(pc, &m))?;
+                }
+                Instruction::Dup => {
+                    let value = stack.last().cloned().ok_or_else(|| self.error(pc, "DUP requires a stack value"))?;
+                    stack.push(value);
+                }
+                Instruction::Unary(operator) => {
+                    let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    stack.push(unary(value, operator).map_err(|m| self.error(pc, &m))?);
+                }
+                Instruction::Binary(operator) => {
+                    let right = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    let left = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    stack.push(binary(left, operator, right).map_err(|m| self.error(pc, &m))?);
+                }
+                Instruction::Print => {
+                    let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    self.output.push(value.to_string());
+                }
+                Instruction::Pop => { pop(&mut stack).map_err(|m| self.error(pc, &m))?; }
+                Instruction::Label(_) => {}
+                Instruction::Jump(label) => {
+                    pc = *self.labels.get(label).ok_or_else(|| self.error(pc, "unknown jump label"))?;
+                    continue;
+                }
+                Instruction::JumpIfFalse(label) => {
+                    let condition = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    if !truthy(&condition) {
+                        pc = *self.labels.get(label).ok_or_else(|| self.error(pc, "unknown jump label"))?;
+                        continue;
+                    }
+                }
+                Instruction::Function(_, _) | Instruction::EndFunction => {
+                    // Function bodies are registered separately and never fall through at top level.
+                    if depth == 0 {
+                        if let Instruction::Function(_, _) = instruction {
+                            let info = self.functions.values().find(|f| f.start == pc + 1)
+                                .ok_or_else(|| self.error(pc, "function metadata missing"))?;
+                            pc = info.end;
+                        }
+                    } else {
+                        return Err(self.error(pc, "unexpected function boundary inside execution range"));
+                    }
+                }
+                Instruction::Call(name, argument_count) => {
+                    let function = self.functions.get(name).cloned()
+                        .ok_or_else(|| self.error(pc, &format!("undefined function '{name}'")))?;
+                    if function.parameters.len() != *argument_count {
+                        return Err(self.error(pc, &format!("function '{name}' expects {} arguments but got {argument_count}", function.parameters.len())));
+                    }
+                    if self.call_depth >= self.max_call_depth {
+                        return Err(self.error(pc, "maximum function call depth exceeded"));
+                    }
+                    let mut arguments = Vec::with_capacity(*argument_count);
+                    for _ in 0..*argument_count {
+                        arguments.push(pop(&mut stack).map_err(|m| self.error(pc, &m))?);
+                    }
+                    arguments.reverse();
+                    self.call_depth += 1;
+                    self.scopes.push(HashMap::new());
+                    for (parameter, value) in function.parameters.iter().zip(arguments) {
+                        self.scopes.last_mut().unwrap().insert(parameter.clone(), (value, false));
+                    }
+                    let result = self.execute_range(code, function.start, function.end, depth + 1);
+                    self.scopes.pop();
+                    self.call_depth -= 1;
+                    match result? {
+                        Flow::Continue => stack.push(Value::Null),
+                        Flow::Return(value) => stack.push(value),
+                    }
+                }
+                Instruction::Return => {
+                    let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    return Ok(Flow::Return(value));
+                }
+                Instruction::EnterScope => self.scopes.push(HashMap::new()),
+                Instruction::ExitScope => {
+                    if self.scopes.len() <= 1 {
+                        return Err(self.error(pc, "cannot exit the global scope"));
+                    }
+                    self.scopes.pop();
+                }
+            }
+            pc += 1;
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn lookup(&self, name: &str) -> Result<Value, String> {
+        self.scopes.iter().rev().find_map(|s| s.get(name).map(|b| b.0.clone()))
+            .ok_or_else(|| format!("undefined variable '{name}'"))
+    }
+
+    fn assign(&mut self, name: &str, value: Value) -> Result<(), String> {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(binding) = scope.get_mut(name) {
+                if !binding.1 {
+                    return Err(format!("cannot assign to immutable variable '{name}'; declare it with 'mut'"));
+                }
+                binding.0 = value;
+                return Ok(());
+            }
+        }
+        Err(format!("undefined variable '{name}'"))
+    }
+
+    fn error(&self, instruction: usize, message: &str) -> VmError {
+        VmError { instruction, message: message.to_string() }
+    }
+}
+
+fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
+    stack.pop().ok_or_else(|| "operand stack underflow".into())
+}
+
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Boolean(v) => *v,
+        Value::Null => false,
+        Value::Integer(v) => *v != 0,
+        Value::Decimal(v) => *v != 0.0,
+        Value::String(v) => !v.is_empty(),
+    }
+}
+
+fn unary(value: Value, operator: &TokenKind) -> Result<Value, String> {
+    match (operator, value) {
+        (TokenKind::Minus, Value::Integer(v)) => v.checked_neg().map(Value::Integer).ok_or_else(|| "integer overflow in unary minus".into()),
+        (TokenKind::Minus, Value::Decimal(v)) => Ok(Value::Decimal(-v)),
+        (TokenKind::Bang, v) => Ok(Value::Boolean(!truthy(&v))),
+        _ => Err("unsupported unary operation".into()),
+    }
+}
+
+fn binary(left: Value, operator: &TokenKind, right: Value) -> Result<Value, String> {
+    use TokenKind::*;
+    match operator {
+        Plus => match (left, right) {
+            (Value::Integer(a), Value::Integer(b)) => a.checked_add(b).map(Value::Integer).ok_or_else(|| "integer overflow in addition".into()),
+            (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(a + b)),
+            (Value::Integer(a), Value::Decimal(b)) => Ok(Value::Decimal(a as f64 + b)),
+            (Value::Decimal(a), Value::Integer(b)) => Ok(Value::Decimal(a + b as f64)),
+            (Value::String(a), Value::String(b)) => Ok(Value::String(a + &b)),
+            (Value::String(a), b) => Ok(Value::String(a + &b.to_string())),
+            (a, Value::String(b)) => Ok(Value::String(a.to_string() + &b)),
+            _ => Err("addition requires numbers or strings".into()),
+        },
+        Minus | Star | Slash => numeric(left, operator, right),
+        EqualEqual => Ok(Value::Boolean(left == right)),
+        BangEqual => Ok(Value::Boolean(left != right)),
+        Greater | GreaterEqual | Less | LessEqual => compare(left, operator, right),
+        _ => Err("unsupported binary operation".into()),
+    }
+}
+
+fn numeric(left: Value, operator: &TokenKind, right: Value) -> Result<Value, String> {
+    if let (Value::Integer(a), Value::Integer(b)) = (&left, &right) {
+        if *operator == TokenKind::Slash && *b == 0 { return Err("division by zero".into()); }
+        let value = match operator {
+            TokenKind::Minus => a.checked_sub(*b),
+            TokenKind::Star => a.checked_mul(*b),
+            TokenKind::Slash => a.checked_div(*b),
+            _ => None,
+        };
+        return value.map(Value::Integer).ok_or_else(|| "integer overflow or invalid arithmetic".into());
+    }
+    let (a, b) = match (left, right) {
+        (Value::Integer(a), Value::Decimal(b)) => (a as f64, b),
+        (Value::Decimal(a), Value::Integer(b)) => (a, b as f64),
+        (Value::Decimal(a), Value::Decimal(b)) => (a, b),
+        _ => return Err("arithmetic requires numeric values".into()),
+    };
+    if operator == &TokenKind::Slash && b == 0.0 { return Err("division by zero".into()); }
+    Ok(Value::Decimal(match operator {
+        TokenKind::Minus => a - b,
+        TokenKind::Star => a * b,
+        TokenKind::Slash => a / b,
+        _ => return Err("unsupported arithmetic operation".into()),
+    }))
+}
+
+fn compare(left: Value, operator: &TokenKind, right: Value) -> Result<Value, String> {
+    let ordering = match (&left, &right) {
+        (Value::Integer(a), Value::Integer(b)) => a.partial_cmp(b),
+        (Value::Decimal(a), Value::Decimal(b)) => a.partial_cmp(b),
+        (Value::Integer(a), Value::Decimal(b)) => (*a as f64).partial_cmp(b),
+        (Value::Decimal(a), Value::Integer(b)) => a.partial_cmp(&(*b as f64)),
+        (Value::String(a), Value::String(b)) => a.partial_cmp(b),
+        _ => return Err("comparison requires two numbers or two strings".into()),
+    }.ok_or_else(|| "cannot compare unordered values".to_string())?;
+    Ok(Value::Boolean(match operator {
+        TokenKind::Greater => ordering.is_gt(),
+        TokenKind::GreaterEqual => ordering.is_ge(),
+        TokenKind::Less => ordering.is_lt(),
+        TokenKind::LessEqual => ordering.is_le(),
+        _ => false,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ir::Lowerer, lexer::Lexer, parser::Parser};
+
+    fn run_source(source: &str) -> Result<Vec<String>, String> {
+        let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
+        let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
+        let code = Lowerer::new().lower(&statements).map_err(|e| e.message)?;
+        Vm::new().run(&code).map_err(|e| format!("instruction {}: {}", e.instruction, e.message))
+    }
+
+    #[test]
+    fn executes_arithmetic_and_print() {
+        assert_eq!(run_source("print(2 + 3 * 4)").unwrap(), vec!["14"]);
+    }
+
+    #[test]
+    fn executes_mutable_loop() {
+        assert_eq!(run_source("mut n = 0; while (n < 3) { print(n); n = n + 1; }").unwrap(), vec!["0", "1", "2"]);
+    }
+
+    #[test]
+    fn executes_function_calls() {
+        assert_eq!(run_source("fn add(a, b) { return a + b } print(add(8, 5))").unwrap(), vec!["13"]);
+    }
+
+    #[test]
+    fn reports_division_by_zero() {
+        assert!(run_source("print(8 / 0)").unwrap_err().contains("division by zero"));
+    }
+
+    #[test]
+    fn rejects_immutable_assignment() {
+        assert!(run_source("let n = 1; n = 2").unwrap_err().contains("immutable variable"));
+    }
+}
