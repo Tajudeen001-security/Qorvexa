@@ -29,6 +29,12 @@ pub struct RuntimeError {
     pub message: String,
 }
 
+#[derive(Debug, Clone)]
+struct Binding {
+    value: Value,
+    mutable: bool,
+}
+
 #[derive(Clone)]
 struct Function {
     parameters: Vec<String>,
@@ -36,7 +42,7 @@ struct Function {
 }
 
 pub struct Interpreter {
-    scopes: Vec<HashMap<String, Value>>,
+    scopes: Vec<HashMap<String, Binding>>,
     functions: HashMap<String, Function>,
     output: Vec<String>,
     steps: usize,
@@ -78,13 +84,13 @@ impl Interpreter {
         }
 
         match stmt {
-            Stmt::Let { name, mutable: _, initializer } => {
+            Stmt::Let { name, mutable, initializer } => {
                 let value = self.evaluate(initializer)?;
                 let scope = self.scopes.last_mut().expect("scope always exists");
                 if scope.contains_key(name) {
                     return Err(RuntimeError { message: format!("'{name}' is already declared in this scope") });
                 }
-                scope.insert(name.clone(), value);
+                scope.insert(name.clone(), Binding { value, mutable: *mutable });
             }
             Stmt::Print(expr) => {
                 let value = self.evaluate(expr)?;
@@ -147,6 +153,11 @@ impl Interpreter {
             Expr::String(v) => Ok(Value::String(v.clone())),
             Expr::Boolean(v) => Ok(Value::Boolean(*v)),
             Expr::Variable(name) => self.lookup(name),
+            Expr::Assign { name, value } => {
+                let assigned = self.evaluate(value)?;
+                self.assign(name, assigned.clone())?;
+                Ok(assigned)
+            }
             Expr::Grouping(inner) => self.evaluate(inner),
             Expr::Unary { operator, right } => {
                 let value = self.evaluate(right)?;
@@ -188,7 +199,7 @@ impl Interpreter {
                 self.call_depth += 1;
                 self.scopes.push(HashMap::new());
                 for (parameter, value) in function.parameters.iter().zip(values) {
-                    self.scopes.last_mut().unwrap().insert(parameter.clone(), value);
+                    self.scopes.last_mut().unwrap().insert(parameter.clone(), Binding { value, mutable: false });
                 }
                 let result = self.execute_statements(&function.body);
                 self.scopes.pop();
@@ -203,7 +214,20 @@ impl Interpreter {
 
     fn lookup(&self, name: &str) -> Result<Value, RuntimeError> {
         for scope in self.scopes.iter().rev() {
-            if let Some(value) = scope.get(name) { return Ok(value.clone()); }
+            if let Some(binding) = scope.get(name) { return Ok(binding.value.clone()); }
+        }
+        Err(RuntimeError { message: format!("undefined variable '{name}'") })
+    }
+
+    fn assign(&mut self, name: &str, value: Value) -> Result<(), RuntimeError> {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(binding) = scope.get_mut(name) {
+                if !binding.mutable {
+                    return Err(RuntimeError { message: format!("cannot assign to immutable variable '{name}'; declare it with 'mut'") });
+                }
+                binding.value = value;
+                return Ok(());
+            }
         }
         Err(RuntimeError { message: format!("undefined variable '{name}'") })
     }
@@ -328,9 +352,20 @@ mod tests {
     }
 
     #[test]
-    fn executes_if_and_while() {
-        let source = "let mut n = 0; while (n < 3) { print(n); }";
-        // Assignment and increment syntax are not implemented in this first interpreter.
-        assert!(execute(source).is_err());
+    fn executes_mutable_assignment_and_loop() {
+        let source = "mut n = 0; while (n < 3) { print(n); n = n + 1; }";
+        assert_eq!(execute(source).unwrap(), vec!["0", "1", "2"]);
+    }
+
+    #[test]
+    fn rejects_assignment_to_immutable_variable() {
+        let error = execute("let n = 1; n = 2").unwrap_err();
+        assert!(error.contains("immutable variable"));
+    }
+
+    #[test]
+    fn executes_if_else_and_skips_false_loop() {
+        let source = "if (true) { print(1) } else { print(2) } while (false) { print(3) }";
+        assert_eq!(execute(source).unwrap(), vec!["1"]);
     }
 }
