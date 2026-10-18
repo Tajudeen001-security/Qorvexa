@@ -4,6 +4,7 @@ mod ir;
 mod lexer;
 mod parser;
 mod type_checker;
+mod vm;
 
 use checker::Checker;
 use interpreter::Interpreter;
@@ -11,6 +12,7 @@ use ir::{validate, Lowerer};
 use lexer::Lexer;
 use parser::Parser;
 use type_checker::TypeChecker;
+use vm::Vm;
 use std::env;
 use std::fs;
 use std::process::ExitCode;
@@ -23,6 +25,7 @@ fn usage(program: &str) {
     eprintln!("  {program} lex <source.qvx>   Tokenize source");
     eprintln!("  {program} check <source.qvx> Parse and type-check source");
     eprintln!("  {program} ir <source.qvx>    Show lowered intermediate representation");
+    eprintln!("  {program} vm <source.qvx>    Execute lowered IR in the bytecode VM");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
     eprintln!("  {program} --version         Show version");
 }
@@ -91,6 +94,29 @@ fn run() -> Result<(), String> {
             for (index, instruction) in instructions.iter().enumerate() {
                 println!("{index:04}  {instruction}");
             }
+            Ok(())
+        }
+        "vm" => {
+            let statements = Parser::new(tokens).parse().map_err(|error| format!(
+                "{path}:{}:{}: syntax error: {}", error.line, error.column, error.message
+            ))?;
+            Checker::new().check(&statements).map_err(|error| format!(
+                "{path}: semantic error: {}", error.message
+            ))?;
+            TypeChecker::new().check(&statements).map_err(|error| format!(
+                "{path}: type error: {}", error.message
+            ))?;
+            let instructions = Lowerer::new().lower(&statements).map_err(|error| format!(
+                "{path}: IR lowering error: {}", error.message
+            ))?;
+            validate(&instructions).map_err(|error| format!(
+                "{path}: IR validation error at instruction {}: {}", error.instruction, error.message
+            ))?;
+            let mut vm = Vm::new();
+            let output = vm.run(&instructions).map_err(|error| format!(
+                "{path}: VM runtime error at instruction {}: {}", error.instruction, error.message
+            ))?;
+            for line in output { println!("{line}"); }
             Ok(())
         }
         "run" => {
