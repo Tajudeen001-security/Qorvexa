@@ -268,31 +268,33 @@ impl Value {
 }
 
 fn numeric_binary(lhs: Value, operator: &TokenKind, rhs: Value) -> Result<Value, RuntimeError> {
-    let (a, b, integers) = match (lhs, rhs) {
-        (Value::Integer(a), Value::Integer(b)) => (a as f64, b as f64, true),
-        (Value::Integer(a), Value::Decimal(b)) => (a as f64, b, false),
-        (Value::Decimal(a), Value::Integer(b)) => (a, b as f64, false),
-        (Value::Decimal(a), Value::Decimal(b)) => (a, b, false),
+    if let (Value::Integer(a), Value::Integer(b)) = (&lhs, &rhs) {
+        if *operator == TokenKind::Slash && *b == 0 {
+            return Err(RuntimeError { message: "division by zero".into() });
+        }
+        let result = match operator {
+            TokenKind::Minus => a.checked_sub(*b),
+            TokenKind::Star => a.checked_mul(*b),
+            TokenKind::Slash => a.checked_div(*b),
+            _ => None,
+        };
+        return result.map(Value::Integer).ok_or_else(|| RuntimeError {
+            message: if *operator == TokenKind::Minus || *operator == TokenKind::Star || *operator == TokenKind::Slash {
+                "integer overflow in arithmetic operation".into()
+            } else {
+                "unsupported arithmetic operation".into()
+            },
+        });
+    }
+
+    let (a, b) = match (lhs, rhs) {
+        (Value::Integer(a), Value::Decimal(b)) => (a as f64, b),
+        (Value::Decimal(a), Value::Integer(b)) => (a, b as f64),
+        (Value::Decimal(a), Value::Decimal(b)) => (a, b),
         _ => return Err(RuntimeError { message: "arithmetic requires numeric values".into() }),
     };
     if *operator == TokenKind::Slash && b == 0.0 {
         return Err(RuntimeError { message: "division by zero".into() });
-    }
-    if integers {
-        let (a_i, b_i) = (a as i64, b as i64);
-        let checked = match operator {
-            TokenKind::Minus => a_i.checked_sub(b_i),
-            TokenKind::Star => a_i.checked_mul(b_i),
-            TokenKind::Slash => a_i.checked_div(b_i),
-            _ => None,
-        };
-        if let Some(value) = checked { return Ok(Value::Integer(value)); }
-        if *operator != TokenKind::Slash && *operator != TokenKind::Minus && *operator != TokenKind::Star {
-            return Err(RuntimeError { message: "unsupported arithmetic operation".into() });
-        }
-        if *operator != TokenKind::Slash {
-            return Err(RuntimeError { message: "integer overflow in arithmetic operation".into() });
-        }
     }
     let result = match operator {
         TokenKind::Minus => a - b,
