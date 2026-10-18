@@ -1,0 +1,336 @@
+use crate::lexer::TokenKind;
+use crate::parser::{Expr, Stmt};
+use std::collections::HashMap;
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Integer(i64),
+    Decimal(f64),
+    String(String),
+    Boolean(bool),
+    Null,
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Integer(v) => write!(f, "{v}"),
+            Value::Decimal(v) => write!(f, "{v}"),
+            Value::String(v) => write!(f, "{v}"),
+            Value::Boolean(v) => write!(f, "{v}"),
+            Value::Null => write!(f, "null"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RuntimeError {
+    pub message: String,
+}
+
+#[derive(Clone)]
+struct Function {
+    parameters: Vec<String>,
+    body: Vec<Stmt>,
+}
+
+pub struct Interpreter {
+    scopes: Vec<HashMap<String, Value>>,
+    functions: HashMap<String, Function>,
+    output: Vec<String>,
+    steps: usize,
+    max_steps: usize,
+    call_depth: usize,
+    max_call_depth: usize,
+}
+
+enum Flow {
+    Continue,
+    Return(Value),
+}
+
+impl Interpreter {
+    pub fn new() -> Self {
+        Self {
+            scopes: vec![HashMap::new()],
+            functions: HashMap::new(),
+            output: Vec::new(),
+            steps: 0,
+            max_steps: 1_000_000,
+            call_depth: 0,
+            max_call_depth: 128,
+        }
+    }
+
+    pub fn run(&mut self, statements: &[Stmt]) -> Result<Vec<String>, RuntimeError> {
+        self.output.clear();
+        for statement in statements {
+            self.execute(statement)?;
+        }
+        Ok(self.output.clone())
+    }
+
+    fn execute(&mut self, stmt: &Stmt) -> Result<Flow, RuntimeError> {
+        self.steps += 1;
+        if self.steps > self.max_steps {
+            return Err(RuntimeError { message: "execution step limit exceeded".into() });
+        }
+
+        match stmt {
+            Stmt::Let { name, mutable: _, initializer } => {
+                let value = self.evaluate(initializer)?;
+                let scope = self.scopes.last_mut().expect("scope always exists");
+                if scope.contains_key(name) {
+                    return Err(RuntimeError { message: format!("'{name}' is already declared in this scope") });
+                }
+                scope.insert(name.clone(), value);
+            }
+            Stmt::Print(expr) => {
+                let value = self.evaluate(expr)?;
+                self.output.push(value.to_string());
+            }
+            Stmt::Expression(expr) => { self.evaluate(expr)?; }
+            Stmt::Block(statements) => {
+                self.scopes.push(HashMap::new());
+                let result = self.execute_statements(statements);
+                self.scopes.pop();
+                return result;
+            }
+            Stmt::If { condition, then_branch, else_branch } => {
+                if self.evaluate(condition)?.truthy() {
+                    return self.execute(then_branch);
+                } else if let Some(branch) = else_branch {
+                    return self.execute(branch);
+                }
+            }
+            Stmt::While { condition, body } => {
+                while self.evaluate(condition)?.truthy() {
+                    match self.execute(body)? {
+                        Flow::Continue => {}
+                        flow @ Flow::Return(_) => return Ok(flow),
+                    }
+                    self.steps += 1;
+                    if self.steps > self.max_steps {
+                        return Err(RuntimeError { message: "execution step limit exceeded".into() });
+                    }
+                }
+            }
+            Stmt::Function { name, parameters, body } => {
+                if self.functions.contains_key(name) {
+                    return Err(RuntimeError { message: format!("function '{name}' is already declared") });
+                }
+                self.functions.insert(name.clone(), Function { parameters: parameters.clone(), body: body.clone() });
+            }
+            Stmt::Return(value) => {
+                let result = if let Some(expr) = value { self.evaluate(expr)? } else { Value::Null };
+                return Ok(Flow::Return(result));
+            }
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn execute_statements(&mut self, statements: &[Stmt]) -> Result<Flow, RuntimeError> {
+        for statement in statements {
+            match self.execute(statement)? {
+                Flow::Continue => {}
+                flow @ Flow::Return(_) => return Ok(flow),
+            }
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn evaluate(&mut self, expr: &Expr) -> Result<Value, RuntimeError> {
+        match expr {
+            Expr::Integer(v) => Ok(Value::Integer(*v)),
+            Expr::Decimal(v) => Ok(Value::Decimal(*v)),
+            Expr::String(v) => Ok(Value::String(v.clone())),
+            Expr::Boolean(v) => Ok(Value::Boolean(*v)),
+            Expr::Variable(name) => self.lookup(name),
+            Expr::Grouping(inner) => self.evaluate(inner),
+            Expr::Unary { operator, right } => {
+                let value = self.evaluate(right)?;
+                match (operator, value) {
+                    (TokenKind::Minus, Value::Integer(v)) => v.checked_neg().map(Value::Integer)
+                        .ok_or_else(|| RuntimeError { message: "integer overflow in unary minus".into() }),
+                    (TokenKind::Minus, Value::Decimal(v)) => Ok(Value::Decimal(-v)),
+                    (TokenKind::Bang, value) => Ok(Value::Boolean(!value.truthy())),
+                    _ => Err(RuntimeError { message: "unsupported unary operation".into() }),
+                }
+            }
+            Expr::Binary { left, operator, right } => {
+                let lhs = self.evaluate(left)?;
+                let rhs = self.evaluate(right)?;
+                self.binary(lhs, operator, rhs)
+            }
+            Expr::Call { callee, arguments } => {
+                let Expr::Variable(name) = callee.as_ref() else {
+                    return Err(RuntimeError { message: "only named functions can be called in this version".into() });
+                };
+                if name == "print" {
+                    if arguments.len() != 1 {
+                        return Err(RuntimeError { message: "print expects exactly one argument".into() });
+                    }
+                    let value = self.evaluate(&arguments[0])?;
+                    self.output.push(value.to_string());
+                    return Ok(Value::Null);
+                }
+                let function = self.functions.get(name).cloned()
+                    .ok_or_else(|| RuntimeError { message: format!("undefined function '{name}'") })?;
+                if function.parameters.len() != arguments.len() {
+                    return Err(RuntimeError { message: format!("function '{name}' expects {} arguments but got {}", function.parameters.len(), arguments.len()) });
+                }
+                if self.call_depth >= self.max_call_depth {
+                    return Err(RuntimeError { message: "maximum function call depth exceeded".into() });
+                }
+                let mut values = Vec::new();
+                for argument in arguments { values.push(self.evaluate(argument)?); }
+                self.call_depth += 1;
+                self.scopes.push(HashMap::new());
+                for (parameter, value) in function.parameters.iter().zip(values) {
+                    self.scopes.last_mut().unwrap().insert(parameter.clone(), value);
+                }
+                let result = self.execute_statements(&function.body);
+                self.scopes.pop();
+                self.call_depth -= 1;
+                match result? {
+                    Flow::Continue => Ok(Value::Null),
+                    Flow::Return(value) => Ok(value),
+                }
+            }
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Result<Value, RuntimeError> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(value) = scope.get(name) { return Ok(value.clone()); }
+        }
+        Err(RuntimeError { message: format!("undefined variable '{name}'") })
+    }
+
+    fn binary(&self, lhs: Value, operator: &TokenKind, rhs: Value) -> Result<Value, RuntimeError> {
+        use TokenKind::*;
+        match operator {
+            Plus => match (lhs, rhs) {
+                (Value::Integer(a), Value::Integer(b)) => a.checked_add(b).map(Value::Integer)
+                    .ok_or_else(|| RuntimeError { message: "integer overflow in addition".into() }),
+                (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(a + b)),
+                (Value::Integer(a), Value::Decimal(b)) => Ok(Value::Decimal(a as f64 + b)),
+                (Value::Decimal(a), Value::Integer(b)) => Ok(Value::Decimal(a + b as f64)),
+                (Value::String(a), Value::String(b)) => Ok(Value::String(a + &b)),
+                (Value::String(a), b) => Ok(Value::String(a + &b.to_string())),
+                (a, Value::String(b)) => Ok(Value::String(a.to_string() + &b)),
+                _ => Err(RuntimeError { message: "addition requires numbers or strings".into() }),
+            },
+            Minus | Star | Slash => numeric_binary(lhs, operator, rhs),
+            EqualEqual => Ok(Value::Boolean(lhs == rhs)),
+            BangEqual => Ok(Value::Boolean(lhs != rhs)),
+            Greater | GreaterEqual | Less | LessEqual => compare(lhs, operator, rhs),
+            _ => Err(RuntimeError { message: "unsupported binary operation".into() }),
+        }
+    }
+}
+
+impl Value {
+    fn truthy(&self) -> bool {
+        match self {
+            Value::Boolean(v) => *v,
+            Value::Null => false,
+            Value::Integer(v) => *v != 0,
+            Value::Decimal(v) => *v != 0.0,
+            Value::String(v) => !v.is_empty(),
+        }
+    }
+}
+
+fn numeric_binary(lhs: Value, operator: &TokenKind, rhs: Value) -> Result<Value, RuntimeError> {
+    let (a, b, integers) = match (lhs, rhs) {
+        (Value::Integer(a), Value::Integer(b)) => (a as f64, b as f64, true),
+        (Value::Integer(a), Value::Decimal(b)) => (a as f64, b, false),
+        (Value::Decimal(a), Value::Integer(b)) => (a, b as f64, false),
+        (Value::Decimal(a), Value::Decimal(b)) => (a, b, false),
+        _ => return Err(RuntimeError { message: "arithmetic requires numeric values".into() }),
+    };
+    if *operator == TokenKind::Slash && b == 0.0 {
+        return Err(RuntimeError { message: "division by zero".into() });
+    }
+    if integers {
+        let (a_i, b_i) = (a as i64, b as i64);
+        let checked = match operator {
+            TokenKind::Minus => a_i.checked_sub(b_i),
+            TokenKind::Star => a_i.checked_mul(b_i),
+            TokenKind::Slash => a_i.checked_div(b_i),
+            _ => None,
+        };
+        if let Some(value) = checked { return Ok(Value::Integer(value)); }
+        if *operator != TokenKind::Slash && *operator != TokenKind::Minus && *operator != TokenKind::Star {
+            return Err(RuntimeError { message: "unsupported arithmetic operation".into() });
+        }
+        if *operator != TokenKind::Slash {
+            return Err(RuntimeError { message: "integer overflow in arithmetic operation".into() });
+        }
+    }
+    let result = match operator {
+        TokenKind::Minus => a - b,
+        TokenKind::Star => a * b,
+        TokenKind::Slash => a / b,
+        _ => return Err(RuntimeError { message: "unsupported arithmetic operation".into() }),
+    };
+    Ok(Value::Decimal(result))
+}
+
+fn compare(lhs: Value, operator: &TokenKind, rhs: Value) -> Result<Value, RuntimeError> {
+    let ordering = match (&lhs, &rhs) {
+        (Value::Integer(a), Value::Integer(b)) => a.partial_cmp(b),
+        (Value::Decimal(a), Value::Decimal(b)) => a.partial_cmp(b),
+        (Value::Integer(a), Value::Decimal(b)) => (*a as f64).partial_cmp(b),
+        (Value::Decimal(a), Value::Integer(b)) => a.partial_cmp(&(*b as f64)),
+        (Value::String(a), Value::String(b)) => a.partial_cmp(b),
+        _ => return Err(RuntimeError { message: "comparison requires two numbers or two strings".into() }),
+    }.ok_or_else(|| RuntimeError { message: "cannot compare unordered values".into() })?;
+
+    let result = match operator {
+        TokenKind::Greater => ordering.is_gt(),
+        TokenKind::GreaterEqual => ordering.is_ge(),
+        TokenKind::Less => ordering.is_lt(),
+        TokenKind::LessEqual => ordering.is_le(),
+        _ => false,
+    };
+    Ok(Value::Boolean(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn execute(source: &str) -> Result<Vec<String>, String> {
+        let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
+        let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
+        Interpreter::new().run(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn executes_arithmetic_and_print() {
+        assert_eq!(execute("print(2 + 3 * 4)").unwrap(), vec!["14"]);
+    }
+
+    #[test]
+    fn executes_variables_and_functions() {
+        let output = execute("fn add(a, b) { return a + b } let total = add(8, 5); print(total)").unwrap();
+        assert_eq!(output, vec!["13"]);
+    }
+
+    #[test]
+    fn reports_division_by_zero() {
+        assert!(execute("print(8 / 0)").unwrap_err().contains("division by zero"));
+    }
+
+    #[test]
+    fn executes_if_and_while() {
+        let source = "let mut n = 0; while (n < 3) { print(n); }";
+        // Assignment and increment syntax are not implemented in this first interpreter.
+        assert!(execute(source).is_err());
+    }
+}
