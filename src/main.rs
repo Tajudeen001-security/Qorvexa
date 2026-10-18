@@ -1,7 +1,9 @@
+mod checker;
 mod interpreter;
 mod lexer;
 mod parser;
 
+use checker::Checker;
 use interpreter::Interpreter;
 use lexer::Lexer;
 use parser::Parser;
@@ -53,15 +55,21 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         "check" => {
-            Parser::new(tokens).parse().map_err(|error| format!(
+            let statements = Parser::new(tokens).parse().map_err(|error| format!(
                 "{path}:{}:{}: syntax error: {}", error.line, error.column, error.message
             ))?;
-            println!("Syntax OK: {path}");
+            Checker::new().check(&statements).map_err(|error| format!(
+                "{path}: semantic error: {}", error.message
+            ))?;
+            println!("Check OK: {path}");
             Ok(())
         }
         "run" => {
             let statements = Parser::new(tokens).parse().map_err(|error| format!(
                 "{path}:{}:{}: syntax error: {}", error.line, error.column, error.message
+            ))?;
+            Checker::new().check(&statements).map_err(|error| format!(
+                "{path}: semantic error: {}", error.message
             ))?;
             let mut interpreter = Interpreter::new();
             let output = interpreter.run(&statements).map_err(|error| format!("{path}: runtime error: {}", error.message))?;
