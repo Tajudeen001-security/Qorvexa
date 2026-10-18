@@ -76,10 +76,20 @@ pub fn validate(code: &[Instruction]) -> Result<(), ValidationError> {
     }
 
     let mut in_function = false;
+    let mut function_names = HashSet::new();
     let mut scope_depth = 0usize;
     for (index, instruction) in code.iter().enumerate() {
         match instruction {
-            Instruction::Function(_, _) => {
+            Instruction::Function(name, parameters) => {
+                if !function_names.insert(name.clone()) {
+                    return Err(fail(index, &format!("duplicate function '{name}'")));
+                }
+                let mut parameter_names = HashSet::new();
+                for parameter in parameters {
+                    if !parameter_names.insert(parameter) {
+                        return Err(fail(index, &format!("duplicate parameter '{parameter}' in function '{name}'")));
+                    }
+                }
                 if in_function {
                     return Err(fail(index, "nested FUNCTION declaration is not supported in IR"));
                 }
