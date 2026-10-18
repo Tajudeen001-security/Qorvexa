@@ -365,6 +365,46 @@ mod tests {
         assert_eq!(run_source("fn value() { { return 9 } } print(value()); print(2)").unwrap(), vec!["9", "2"]);
     }
 
+    fn interpreter_output(source: &str) -> Result<Vec<String>, String> {
+        let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
+        let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
+        let mut interpreter = crate::interpreter::Interpreter::new();
+        interpreter.run(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn vm_matches_interpreter_for_core_programs() {
+        let programs = [
+            "print(2 + 3 * 4)",
+            "mut n = 0; while (n < 4) { print(n); n = n + 1; }",
+            "if (3 > 2) { print(\"yes\") } else { print(\"no\") }",
+            "fn add(a, b) { return a + b } print(add(8, 5))",
+            "mut text = \"Qor\"; text = text + \"vexa\"; print(text)",
+            "fn value() { { return 9 } } print(value()); print(2)",
+        ];
+        for source in programs {
+            assert_eq!(
+                run_source(source).unwrap(),
+                interpreter_output(source).unwrap(),
+                "VM output diverged for source: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn vm_instance_can_be_reused_without_leaking_variables() {
+        let mut vm = Vm::new();
+        let first_tokens = Lexer::new("let secret = 41; print(secret)").scan_tokens().unwrap();
+        let first_ast = Parser::new(first_tokens).parse().unwrap();
+        let first_code = Lowerer::new().lower(&first_ast).unwrap();
+        assert_eq!(vm.run(&first_code).unwrap(), vec!["41"]);
+
+        let second_tokens = Lexer::new("print(secret)").scan_tokens().unwrap();
+        let second_ast = Parser::new(second_tokens).parse().unwrap();
+        let second_code = Lowerer::new().lower(&second_ast).unwrap();
+        assert!(vm.run(&second_code).unwrap_err().message.contains("undefined variable"));
+    }
+
     #[test]
     fn reports_division_by_zero() {
         assert!(run_source("print(8 / 0)").unwrap_err().contains("division by zero"));
