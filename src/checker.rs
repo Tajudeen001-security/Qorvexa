@@ -191,6 +191,17 @@ mod tests {
         assert!(check_source("fn add(a, b) { return a + b } let result = add(2, 3); print(result)").is_ok());
     }
 
+
+    #[test]
+    fn rejects_duplicate_local_declarations() {
+        assert!(check_source("let value = 1; let value = 2").unwrap_err().contains("already declared"));
+    }
+
+    #[test]
+    fn permits_shadowing_inside_a_nested_block() {
+        assert!(check_source("let value = 1; { let value = 2; print(value) } print(value)").is_ok());
+    }
+
     #[test]
     fn rejects_return_outside_function() {
         assert!(check_source("return 3").unwrap_err().contains("inside a function"));
