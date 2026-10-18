@@ -45,7 +45,7 @@ The current interpreter supports basic numeric/string/boolean literals, arithmet
 
 ## Repository layout
 
-The prototype now includes an initial type-checking pass and a stack-oriented intermediate representation (IR) lowerer. Run `cargo run -- ir examples/hello.qvx` to inspect lowered instructions. The IR is diagnostic output only; it is not yet executed or translated into machine code. The implementation will continue growing in small, testable steps.
+The prototype now includes an initial type-checking pass, a stack-oriented intermediate representation (IR) lowerer, and a structural IR validator. The `ir` command checks label uniqueness and jump targets, function boundaries, and scope balance before printing instructions. Run `cargo run -- ir examples/hello.qvx` to inspect lowered instructions. The IR is diagnostic output only; it is not yet executed or translated into machine code. The implementation will continue growing in small, testable steps.
 
 ## Getting involved
 
