@@ -44,6 +44,81 @@ impl fmt::Display for Instruction {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LowerError { pub message: String }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValidationError { pub instruction: usize, pub message: String }
+
+/// Checks structural invariants before IR is displayed or handed to a future VM.
+pub fn validate(code: &[Instruction]) -> Result<(), ValidationError> {
+    use std::collections::HashSet;
+
+    let fail = |instruction, message: &str| ValidationError {
+        instruction,
+        message: message.to_string(),
+    };
+    let mut labels = HashSet::new();
+    for (index, instruction) in code.iter().enumerate() {
+        if let Instruction::Label(label) = instruction {
+            if !labels.insert(*label) {
+                return Err(fail(index, &format!("duplicate label L{label}")));
+            }
+        }
+    }
+    for (index, instruction) in code.iter().enumerate() {
+        let target = match instruction {
+            Instruction::Jump(label) | Instruction::JumpIfFalse(label) => Some(*label),
+            _ => None,
+        };
+        if let Some(label) = target {
+            if !labels.contains(&label) {
+                return Err(fail(index, &format!("jump targets missing label L{label}")));
+            }
+        }
+    }
+
+    let mut in_function = false;
+    let mut scope_depth = 0usize;
+    for (index, instruction) in code.iter().enumerate() {
+        match instruction {
+            Instruction::Function(_, _) => {
+                if in_function {
+                    return Err(fail(index, "nested FUNCTION declaration is not supported in IR"));
+                }
+                if scope_depth != 0 {
+                    return Err(fail(index, "function begins while a scope is open"));
+                }
+                in_function = true;
+            }
+            Instruction::EndFunction => {
+                if !in_function {
+                    return Err(fail(index, "END_FUNCTION without FUNCTION"));
+                }
+                if scope_depth != 0 {
+                    return Err(fail(index, "function ends with unclosed scope"));
+                }
+                in_function = false;
+            }
+            Instruction::Return if !in_function => {
+                return Err(fail(index, "RETURN appears outside a function"));
+            }
+            Instruction::EnterScope => scope_depth += 1,
+            Instruction::ExitScope => {
+                if scope_depth == 0 {
+                    return Err(fail(index, "EXIT_SCOPE without matching ENTER_SCOPE"));
+                }
+                scope_depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    if in_function {
+        return Err(fail(code.len(), "FUNCTION is missing END_FUNCTION"));
+    }
+    if scope_depth != 0 {
+        return Err(fail(code.len(), "IR ends with unclosed scope"));
+    }
+    Ok(())
+}
+
 pub struct Lowerer { code: Vec<Instruction>, next_label: usize }
 
 impl Lowerer {
@@ -142,6 +217,35 @@ mod tests {
         let tokens = Lexer::new(src).scan_tokens().unwrap();
         let ast = Parser::new(tokens).parse().unwrap();
         Lowerer::new().lower(&ast).unwrap()
+    }
+
+    #[test]
+    fn validator_accepts_generated_ir() {
+        assert!(validate(&lower("while (false) { print(1) } fn answer() { return 42 }")).is_ok());
+    }
+
+    #[test]
+    fn validator_rejects_missing_jump_target() {
+        let error = validate(&[Instruction::Jump(7)]).unwrap_err();
+        assert!(error.message.contains("missing label L7"));
+    }
+
+    #[test]
+    fn validator_rejects_duplicate_labels() {
+        let error = validate(&[Instruction::Label(1), Instruction::Label(1)]).unwrap_err();
+        assert!(error.message.contains("duplicate label L1"));
+    }
+
+    #[test]
+    fn validator_rejects_unclosed_function() {
+        let error = validate(&[Instruction::Function("f".into(), vec![])]).unwrap_err();
+        assert!(error.message.contains("missing END_FUNCTION"));
+    }
+
+    #[test]
+    fn validator_rejects_scope_underflow() {
+        let error = validate(&[Instruction::ExitScope]).unwrap_err();
+        assert!(error.message.contains("without matching ENTER_SCOPE"));
     }
 
     #[test]
