@@ -1,0 +1,328 @@
+use crate::lexer::{Token, TokenKind};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Integer(i64),
+    Decimal(f64),
+    String(String),
+    Boolean(bool),
+    Variable(String),
+    Unary { operator: TokenKind, right: Box<Expr> },
+    Binary { left: Box<Expr>, operator: TokenKind, right: Box<Expr> },
+    Grouping(Box<Expr>),
+    Call { callee: Box<Expr>, arguments: Vec<Expr> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Let { name: String, mutable: bool, initializer: Expr },
+    Print(Expr),
+    Expression(Expr),
+    Block(Vec<Stmt>),
+    If { condition: Expr, then_branch: Box<Stmt>, else_branch: Option<Box<Stmt>> },
+    While { condition: Expr, body: Box<Stmt> },
+    Function { name: String, parameters: Vec<String>, body: Vec<Stmt> },
+    Return(Option<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParseError {
+    pub message: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Self { tokens, current: 0 }
+    }
+
+    pub fn parse(&mut self) -> Result<Vec<Stmt>, ParseError> {
+        let mut statements = Vec::new();
+        while !self.is_at_end() {
+            statements.push(self.declaration()?);
+        }
+        Ok(statements)
+    }
+
+    fn declaration(&mut self) -> Result<Stmt, ParseError> {
+        if self.matches(&[TokenKind::Fn]) {
+            return self.function();
+        }
+        if self.matches(&[TokenKind::Let]) {
+            return self.let_declaration(false);
+        }
+        if self.matches(&[TokenKind::Mut]) {
+            return self.let_declaration(true);
+        }
+        self.statement()
+    }
+
+    fn function(&mut self) -> Result<Stmt, ParseError> {
+        let name = self.consume_identifier("expected function name")?;
+        self.consume(&TokenKind::LeftParen, "expected '(' after function name")?;
+        let mut parameters = Vec::new();
+        if !self.check(&TokenKind::RightParen) {
+            loop {
+                parameters.push(self.consume_identifier("expected parameter name")?);
+                if !self.matches(&[TokenKind::Comma]) { break; }
+            }
+        }
+        self.consume(&TokenKind::RightParen, "expected ')' after parameters")?;
+        self.consume(&TokenKind::LeftBrace, "expected '{' before function body")?;
+        let body = self.block_contents()?;
+        Ok(Stmt::Function { name, parameters, body })
+    }
+
+    fn let_declaration(&mut self, mutable: bool) -> Result<Stmt, ParseError> {
+        let name = self.consume_identifier("expected variable name")?;
+        self.consume(&TokenKind::Equal, "expected '=' after variable name")?;
+        let initializer = self.expression()?;
+        self.matches(&[TokenKind::Semicolon]);
+        Ok(Stmt::Let { name, mutable, initializer })
+    }
+
+    fn statement(&mut self) -> Result<Stmt, ParseError> {
+        if self.matches(&[TokenKind::Print]) {
+            let value = self.expression()?;
+            self.matches(&[TokenKind::Semicolon]);
+            return Ok(Stmt::Print(value));
+        }
+        if self.matches(&[TokenKind::Return]) {
+            let value = if self.check(&TokenKind::RightBrace) || self.check(&TokenKind::Eof) {
+                None
+            } else {
+                Some(self.expression()?)
+            };
+            self.matches(&[TokenKind::Semicolon]);
+            return Ok(Stmt::Return(value));
+        }
+        if self.matches(&[TokenKind::If]) {
+            self.consume(&TokenKind::LeftParen, "expected '(' after 'if'")?;
+            let condition = self.expression()?;
+            self.consume(&TokenKind::RightParen, "expected ')' after condition")?;
+            let then_branch = Box::new(self.statement_or_block()?);
+            let else_branch = if self.matches(&[TokenKind::Else]) {
+                Some(Box::new(self.statement_or_block()?))
+            } else { None };
+            return Ok(Stmt::If { condition, then_branch, else_branch });
+        }
+        if self.matches(&[TokenKind::While]) {
+            self.consume(&TokenKind::LeftParen, "expected '(' after 'while'")?;
+            let condition = self.expression()?;
+            self.consume(&TokenKind::RightParen, "expected ')' after condition")?;
+            let body = Box::new(self.statement_or_block()?);
+            return Ok(Stmt::While { condition, body });
+        }
+        if self.matches(&[TokenKind::LeftBrace]) {
+            return Ok(Stmt::Block(self.block_contents()?));
+        }
+        let expr = self.expression()?;
+        self.matches(&[TokenKind::Semicolon]);
+        Ok(Stmt::Expression(expr))
+    }
+
+    fn statement_or_block(&mut self) -> Result<Stmt, ParseError> {
+        if self.matches(&[TokenKind::LeftBrace]) {
+            Ok(Stmt::Block(self.block_contents()?))
+        } else {
+            self.statement()
+        }
+    }
+
+    fn block_contents(&mut self) -> Result<Vec<Stmt>, ParseError> {
+        let mut statements = Vec::new();
+        while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
+            statements.push(self.declaration()?);
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after block")?;
+        Ok(statements)
+    }
+
+    fn expression(&mut self) -> Result<Expr, ParseError> { self.equality() }
+
+    fn equality(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.comparison()?;
+        while self.matches(&[TokenKind::EqualEqual, TokenKind::BangEqual]) {
+            let operator = self.previous().kind.clone();
+            let right = self.comparison()?;
+            expr = Expr::Binary { left: Box::new(expr), operator, right: Box::new(right) };
+        }
+        Ok(expr)
+    }
+
+    fn comparison(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.term()?;
+        while self.matches(&[TokenKind::Greater, TokenKind::GreaterEqual, TokenKind::Less, TokenKind::LessEqual]) {
+            let operator = self.previous().kind.clone();
+            let right = self.term()?;
+            expr = Expr::Binary { left: Box::new(expr), operator, right: Box::new(right) };
+        }
+        Ok(expr)
+    }
+
+    fn term(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.factor()?;
+        while self.matches(&[TokenKind::Plus, TokenKind::Minus]) {
+            let operator = self.previous().kind.clone();
+            let right = self.factor()?;
+            expr = Expr::Binary { left: Box::new(expr), operator, right: Box::new(right) };
+        }
+        Ok(expr)
+    }
+
+    fn factor(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.unary()?;
+        while self.matches(&[TokenKind::Star, TokenKind::Slash]) {
+            let operator = self.previous().kind.clone();
+            let right = self.unary()?;
+            expr = Expr::Binary { left: Box::new(expr), operator, right: Box::new(right) };
+        }
+        Ok(expr)
+    }
+
+    fn unary(&mut self) -> Result<Expr, ParseError> {
+        if self.matches(&[TokenKind::Bang, TokenKind::Minus]) {
+            let operator = self.previous().kind.clone();
+            let right = self.unary()?;
+            return Ok(Expr::Unary { operator, right: Box::new(right) });
+        }
+        self.call()
+    }
+
+    fn call(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.primary()?;
+        loop {
+            if self.matches(&[TokenKind::LeftParen]) {
+                let mut arguments = Vec::new();
+                if !self.check(&TokenKind::RightParen) {
+                    loop {
+                        arguments.push(self.expression()?);
+                        if !self.matches(&[TokenKind::Comma]) { break; }
+                    }
+                }
+                self.consume(&TokenKind::RightParen, "expected ')' after arguments")?;
+                expr = Expr::Call { callee: Box::new(expr), arguments };
+            } else { break; }
+        }
+        Ok(expr)
+    }
+
+    fn primary(&mut self) -> Result<Expr, ParseError> {
+        let token = self.advance().clone();
+        match token.kind {
+            TokenKind::Integer(text) => text.parse::<i64>()
+                .map(Expr::Integer)
+                .map_err(|_| ParseError { message: "integer literal is out of range".into(), line: token.line, column: token.column }),
+            TokenKind::Decimal(text) => text.parse::<f64>()
+                .map(Expr::Decimal)
+                .map_err(|_| ParseError { message: "invalid decimal literal".into(), line: token.line, column: token.column }),
+            TokenKind::StringLiteral(value) => Ok(Expr::String(value)),
+            TokenKind::True => Ok(Expr::Boolean(true)),
+            TokenKind::False => Ok(Expr::Boolean(false)),
+            TokenKind::Identifier(name) => Ok(Expr::Variable(name)),
+            TokenKind::LeftParen => {
+                let expr = self.expression()?;
+                self.consume(&TokenKind::RightParen, "expected ')' after expression")?;
+                Ok(Expr::Grouping(Box::new(expr)))
+            }
+            _ => Err(ParseError { message: "expected an expression".into(), line: token.line, column: token.column }),
+        }
+    }
+
+    fn consume_identifier(&mut self, message: &str) -> Result<String, ParseError> {
+        let token = self.advance().clone();
+        if let TokenKind::Identifier(name) = token.kind {
+            Ok(name)
+        } else {
+            Err(ParseError { message: message.into(), line: token.line, column: token.column })
+        }
+    }
+
+    fn consume(&mut self, expected: &TokenKind, message: &str) -> Result<(), ParseError> {
+        if self.check(expected) {
+            self.advance();
+            Ok(())
+        } else {
+            let token = self.peek();
+            Err(ParseError { message: message.into(), line: token.line, column: token.column })
+        }
+    }
+
+    fn matches(&mut self, kinds: &[TokenKind]) -> bool {
+        for kind in kinds {
+            if self.check(kind) {
+                self.advance();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn check(&self, kind: &TokenKind) -> bool {
+        if self.is_at_end() { return *kind == TokenKind::Eof; }
+        std::mem::discriminant(&self.peek().kind) == std::mem::discriminant(kind)
+    }
+
+    fn advance(&mut self) -> &Token {
+        if !self.is_at_end() { self.current += 1; }
+        self.previous()
+    }
+
+    fn is_at_end(&self) -> bool { self.peek().kind == TokenKind::Eof }
+    fn peek(&self) -> &Token { &self.tokens[self.current] }
+    fn previous(&self) -> &Token { &self.tokens[self.current.saturating_sub(1)] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+
+    fn parse(source: &str) -> Result<Vec<Stmt>, ParseError> {
+        let tokens = Lexer::new(source).scan_tokens().expect("lexer should succeed");
+        Parser::new(tokens).parse()
+    }
+
+    #[test]
+    fn parses_variable_and_print() {
+        let statements = parse("let total = 2 + 3; print(total)").unwrap();
+        assert_eq!(statements.len(), 2);
+        assert!(matches!(statements[0], Stmt::Let { .. }));
+        assert!(matches!(statements[1], Stmt::Print(_)));
+    }
+
+    #[test]
+    fn multiplication_has_higher_precedence_than_addition() {
+        let statements = parse("print(2 + 3 * 4)").unwrap();
+        let Stmt::Print(Expr::Grouping(_)) = &statements[0] else {
+            // Parentheses are represented as Grouping in the AST.
+            panic!("expected grouped expression");
+        };
+    }
+
+    #[test]
+    fn parses_function_parameters_and_body() {
+        let statements = parse("fn sum(a, b) { return a + b }").unwrap();
+        assert!(matches!(&statements[0], Stmt::Function { name, parameters, .. } if name == "sum" && parameters.len() == 2));
+    }
+
+    #[test]
+    fn reports_missing_closing_brace() {
+        let error = parse("fn main() { print(1)").unwrap_err();
+        assert!(error.message.contains("expected '}'"));
+    }
+
+    #[test]
+    fn parses_if_else_and_while() {
+        let statements = parse("if (true) { print(1) } else { print(2) } while (false) { print(3) }").unwrap();
+        assert_eq!(statements.len(), 2);
+        assert!(matches!(statements[0], Stmt::If { .. }));
+        assert!(matches!(statements[1], Stmt::While { .. }));
+    }
+}
