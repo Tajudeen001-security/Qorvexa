@@ -40,6 +40,20 @@ fn main() {
 
 Proposed core constructs include bindings, primitive types, functions, blocks, conditionals, loops, modules, collections, and structured error handling.
 
+### 3.1 Current executable prototype subset
+
+The current Rust prototype implements a smaller, untyped subset than the illustrative syntax above:
+
+- `let name = expression` declares an immutable binding.
+- `mut name = expression` declares a mutable binding.
+- Assignment to mutable bindings uses `name = expression`; assignment to immutable bindings is a runtime error.
+- Expressions include integer and decimal literals, strings, booleans, variables, unary operators, arithmetic, comparisons, equality, grouping, and named function calls.
+- Statements include `print`, blocks, `if`/`else`, `while`, function declarations, and `return`.
+- The command-line `run` command executes top-level statements. Declaring `fn main()` does not automatically invoke it yet.
+- Execution has step and call-depth limits. The prototype has no static type checker, module system, compiler backend, or production security guarantees.
+
+This subset is experimental. The tests in the repository are the source of truth for what currently works.
+
 ## 4. Type-system direction
 
 The initial design should evaluate:
