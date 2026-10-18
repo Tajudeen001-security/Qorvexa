@@ -7,7 +7,7 @@ mod type_checker;
 
 use checker::Checker;
 use interpreter::Interpreter;
-use ir::Lowerer;
+use ir::{validate, Lowerer};
 use lexer::Lexer;
 use parser::Parser;
 use type_checker::TypeChecker;
@@ -84,6 +84,9 @@ fn run() -> Result<(), String> {
             ))?;
             let instructions = Lowerer::new().lower(&statements).map_err(|error| format!(
                 "{path}: IR lowering error: {}", error.message
+            ))?;
+            validate(&instructions).map_err(|error| format!(
+                "{path}: IR validation error at instruction {}: {}", error.instruction, error.message
             ))?;
             for (index, instruction) in instructions.iter().enumerate() {
                 println!("{index:04}  {instruction}");
