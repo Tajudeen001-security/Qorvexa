@@ -163,6 +163,16 @@ impl Vm {
                     }
                 }
                 Instruction::Call(name, argument_count) => {
+                    if name == "print" {
+                        if *argument_count != 1 {
+                            return Err(self.error(pc, "print expects exactly one argument"));
+                        }
+                        let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                        self.output.push(value.to_string());
+                        stack.push(Value::Null);
+                        pc += 1;
+                        continue;
+                    }
                     let function = self.functions.get(name).cloned()
                         .ok_or_else(|| self.error(pc, &format!("undefined function '{name}'")))?;
                     if function.parameters.len() != *argument_count {
@@ -333,6 +343,11 @@ mod tests {
     #[test]
     fn executes_arithmetic_and_print() {
         assert_eq!(run_source("print(2 + 3 * 4)").unwrap(), vec!["14"]);
+    }
+
+    #[test]
+    fn executes_print_call_syntax() {
+        assert_eq!(run_source("print(\"hello\")").unwrap(), vec!["hello"]);
     }
 
     #[test]
