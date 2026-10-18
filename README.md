@@ -5,7 +5,7 @@
 
 Qorvexa is a planned general-purpose programming language and development ecosystem for application development, AI, web services, mobile software, graphics, scientific computing, systems programming, robotics, and other computing domains.
 
-> **Status: Early foundation.** Qorvexa is under active design. This repository does not yet provide a production-ready compiler or the full capabilities described in the roadmap. Features are considered implemented only when code, tests, and documentation demonstrate them.
+> **Status: Experimental prototype.** The repository now contains a lexer, parser, and small tree-walking interpreter for a limited subset of Qorvexa. This is not a production-ready compiler, and most roadmap domains are not implemented. CI is configured to build and test the prototype; successful CI results must be checked before calling a revision verified.
 
 ## Project goals
 
@@ -27,6 +27,20 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 - **Systems and devices:** native interfaces, embedded targets, robotics, simulation.
 
 These are roadmap areas, not claims of current support.
+
+## Try the prototype
+
+Install the stable Rust toolchain, then run these commands from the repository root:
+
+```sh
+cargo test --all-targets
+cargo run -- --version
+cargo run -- lex examples/hello.qvx
+cargo run -- check examples/hello.qvx
+cargo run -- run examples/hello.qvx
+```
+
+The current interpreter supports basic numeric/string/boolean literals, arithmetic, comparisons, variable declarations, print statements, blocks, if/else, while loops, and named functions with parameters and return values. The language is still incomplete: assignment/update syntax, a stable type checker, modules, a compiler backend, and most standard-library features are not implemented. Check the implementation and tests before relying on any feature.
 
 ## Repository layout
 
