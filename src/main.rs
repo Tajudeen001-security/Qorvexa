@@ -2,11 +2,13 @@ mod checker;
 mod interpreter;
 mod lexer;
 mod parser;
+mod type_checker;
 
 use checker::Checker;
 use interpreter::Interpreter;
 use lexer::Lexer;
 use parser::Parser;
+use type_checker::TypeChecker;
 use std::env;
 use std::fs;
 use std::process::ExitCode;
@@ -17,7 +19,7 @@ fn usage(program: &str) {
     eprintln!("Qorvexa {VERSION} — experimental language prototype");
     eprintln!("Usage:");
     eprintln!("  {program} lex <source.qvx>   Tokenize source");
-    eprintln!("  {program} check <source.qvx> Parse and validate syntax");
+    eprintln!("  {program} check <source.qvx> Parse and type-check source");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
     eprintln!("  {program} --version         Show version");
 }
@@ -61,6 +63,9 @@ fn run() -> Result<(), String> {
             Checker::new().check(&statements).map_err(|error| format!(
                 "{path}: semantic error: {}", error.message
             ))?;
+            TypeChecker::new().check(&statements).map_err(|error| format!(
+                "{path}: type error: {}", error.message
+            ))?;
             println!("Check OK: {path}");
             Ok(())
         }
@@ -70,6 +75,9 @@ fn run() -> Result<(), String> {
             ))?;
             Checker::new().check(&statements).map_err(|error| format!(
                 "{path}: semantic error: {}", error.message
+            ))?;
+            TypeChecker::new().check(&statements).map_err(|error| format!(
+                "{path}: type error: {}", error.message
             ))?;
             let mut interpreter = Interpreter::new();
             let output = interpreter.run(&statements).map_err(|error| format!("{path}: runtime error: {}", error.message))?;
