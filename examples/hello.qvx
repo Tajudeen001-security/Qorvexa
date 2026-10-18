@@ -1,0 +1,7 @@
+// First illustrative Qorvexa source file.
+// Current prototype can tokenize this file; it cannot execute it yet.
+
+fn main() {
+    let greeting = "Hello from Qorvexa!"
+    print(greeting)
+}
