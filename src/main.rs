@@ -1,11 +1,13 @@
 mod checker;
 mod interpreter;
+mod ir;
 mod lexer;
 mod parser;
 mod type_checker;
 
 use checker::Checker;
 use interpreter::Interpreter;
+use ir::Lowerer;
 use lexer::Lexer;
 use parser::Parser;
 use type_checker::TypeChecker;
@@ -20,6 +22,7 @@ fn usage(program: &str) {
     eprintln!("Usage:");
     eprintln!("  {program} lex <source.qvx>   Tokenize source");
     eprintln!("  {program} check <source.qvx> Parse and type-check source");
+    eprintln!("  {program} ir <source.qvx>    Show lowered intermediate representation");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
     eprintln!("  {program} --version         Show version");
 }
@@ -67,6 +70,24 @@ fn run() -> Result<(), String> {
                 "{path}: type error: {}", error.message
             ))?;
             println!("Check OK: {path}");
+            Ok(())
+        }
+        "ir" => {
+            let statements = Parser::new(tokens).parse().map_err(|error| format!(
+                "{path}:{}:{}: syntax error: {}", error.line, error.column, error.message
+            ))?;
+            Checker::new().check(&statements).map_err(|error| format!(
+                "{path}: semantic error: {}", error.message
+            ))?;
+            TypeChecker::new().check(&statements).map_err(|error| format!(
+                "{path}: type error: {}", error.message
+            ))?;
+            let instructions = Lowerer::new().lower(&statements).map_err(|error| format!(
+                "{path}: IR lowering error: {}", error.message
+            ))?;
+            for (index, instruction) in instructions.iter().enumerate() {
+                println!("{index:04}  {instruction}");
+            }
             Ok(())
         }
         "run" => {
