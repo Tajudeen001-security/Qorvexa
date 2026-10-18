@@ -110,11 +110,10 @@ impl Vm {
                 Instruction::Load(name) => stack.push(self.lookup(name).map_err(|m| self.error(pc, &m))?),
                 Instruction::Declare(name, mutable) => {
                     let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
-                    let scope = self.scopes.last_mut().expect("VM always has a scope");
-                    if scope.contains_key(name) {
+                    if self.scopes.last().expect("VM always has a scope").contains_key(name) {
                         return Err(self.error(pc, &format!("'{name}' is already declared in this scope")));
                     }
-                    scope.insert(name.clone(), (value, *mutable));
+                    self.scopes.last_mut().expect("VM always has a scope").insert(name.clone(), (value, *mutable));
                 }
                 Instruction::Store(name) => {
                     let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
