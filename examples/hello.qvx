@@ -1,7 +1,11 @@
-// First illustrative Qorvexa source file.
-// Current prototype can tokenize this file; it cannot execute it yet.
+// First runnable Qorvexa example.
+// Qorvexa — by JagX and JRILICENSE.
 
-fn main() {
-    let greeting = "Hello from Qorvexa!"
-    print(greeting)
+let greeting = "Hello from Qorvexa!"
+print(greeting)
+
+mut count = 1
+while (count <= 3) {
+    print(count)
+    count = count + 1
 }
