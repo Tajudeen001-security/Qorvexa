@@ -318,10 +318,14 @@ mod tests {
     #[test]
     fn multiplication_has_higher_precedence_than_addition() {
         let statements = parse("print(2 + 3 * 4)").unwrap();
-        let Stmt::Print(Expr::Grouping(_)) = &statements[0] else {
-            // Parentheses are represented as Grouping in the AST.
-            panic!("expected grouped expression");
+        let Stmt::Print(Expr::Grouping(inner)) = &statements[0] else {
+            panic!("expected grouped print expression");
         };
+        let Expr::Binary { operator: TokenKind::Plus, right, .. } = inner.as_ref() else {
+            panic!("addition should be the outer operation");
+        };
+        assert!(matches!(right.as_ref(), Expr::Binary { operator: TokenKind::Star, .. }),
+            "multiplication should bind more tightly than addition");
     }
 
     #[test]
