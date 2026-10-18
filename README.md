@@ -46,7 +46,7 @@ The current interpreter supports basic numeric/string/boolean literals, arithmet
 
 ## Repository layout
 
-The prototype now includes an initial type-checking pass, a stack-oriented intermediate representation (IR) lowerer, a structural IR validator, and an initial bytecode virtual machine. The `ir` command validates and displays lowered instructions; `vm` executes those instructions, while `run` uses the tree-walking interpreter as a separate execution path. The VM is experimental and does not generate native machine code. The implementation will continue growing in small, testable steps.
+The prototype now includes an initial type-checking pass, a stack-oriented intermediate representation (IR) lowerer, a structural IR validator, and an initial bytecode virtual machine. The `ir` command validates and displays lowered instructions; `vm` executes those instructions, while `run` uses the tree-walking interpreter as a separate execution path. Regression tests now compare VM output with interpreter output across arithmetic, loops, conditionals, functions, and string assignment, and check that reusing a VM does not leak variables between runs. The VM is experimental and does not generate native machine code. Run `cargo test --all-targets` to execute the suite; successful execution still needs to be confirmed in CI. The implementation will continue growing in small, testable steps.
 
 ## Getting involved
 
