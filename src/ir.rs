@@ -89,7 +89,7 @@ pub fn validate(code: &[Instruction]) -> Result<(), ValidationError> {
             let Some(&target_index) = label_positions.get(&label) else {
                 return Err(fail(index, &format!("jump targets missing label L{label}")));
             };
-            if matches!(code[target_index], Instruction::Function(_, _) | Instruction::EndFunction) {
+            if matches!(&code[target_index], Instruction::Function(_, _) | Instruction::EndFunction) {
                 return Err(fail(index, &format!("jump target L{label} is a function boundary")));
             }
             if regions[index] != regions[target_index] {
@@ -311,14 +311,18 @@ mod tests {
     }
 
     #[test]
-    fn validator_rejects_jump_directly_to_function_boundary() {
+    fn validator_rejects_jump_between_function_bodies() {
         let code = [
-            Instruction::Jump(4),
-            Instruction::Function("f".into(), vec![]),
+            Instruction::Function("first".into(), vec![]),
+            Instruction::Jump(8),
             Instruction::Null,
             Instruction::Return,
             Instruction::EndFunction,
-            Instruction::Label(4),
+            Instruction::Function("second".into(), vec![]),
+            Instruction::Label(8),
+            Instruction::Null,
+            Instruction::Return,
+            Instruction::EndFunction,
         ];
         let error = validate(&code).unwrap_err();
         assert!(error.message.contains("function boundary"));
