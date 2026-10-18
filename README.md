@@ -38,14 +38,15 @@ cargo run -- --version
 cargo run -- lex examples/hello.qvx
 cargo run -- check examples/hello.qvx
 cargo run -- ir examples/hello.qvx
+cargo run -- vm examples/hello.qvx
 cargo run -- run examples/hello.qvx
 ```
 
-The current interpreter supports basic numeric/string/boolean literals, arithmetic, comparisons, immutable `let` bindings, mutable `mut` bindings, variable assignment (`count = count + 1`), print statements, blocks, if/else, while loops, and named functions with parameters and return values. The language is still incomplete: compound assignment/update syntax, complete function type inference, modules, an IR execution engine, a native compiler backend, and most standard-library features are not implemented. Check the implementation and tests before relying on any feature.
+The current interpreter supports basic numeric/string/boolean literals, arithmetic, comparisons, immutable `let` bindings, mutable `mut` bindings, variable assignment (`count = count + 1`), print statements, blocks, if/else, while loops, and named functions with parameters and return values. The language is still incomplete: compound assignment/update syntax, complete function type inference, modules, a native compiler backend, and most standard-library features are not implemented. Check the implementation and tests before relying on any feature.
 
 ## Repository layout
 
-The prototype now includes an initial type-checking pass, a stack-oriented intermediate representation (IR) lowerer, and a structural IR validator. The `ir` command checks label uniqueness and jump targets, function boundaries, and scope balance before printing instructions. Run `cargo run -- ir examples/hello.qvx` to inspect lowered instructions. The IR is diagnostic output only; it is not yet executed or translated into machine code. The implementation will continue growing in small, testable steps.
+The prototype now includes an initial type-checking pass, a stack-oriented intermediate representation (IR) lowerer, a structural IR validator, and an initial bytecode virtual machine. The `ir` command validates and displays lowered instructions; `vm` executes those instructions, while `run` uses the tree-walking interpreter as a separate execution path. The VM is experimental and does not generate native machine code. The implementation will continue growing in small, testable steps.
 
 ## Getting involved
 
