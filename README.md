@@ -40,7 +40,7 @@ cargo run -- check examples/hello.qvx
 cargo run -- run examples/hello.qvx
 ```
 
-The current interpreter supports basic numeric/string/boolean literals, arithmetic, comparisons, variable declarations, print statements, blocks, if/else, while loops, and named functions with parameters and return values. The language is still incomplete: assignment/update syntax, a stable type checker, modules, a compiler backend, and most standard-library features are not implemented. Check the implementation and tests before relying on any feature.
+The current interpreter supports basic numeric/string/boolean literals, arithmetic, comparisons, immutable `let` bindings, mutable `mut` bindings, variable assignment (`count = count + 1`), print statements, blocks, if/else, while loops, and named functions with parameters and return values. The language is still incomplete: compound assignment/update syntax, a stable type checker, modules, a compiler backend, and most standard-library features are not implemented. Check the implementation and tests before relying on any feature.
 
 ## Repository layout
 
