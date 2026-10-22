@@ -63,10 +63,16 @@ fn run() -> Result<(), String> {
     let path = args[2].as_str();
     let source = read_source(path)?;
 
-    let mut lexer = Lexer::new(&source);
-    let tokens = lexer.scan_tokens().map_err(|error| format!(
-        "{path}:{}:{}: lexical error: {}", error.line, error.column, error.message
-    ))?;
+    // Security scanners consume arbitrary source/log text; do not force it
+    // through the Qorvexa lexer before scanning.
+    let tokens = if command == "security" || command == "trace" {
+        Vec::new()
+    } else {
+        let mut lexer = Lexer::new(&source);
+        lexer.scan_tokens().map_err(|error| format!(
+            "{path}:{}:{}: lexical error: {}", error.line, error.column, error.message
+        ))?
+    };
 
     match command {
         "trace" => {
