@@ -81,7 +81,11 @@ fn run() -> Result<(), String> {
                 println!("  Fix: {}", finding.remediation);
             }
             println!("{} finding(s). Heuristic results require human review.", findings.len());
-            Ok(())
+            if findings.iter().any(|finding| finding.severity == security::Severity::High) {
+                Err("high-severity security findings detected".into())
+            } else {
+                Ok(())
+            }
         }
         "lex" => {
             for token in tokens {
