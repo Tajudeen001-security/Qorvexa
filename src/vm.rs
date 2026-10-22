@@ -152,7 +152,7 @@ impl Vm {
                 Instruction::Binary(operator) => {
                     let right = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
                     let left = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
-                    stack.push(binary(left, operator, right).map_err(|m| self.error(pc, &m))?);
+                    stack.push(binary(left, operator, right, self.max_string_bytes).map_err(|m| self.error(pc, &m))?);
                 }
                 Instruction::Print => {
                     let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
@@ -296,7 +296,7 @@ fn unary(value: Value, operator: &TokenKind) -> Result<Value, String> {
     }
 }
 
-fn binary(left: Value, operator: &TokenKind, right: Value) -> Result<Value, String> {
+fn binary(left: Value, operator: &TokenKind, right: Value, max_string_bytes: usize) -> Result<Value, String> {
     use TokenKind::*;
     match operator {
         Plus => match (left, right) {
@@ -304,9 +304,9 @@ fn binary(left: Value, operator: &TokenKind, right: Value) -> Result<Value, Stri
             (Value::Decimal(a), Value::Decimal(b)) => finite_decimal(a + b),
             (Value::Integer(a), Value::Decimal(b)) => finite_decimal(a as f64 + b),
             (Value::Decimal(a), Value::Integer(b)) => finite_decimal(a + b as f64),
-            (Value::String(a), Value::String(b)) => Ok(Value::String(a + &b)),
-            (Value::String(a), b) => Ok(Value::String(a + &b.to_string())),
-            (a, Value::String(b)) => Ok(Value::String(a.to_string() + &b)),
+            (Value::String(a), Value::String(b)) => concat_bounded(a, b, max_string_bytes),
+            (Value::String(a), b) => concat_bounded(a, b.to_string(), max_string_bytes),
+            (a, Value::String(b)) => concat_bounded(a.to_string(), b, max_string_bytes),
             _ => Err("addition requires numbers or strings".into()),
         },
         Minus | Star | Slash => numeric(left, operator, right),
@@ -315,6 +315,14 @@ fn binary(left: Value, operator: &TokenKind, right: Value) -> Result<Value, Stri
         Greater | GreaterEqual | Less | LessEqual => compare(left, operator, right),
         _ => Err("unsupported binary operation".into()),
     }
+}
+
+fn concat_bounded(mut left: String, right: String, limit: usize) -> Result<Value, String> {
+    if left.len().checked_add(right.len()).filter(|length| *length <= limit).is_none() {
+        return Err("string result exceeds VM size limit".into());
+    }
+    left.push_str(&right);
+    Ok(Value::String(left))
 }
 
 fn numeric(left: Value, operator: &TokenKind, right: Value) -> Result<Value, String> {
@@ -465,6 +473,18 @@ mod tests {
         let code = [Instruction::Text("x".repeat(1_048_577)), Instruction::Print];
         let error = Vm::new().run(&code).unwrap_err();
         assert!(error.message.contains("string literal exceeds"));
+    }
+
+    #[test]
+    fn rejects_string_concatenation_over_limit() {
+        let code = [
+            Instruction::Text("a".repeat(600_000)),
+            Instruction::Text("b".repeat(600_000)),
+            Instruction::Binary(TokenKind::Plus),
+            Instruction::Print,
+        ];
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("string result exceeds"));
     }
 
     #[test]
