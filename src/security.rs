@@ -134,6 +134,62 @@ pub fn scan(source: &str) -> Vec<Finding> {
                 remediation: "Confirm public exposure is intentional and enforce firewall and authentication controls.",
             });
         }
+
+        if active && (lower.contains("access-control-allow-origin: *")
+            || lower.contains("allow_origins = [\"*\"]")
+            || lower.contains("cors = \"*\"")
+            || lower.contains("allow_origin = \"*\""))
+        {
+            findings.push(Finding {
+                rule: "QXSEC008",
+                severity: Severity::Medium,
+                line: line_number,
+                message: "Wildcard cross-origin policy may expose an API to unintended browser origins",
+                remediation: "Allow only the specific trusted origins required by the application and review credentialed requests.",
+            });
+        }
+
+        if active && (lower.contains("auth_enabled = false")
+            || lower.contains("authentication_enabled = false")
+            || lower.contains("require_auth = false")
+            || lower.contains("verify_auth = false"))
+        {
+            findings.push(Finding {
+                rule: "QXSEC009",
+                severity: Severity::High,
+                line: line_number,
+                message: "Authentication appears to be disabled",
+                remediation: "Require authentication on protected routes and add an explicit, reviewed exception only for intentionally public endpoints.",
+            });
+        }
+
+        if active && (lower.contains("debug = true")
+            || lower.contains("debug=true")
+            || lower.contains("debug_mode = true")
+            || lower.contains("debug_mode=true"))
+        {
+            findings.push(Finding {
+                rule: "QXSEC010",
+                severity: Severity::Medium,
+                line: line_number,
+                message: "Debug mode appears to be enabled",
+                remediation: "Disable debug mode in production and ensure errors do not disclose secrets or internal details.",
+            });
+        }
+
+        if active && (lower.contains("md5(")
+            || lower.contains("md5::")
+            || lower.contains("sha1(")
+            || lower.contains("sha1::"))
+        {
+            findings.push(Finding {
+                rule: "QXSEC011",
+                severity: Severity::Medium,
+                line: line_number,
+                message: "MD5 or SHA-1 use detected; these hashes are unsuitable for security-sensitive collision resistance",
+                remediation: "For passwords use a dedicated password-hashing scheme; for signatures or integrity-sensitive uses select a modern, context-appropriate algorithm.",
+            });
+        }
     }
 
     findings
@@ -197,6 +253,20 @@ mod tests {
     fn reports_line_numbers() {
         let findings = scan("# heading\nprint(1)\nlet password = \"something\";");
         assert_eq!(findings[0].line, 3);
+    }
+
+    #[test]
+    fn detects_wildcard_cors_and_disabled_authentication() {
+        let findings = scan("allow_origins = [\"*\"]\nrequire_auth = false");
+        assert!(findings.iter().any(|finding| finding.rule == "QXSEC008"));
+        assert!(findings.iter().any(|finding| finding.rule == "QXSEC009" && finding.severity == Severity::High));
+    }
+
+    #[test]
+    fn detects_debug_mode_and_legacy_hashes() {
+        let findings = scan("debug_mode = true\nlet digest = sha1(data)");
+        assert!(findings.iter().any(|finding| finding.rule == "QXSEC010"));
+        assert!(findings.iter().any(|finding| finding.rule == "QXSEC011"));
     }
 }
 
