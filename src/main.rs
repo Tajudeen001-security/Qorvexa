@@ -19,6 +19,7 @@ use std::fs;
 use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 
 fn usage(program: &str) {
     eprintln!("Qorvexa {VERSION} — experimental language prototype");
@@ -33,6 +34,15 @@ fn usage(program: &str) {
 }
 
 fn read_source(path: &str) -> Result<String, String> {
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("cannot inspect {path}: {error}"))?;
+    if metadata.len() > MAX_SOURCE_BYTES {
+        return Err(format!(
+            "source file {path} is {} bytes; Qorvexa currently limits each input file to {} bytes",
+            metadata.len(),
+            MAX_SOURCE_BYTES
+        ));
+    }
     fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))
 }
 
