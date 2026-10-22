@@ -199,3 +199,133 @@ mod tests {
         assert_eq!(findings[0].line, 3);
     }
 }
+
+
+/// Inspect local log/trace text for defensive incident-triage indicators.
+/// Does not connect to hosts, execute commands, or print raw log lines.
+pub fn scan_trace(source: &str) -> Vec<Finding> {
+    use std::collections::HashMap;
+
+    let mut findings = Vec::new();
+    let mut auth_failures: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut threshold_reported = false;
+
+    for (index, line) in source.lines().enumerate() {
+        let line_number = index + 1;
+        let lower = line.to_ascii_lowercase();
+        let auth_failure = [
+            "failed login", "login failed", "authentication failed",
+            "invalid password", "invalid credentials", "login failure",
+            "auth_failure", "authentication error",
+        ].iter().any(|needle| lower.contains(needle));
+
+        if auth_failure {
+            if let Some(address) = ipv4_in_line(line) {
+                let entry = auth_failures.entry(address).or_insert((0, line_number));
+                entry.0 = entry.0.saturating_add(1);
+                if entry.0 == 5 && !threshold_reported {
+                    findings.push(Finding {
+                        rule: "QXTRACE001",
+                        severity: Severity::High,
+                        line: line_number,
+                        message: "At least five authentication failures from one IPv4 address; review for possible brute-force activity",
+                        remediation: "Correlate with successful logins and account activity; apply rate limits or temporary blocks through your approved security controls.",
+                    });
+                    threshold_reported = true;
+                } else if entry.0 == 5 {
+                    findings.push(Finding {
+                        rule: "QXTRACE001",
+                        severity: Severity::High,
+                        line: line_number,
+                        message: "Another source address reached the authentication-failure threshold",
+                        remediation: "Correlate with successful logins and account activity; apply rate limits or temporary blocks through your approved security controls.",
+                    });
+                }
+            }
+        }
+
+        let indicators: [(&str, Severity, &str, &str); 4] = [
+            ("../", Severity::Medium, "QXTRACE002", "Path traversal pattern appears in a log entry"),
+            ("union select", Severity::High, "QXTRACE003", "Possible SQL-injection probe appears in a log entry"),
+            ("<script", Severity::Medium, "QXTRACE004", "Possible script-injection probe appears in a log entry"),
+            ("powershell -enc", Severity::Medium, "QXTRACE005", "Encoded PowerShell invocation appears in a log entry"),
+        ];
+        for (needle, severity, rule, message) in indicators {
+            if lower.contains(needle) {
+                let remediation = match rule {
+                    "QXTRACE002" => "Check the affected route and ensure file paths are normalized and confined to an allowed directory.",
+                    "QXTRACE003" => "Review the request and confirm database access uses parameterized queries.",
+                    "QXTRACE004" => "Check input handling and output encoding; confirm the probe did not execute in a browser.",
+                    _ => "Validate the host alert against endpoint telemetry and your approved incident-response procedure.",
+                };
+                findings.push(Finding {
+                    rule,
+                    severity,
+                    line: line_number,
+                    message,
+                    remediation,
+                });
+                // Report one finding per rule per line, even if the pattern repeats.
+            }
+        }
+    }
+    findings
+}
+
+fn ipv4_in_line(line: &str) -> Option<String> {
+    for token in line.split(|ch: char| !(ch.is_ascii_digit() || ch == '.')) {
+        let octets: Vec<&str> = token.split('.').collect();
+        if octets.len() != 4 || octets.iter().any(|part| part.is_empty() || part.len() > 3) {
+            continue;
+        }
+        let mut valid = true;
+        for part in &octets {
+            match part.parse::<u16>() {
+                Ok(value) if value <= 255 => {}
+                _ => { valid = false; break; }
+            }
+        }
+        if valid {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+
+    #[test]
+    fn detects_repeated_auth_failures_without_echoing_ip_or_log() {
+        let logs = (0..5)
+            .map(|_| "2026-10-22 12:00:00 203.0.113.8 authentication failed")
+            .collect::<Vec<_>>()
+            .join("\n");
+        let findings = scan_trace(&logs);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule, "QXTRACE001");
+        assert_eq!(findings[0].line, 5);
+        assert!(!format!("{:?}", findings).contains("203.0.113.8"));
+    }
+
+    #[test]
+    fn detects_common_web_attack_probes() {
+        let findings = scan_trace("GET /../../etc/passwd\nGET /search?q= UNION SELECT password FROM users\nGET /?x=<script>");
+        assert!(findings.iter().any(|finding| finding.rule == "QXTRACE002"));
+        assert!(findings.iter().any(|finding| finding.rule == "QXTRACE003"));
+        assert!(findings.iter().any(|finding| finding.rule == "QXTRACE004"));
+    }
+
+    #[test]
+    fn ignores_valid_single_auth_failure_below_threshold() {
+        let findings = scan_trace("10.0.0.8 authentication failed");
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn ipv4_parser_rejects_invalid_addresses() {
+        assert_eq!(ipv4_in_line("source 192.168.1.20 auth failed"), Some("192.168.1.20".into()));
+        assert_eq!(ipv4_in_line("source 999.168.1.20 auth failed"), None);
+    }
+}
