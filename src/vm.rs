@@ -32,6 +32,10 @@ pub struct Vm {
     max_operand_stack: usize,
     max_string_bytes: usize,
     max_scopes: usize,
+    max_bindings: usize,
+    max_output_lines: usize,
+    max_output_bytes: usize,
+    output_bytes: usize,
     call_depth: usize,
     max_call_depth: usize,
 }
@@ -48,6 +52,10 @@ impl Vm {
             max_operand_stack: 65_536,
             max_string_bytes: 1_048_576,
             max_scopes: 256,
+            max_bindings: 65_536,
+            max_output_lines: 65_536,
+            max_output_bytes: 16 * 1024 * 1024,
+            output_bytes: 0,
             call_depth: 0,
             max_call_depth: 128,
         }
@@ -56,6 +64,7 @@ impl Vm {
     pub fn run(&mut self, code: &[Instruction]) -> Result<Vec<String>, VmError> {
         validate(code).map_err(|e| VmError { instruction: e.instruction, message: e.message })?;
         self.output.clear();
+        self.output_bytes = 0;
         self.scopes = vec![HashMap::new()];
         self.steps = 0;
         self.call_depth = 0;
@@ -135,6 +144,10 @@ impl Vm {
                     if self.scopes.last().expect("VM always has a scope").contains_key(name) {
                         return Err(self.error(pc, &format!("'{name}' is already declared in this scope")));
                     }
+                    let binding_count: usize = self.scopes.iter().map(HashMap::len).sum();
+                    if binding_count >= self.max_bindings {
+                        return Err(self.error(pc, "maximum variable binding count exceeded"));
+                    }
                     self.scopes.last_mut().expect("VM always has a scope").insert(name.clone(), (value, *mutable));
                 }
                 Instruction::Store(name) => {
@@ -156,7 +169,7 @@ impl Vm {
                 }
                 Instruction::Print => {
                     let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
-                    self.output.push(value.to_string());
+                    self.push_output(pc, value.to_string())?;
                 }
                 Instruction::Pop => { pop(&mut stack).map_err(|m| self.error(pc, &m))?; }
                 Instruction::Label(_) => {}
@@ -189,7 +202,7 @@ impl Vm {
                             return Err(self.error(pc, "print expects exactly one argument"));
                         }
                         let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
-                        self.output.push(value.to_string());
+                        self.push_output(pc, value.to_string())?;
                         stack.push(Value::Null);
                         pc += 1;
                         continue;
@@ -266,6 +279,20 @@ impl Vm {
             }
         }
         Err(format!("undefined variable '{name}'"))
+    }
+
+    fn push_output(&mut self, instruction: usize, line: String) -> Result<(), VmError> {
+        let next_bytes = self.output_bytes.checked_add(line.len())
+            .ok_or_else(|| self.error(instruction, "output byte count overflow"))?;
+        if self.output.len() >= self.max_output_lines {
+            return Err(self.error(instruction, "maximum output line count exceeded"));
+        }
+        if next_bytes > self.max_output_bytes {
+            return Err(self.error(instruction, "maximum output size exceeded"));
+        }
+        self.output_bytes = next_bytes;
+        self.output.push(line);
+        Ok(())
     }
 
     fn error(&self, instruction: usize, message: &str) -> VmError {
@@ -497,6 +524,17 @@ mod tests {
         ];
         let error = Vm::new().run(&code).unwrap_err();
         assert!(error.message.contains("decimal overflow"));
+    }
+
+    #[test]
+    fn rejects_excessive_output_lines() {
+        let mut code = Vec::new();
+        for _ in 0..65_537 {
+            code.push(Instruction::Int(1));
+            code.push(Instruction::Print);
+        }
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("output line count"));
     }
 
     #[test]
