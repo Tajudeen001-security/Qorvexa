@@ -422,8 +422,7 @@ mod tests {
 
     #[test]
     fn rejects_excessive_operand_stack_growth() {
-        let mut code = vec![Instruction::Int(1); 65_537];
-        code.push(Instruction::Print);
+        let code = vec![Instruction::Int(1); 65_537];
         let error = Vm::new().run(&code).unwrap_err();
         assert!(error.message.contains("operand stack limit"));
     }
