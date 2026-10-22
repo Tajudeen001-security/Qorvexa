@@ -122,11 +122,15 @@ The core standard library should stay coherent; specialized domains may live in 
 
 Before a stable release, the project must define semantic versioning, language editions, deprecation rules, package compatibility, and a conformance suite. Until then, syntax and APIs may change.
 
-## 11. Initial milestone
+## 11. Defensive security tooling
+
+The current `security <file>` CLI command is an early, dependency-free heuristic scanner for common source/config mistakes. It checks for likely hard-coded secrets, disabled TLS verification, plain HTTP URLs, overly broad permissions, dynamic evaluation/shell use, private-key markers, and services bound to every network interface. It does not execute the inspected file, perform network probing, prove a system is secure, or replace specialist security testing. Future defensive tooling should prioritize authorized asset inventory, safe configuration audits, log/trace analysis, incident timelines, detection rules, and human-reviewed response actions. Any future network or system-control features must have explicit scope and authorization safeguards.
+
+## 12. Initial milestone
 
 The first implementation milestone is a small, testable compiler foundation. The project should add one layer at a time and demonstrate each with automated tests. It must not claim support for AI, mobile, graphics, robotics, space, or operating-system development until the corresponding implementation and libraries exist.
 
-## 12. Open design decisions
+## 13. Open design decisions
 
 - Final type and memory model.
 - Parser and grammar strategy.
