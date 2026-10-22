@@ -224,6 +224,9 @@ impl Vm {
                     self.scopes.pop();
                 }
             }
+            if stack.len() > self.max_operand_stack {
+                return Err(self.error(pc, "operand stack limit exceeded"));
+            }
             pc += 1;
         }
         Ok(Flow::Continue)
@@ -415,6 +418,14 @@ mod tests {
         let second_ast = Parser::new(second_tokens).parse().unwrap();
         let second_code = Lowerer::new().lower(&second_ast).unwrap();
         assert!(vm.run(&second_code).unwrap_err().message.contains("undefined variable"));
+    }
+
+    #[test]
+    fn rejects_excessive_operand_stack_growth() {
+        let mut code = vec![Instruction::Int(1); 65_537];
+        code.push(Instruction::Print);
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("operand stack limit"));
     }
 
     #[test]
