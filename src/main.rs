@@ -30,6 +30,7 @@ fn usage(program: &str) {
     eprintln!("  {program} vm <source.qvx>    Execute lowered IR in the bytecode VM");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
     eprintln!("  {program} security <file>    Scan source/config for common security risks");
+    eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -68,6 +69,21 @@ fn run() -> Result<(), String> {
     ))?;
 
     match command {
+        "trace" => {
+            let findings = security::scan_trace(&source);
+            if findings.is_empty() {
+                println!("Trace scan: no supported indicators detected in {path}");
+                println!("Note: heuristic triage only; absence of findings does not mean the system is secure.");
+                return Ok(());
+            }
+            println!("Qorvexa Defensive Trace Triage — {path}");
+            for finding in &findings {
+                println!("{} {} line {}: {}", finding.severity.as_str(), finding.rule, finding.line, finding.message);
+                println!("  Next step: {}", finding.remediation);
+            }
+            println!("{} finding(s). Validate each result against surrounding logs and telemetry.", findings.len());
+            Ok(())
+        }
         "security" => {
             let findings = security::scan(&source);
             if findings.is_empty() {
