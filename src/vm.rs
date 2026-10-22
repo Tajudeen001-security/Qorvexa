@@ -30,6 +30,8 @@ pub struct Vm {
     steps: usize,
     max_steps: usize,
     max_operand_stack: usize,
+    max_string_bytes: usize,
+    max_scopes: usize,
     call_depth: usize,
     max_call_depth: usize,
 }
@@ -44,6 +46,8 @@ impl Vm {
             steps: 0,
             max_steps: 1_000_000,
             max_operand_stack: 65_536,
+            max_string_bytes: 1_048_576,
+            max_scopes: 256,
             call_depth: 0,
             max_call_depth: 128,
         }
@@ -117,7 +121,12 @@ impl Vm {
                     }
                     stack.push(Value::Decimal(*v));
                 },
-                Instruction::Text(v) => stack.push(Value::String(v.clone())),
+                Instruction::Text(v) => {
+                    if v.len() > self.max_string_bytes {
+                        return Err(self.error(pc, "string literal exceeds VM size limit"));
+                    }
+                    stack.push(Value::String(v.clone()));
+                },
                 Instruction::Bool(v) => stack.push(Value::Boolean(*v)),
                 Instruction::Null => stack.push(Value::Null),
                 Instruction::Load(name) => stack.push(self.lookup(name).map_err(|m| self.error(pc, &m))?),
@@ -200,6 +209,10 @@ impl Vm {
                     arguments.reverse();
                     self.call_depth += 1;
                     let scope_base = self.scopes.len();
+                    if scope_base >= self.max_scopes {
+                        self.call_depth -= 1;
+                        return Err(self.error(pc, "maximum scope depth exceeded"));
+                    }
                     self.scopes.push(HashMap::new());
                     for (parameter, value) in function.parameters.iter().zip(arguments) {
                         self.scopes.last_mut().unwrap().insert(parameter.clone(), (value, false));
@@ -216,7 +229,12 @@ impl Vm {
                     let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
                     return Ok(Flow::Return(value));
                 }
-                Instruction::EnterScope => self.scopes.push(HashMap::new()),
+                Instruction::EnterScope => {
+                    if self.scopes.len() >= self.max_scopes {
+                        return Err(self.error(pc, "maximum scope depth exceeded"));
+                    }
+                    self.scopes.push(HashMap::new());
+                },
                 Instruction::ExitScope => {
                     if self.scopes.len() <= 1 {
                         return Err(self.error(pc, "cannot exit the global scope"));
@@ -272,7 +290,7 @@ fn truthy(value: &Value) -> bool {
 fn unary(value: Value, operator: &TokenKind) -> Result<Value, String> {
     match (operator, value) {
         (TokenKind::Minus, Value::Integer(v)) => v.checked_neg().map(Value::Integer).ok_or_else(|| "integer overflow in unary minus".into()),
-        (TokenKind::Minus, Value::Decimal(v)) => Ok(Value::Decimal(-v)),
+        (TokenKind::Minus, Value::Decimal(v)) => finite_decimal(-v),
         (TokenKind::Bang, v) => Ok(Value::Boolean(!truthy(&v))),
         _ => Err("unsupported unary operation".into()),
     }
@@ -283,9 +301,9 @@ fn binary(left: Value, operator: &TokenKind, right: Value) -> Result<Value, Stri
     match operator {
         Plus => match (left, right) {
             (Value::Integer(a), Value::Integer(b)) => a.checked_add(b).map(Value::Integer).ok_or_else(|| "integer overflow in addition".into()),
-            (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(a + b)),
-            (Value::Integer(a), Value::Decimal(b)) => Ok(Value::Decimal(a as f64 + b)),
-            (Value::Decimal(a), Value::Integer(b)) => Ok(Value::Decimal(a + b as f64)),
+            (Value::Decimal(a), Value::Decimal(b)) => finite_decimal(a + b),
+            (Value::Integer(a), Value::Decimal(b)) => finite_decimal(a as f64 + b),
+            (Value::Decimal(a), Value::Integer(b)) => finite_decimal(a + b as f64),
             (Value::String(a), Value::String(b)) => Ok(Value::String(a + &b)),
             (Value::String(a), b) => Ok(Value::String(a + &b.to_string())),
             (a, Value::String(b)) => Ok(Value::String(a.to_string() + &b)),
@@ -317,12 +335,20 @@ fn numeric(left: Value, operator: &TokenKind, right: Value) -> Result<Value, Str
         _ => return Err("arithmetic requires numeric values".into()),
     };
     if operator == &TokenKind::Slash && b == 0.0 { return Err("division by zero".into()); }
-    Ok(Value::Decimal(match operator {
+    finite_decimal(match operator {
         TokenKind::Minus => a - b,
         TokenKind::Star => a * b,
         TokenKind::Slash => a / b,
         _ => return Err("unsupported arithmetic operation".into()),
-    }))
+    })
+}
+
+fn finite_decimal(value: f64) -> Result<Value, String> {
+    if value.is_finite() {
+        Ok(Value::Decimal(value))
+    } else {
+        Err("decimal overflow or non-finite result".into())
+    }
 }
 
 fn compare(left: Value, operator: &TokenKind, right: Value) -> Result<Value, String> {
@@ -432,6 +458,33 @@ mod tests {
         let code = [Instruction::Decimal(f64::NAN), Instruction::Print];
         let error = Vm::new().run(&code).unwrap_err();
         assert!(error.message.contains("non-finite"));
+    }
+
+    #[test]
+    fn rejects_oversized_string_literal() {
+        let code = [Instruction::Text("x".repeat(1_048_577)), Instruction::Print];
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("string literal exceeds"));
+    }
+
+    #[test]
+    fn rejects_decimal_overflow() {
+        let code = [
+            Instruction::Decimal(f64::MAX),
+            Instruction::Decimal(f64::MAX),
+            Instruction::Binary(TokenKind::Plus),
+            Instruction::Print,
+        ];
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("decimal overflow"));
+    }
+
+    #[test]
+    fn rejects_excessive_scope_depth() {
+        let mut code = vec![Instruction::EnterScope; 257];
+        code.extend(vec![Instruction::ExitScope; 257]);
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("scope depth"));
     }
 
     #[test]
