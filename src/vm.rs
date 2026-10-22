@@ -29,6 +29,7 @@ pub struct Vm {
     output: Vec<String>,
     steps: usize,
     max_steps: usize,
+    max_operand_stack: usize,
     call_depth: usize,
     max_call_depth: usize,
 }
@@ -42,6 +43,7 @@ impl Vm {
             output: Vec::new(),
             steps: 0,
             max_steps: 1_000_000,
+            max_operand_stack: 65_536,
             call_depth: 0,
             max_call_depth: 128,
         }
@@ -101,10 +103,20 @@ impl Vm {
             if self.steps > self.max_steps {
                 return Err(self.error(pc, "execution step limit exceeded"));
             }
+            // Bound memory consumed by malformed or adversarial bytecode. Check at
+            // the top of the loop so jump paths are covered as well as fallthrough.
+            if stack.len() > self.max_operand_stack {
+                return Err(self.error(pc, "operand stack limit exceeded"));
+            }
             let instruction = &code[pc];
             match instruction {
                 Instruction::Int(v) => stack.push(Value::Integer(*v)),
-                Instruction::Decimal(v) => stack.push(Value::Decimal(*v)),
+                Instruction::Decimal(v) => {
+                    if !v.is_finite() {
+                        return Err(self.error(pc, "non-finite decimal values are not supported"));
+                    }
+                    stack.push(Value::Decimal(*v));
+                },
                 Instruction::Text(v) => stack.push(Value::String(v.clone())),
                 Instruction::Bool(v) => stack.push(Value::Boolean(*v)),
                 Instruction::Null => stack.push(Value::Null),
@@ -403,6 +415,13 @@ mod tests {
         let second_ast = Parser::new(second_tokens).parse().unwrap();
         let second_code = Lowerer::new().lower(&second_ast).unwrap();
         assert!(vm.run(&second_code).unwrap_err().message.contains("undefined variable"));
+    }
+
+    #[test]
+    fn rejects_non_finite_decimal_literal() {
+        let code = [Instruction::Decimal(f64::NAN), Instruction::Print];
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("non-finite"));
     }
 
     #[test]
