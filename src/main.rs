@@ -3,6 +3,7 @@ mod interpreter;
 mod ir;
 mod lexer;
 mod parser;
+mod security;
 mod type_checker;
 mod vm;
 
@@ -27,6 +28,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ir <source.qvx>    Show lowered intermediate representation");
     eprintln!("  {program} vm <source.qvx>    Execute lowered IR in the bytecode VM");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
+    eprintln!("  {program} security <file>    Scan source/config for common security risks");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -56,6 +58,21 @@ fn run() -> Result<(), String> {
     ))?;
 
     match command {
+        "security" => {
+            let findings = security::scan(&source);
+            if findings.is_empty() {
+                println!("Security scan: no known patterns detected in {path}");
+                println!("Note: heuristic scan only; this is not proof that the file is secure.");
+                return Ok(());
+            }
+            println!("Qorvexa Security Scan — {path}");
+            for finding in &findings {
+                println!("{} {} line {}: {}", finding.severity.as_str(), finding.rule, finding.line, finding.message);
+                println!("  Fix: {}", finding.remediation);
+            }
+            println!("{} finding(s). Heuristic results require human review.", findings.len());
+            Ok(())
+        }
         "lex" => {
             for token in tokens {
                 println!("{}:{}\t{:?}", token.line, token.column, token.kind);
