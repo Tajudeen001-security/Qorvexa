@@ -1,0 +1,201 @@
+//! Lightweight, dependency-free security checks for Qorvexa source and config files.
+//! This is a heuristic scanner, not a substitute for review or a full SAST engine.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    High,
+    Medium,
+    Low,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::High => "HIGH",
+            Severity::Medium => "MEDIUM",
+            Severity::Low => "LOW",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub rule: &'static str,
+    pub severity: Severity,
+    pub line: usize,
+    pub message: &'static str,
+    pub remediation: &'static str,
+}
+
+/// Inspect source text for common security mistakes. Findings intentionally
+/// omit the matched text so a scan does not echo a detected credential.
+pub fn scan(source: &str) -> Vec<Finding> {
+    let mut findings = Vec::new();
+
+    for (index, line) in source.lines().enumerate() {
+        let line_number = index + 1;
+        let lower = line.to_ascii_lowercase();
+        let trimmed = lower.trim();
+
+        // Ignore comments for most rules to reduce obvious false positives.
+        let active = !trimmed.starts_with("//") && !trimmed.starts_with('#');
+
+        if active && looks_like_hardcoded_secret(trimmed) {
+            findings.push(Finding {
+                rule: "QXSEC001",
+                severity: Severity::High,
+                line: line_number,
+                message: "Possible hard-coded credential or secret",
+                remediation: "Load secrets from environment variables or a secret manager; rotate any real exposed credential.",
+            });
+        }
+
+        if active && (lower.contains("danger_accept_invalid_certs")
+            || lower.contains("verify_tls = false")
+            || lower.contains("tls_verify=false")
+            || lower.contains("ssl_verify=false")
+            || lower.contains("curl -k ")
+            || lower.contains("curl --insecure"))
+        {
+            findings.push(Finding {
+                rule: "QXSEC002",
+                severity: Severity::High,
+                line: line_number,
+                message: "TLS certificate verification may be disabled",
+                remediation: "Keep certificate verification enabled and fix the trust configuration instead.",
+            });
+        }
+
+        if active && lower.contains("http://")
+            && !lower.contains("localhost")
+            && !lower.contains("127.0.0.1")
+            && !lower.contains("example.com")
+        {
+            findings.push(Finding {
+                rule: "QXSEC003",
+                severity: Severity::Medium,
+                line: line_number,
+                message: "Plain HTTP URL may expose traffic to interception",
+                remediation: "Prefer HTTPS for network traffic; use HTTP only where transport security is not required.",
+            });
+        }
+
+        if active && (lower.contains("chmod 777")
+            || lower.contains("permissions = \"*\"")
+            || lower.contains("allow_all = true")
+            || lower.contains("allow-all: true"))
+        {
+            findings.push(Finding {
+                rule: "QXSEC004",
+                severity: Severity::High,
+                line: line_number,
+                message: "Potentially over-broad permissions",
+                remediation: "Apply least privilege and grant only the specific access required.",
+            });
+        }
+
+        if active && (lower.contains("eval(")
+            || lower.contains("eval (")
+            || lower.contains("exec(")
+            || lower.contains("shell=true")
+            || lower.contains("shell = true"))
+        {
+            findings.push(Finding {
+                rule: "QXSEC005",
+                severity: Severity::Medium,
+                line: line_number,
+                message: "Dynamic evaluation or shell execution may enable injection",
+                remediation: "Avoid evaluating untrusted strings; use structured APIs and validate inputs.",
+            });
+        }
+
+        if active && (line.contains("-----BEGIN PRIVATE KEY-----")
+            || line.contains("-----BEGIN RSA PRIVATE KEY-----")
+            || line.contains("-----BEGIN OPENSSH PRIVATE KEY-----"))
+        {
+            findings.push(Finding {
+                rule: "QXSEC006",
+                severity: Severity::High,
+                line: line_number,
+                message: "Private-key material appears in source",
+                remediation: "Remove the key from source control, rotate it, and use a secure secret store.",
+            });
+        }
+
+        if active && (lower.contains("bind(\"0.0.0.0\"")
+            || lower.contains("host = \"0.0.0.0\"")
+            || lower.contains("listen(\"0.0.0.0\""))
+        {
+            findings.push(Finding {
+                rule: "QXSEC007",
+                severity: Severity::Low,
+                line: line_number,
+                message: "Service may listen on every network interface",
+                remediation: "Confirm public exposure is intentional and enforce firewall and authentication controls.",
+            });
+        }
+    }
+
+    findings
+}
+
+fn looks_like_hardcoded_secret(line: &str) -> bool {
+    let assignment = line.contains('=');
+    if !assignment {
+        return false;
+    }
+
+    let secret_name = [
+        "password", "passwd", "api_key", "apikey", "access_token",
+        "auth_token", "client_secret", "secret_key", "private_key",
+        "bearer_token",
+    ].iter().any(|name| line.contains(name));
+
+    let has_literal = line.contains('"') || line.contains('\'');
+    let looks_placeholder = [
+        "your_", "example", "placeholder", "changeme", "change_me",
+        "redacted", "process.env", "env(", "secret://",
+    ].iter().any(|placeholder| line.contains(placeholder));
+
+    secret_name && has_literal && !looks_placeholder
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_secret_without_echoing_credential() {
+        let findings = scan("let api_key = \"real-looking-value\";");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule, "QXSEC001");
+        assert_eq!(findings[0].severity, Severity::High);
+        assert!(!format!("{:?}", findings[0]).contains("real-looking-value"));
+    }
+
+    #[test]
+    fn ignores_common_secret_placeholders_and_comments() {
+        assert!(scan("// api_key = \"example\"").is_empty());
+        assert!(scan("let api_key = \"YOUR_API_KEY\";").is_empty());
+    }
+
+    #[test]
+    fn flags_disabled_tls_and_plain_http() {
+        let findings = scan("verify_tls = false\nlet endpoint = \"http://service.internal\";");
+        assert!(findings.iter().any(|f| f.rule == "QXSEC002"));
+        assert!(findings.iter().any(|f| f.rule == "QXSEC003"));
+    }
+
+    #[test]
+    fn flags_injection_and_overbroad_permissions() {
+        let findings = scan("shell = true\nallow_all = true");
+        assert!(findings.iter().any(|f| f.rule == "QXSEC004"));
+        assert!(findings.iter().any(|f| f.rule == "QXSEC005"));
+    }
+
+    #[test]
+    fn reports_line_numbers() {
+        let findings = scan("# heading\nprint(1)\nlet password = \"something\";");
+        assert_eq!(findings[0].line, 3);
+    }
+}
