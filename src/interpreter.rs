@@ -2,6 +2,7 @@ use crate::lexer::TokenKind;
 use crate::parser::{Expr, Stmt};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -10,7 +11,7 @@ pub enum Value {
     String(String),
     Boolean(bool),
     Null,
-    List(Vec<Value>),}
+    List(Arc<Vec<Value>>),}
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -157,7 +158,7 @@ impl Interpreter {
             Expr::List(elements) => {
                 let mut values = Vec::with_capacity(elements.len());
                 for element in elements { values.push(self.evaluate(element)?); }
-                Ok(Value::List(values))
+                Ok(Value::List(Arc::new(values)))
             }
             Expr::Index { collection, index } => {
                 let collection = self.evaluate(collection)?;
