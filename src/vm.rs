@@ -207,6 +207,18 @@ impl Vm {
                         pc += 1;
                         continue;
                     }
+                    if name == "len" {
+                        if *argument_count != 1 {
+                            return Err(self.error(pc, "len expects exactly one string argument"));
+                        }
+                        let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                        match value {
+                            Value::String(text) => stack.push(Value::Integer(text.chars().count() as i64)),
+                            _ => return Err(self.error(pc, "len expects a string argument")),
+                        }
+                        pc += 1;
+                        continue;
+                    }
                     let function = self.functions.get(name).cloned()
                         .ok_or_else(|| self.error(pc, &format!("undefined function '{name}'")))?;
                     if function.parameters.len() != *argument_count {
@@ -422,6 +434,18 @@ mod tests {
     }
 
     #[test]
+    fn len_builtin_matches_interpreter_for_unicode_strings() {
+        let source = "print(len(\"Qorvexa\")); print(len(\"é🙂\"))";
+        assert_eq!(run_source(source).unwrap(), vec!["7", "2"]);
+        assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap());
+    }
+
+    #[test]
+    fn len_builtin_rejects_non_string_values() {
+        assert!(run_source("print(len(42))").unwrap_err().contains("len expects a string"));
+    }
+
+    #[test]
     fn executes_print_call_syntax() {
         assert_eq!(run_source("print(\"hello\")").unwrap(), vec!["hello"]);
     }
@@ -453,6 +477,7 @@ mod tests {
         let programs = [
             "print(2 + 3 * 4)",
             "print(null)",
+            "print(len(\"Qorvexa\")); print(len(\"é🙂\"))",
             "fn empty() { return null } print(empty())",
             "fn empty() { return } print(empty())",
             "mut n = 0; while (n < 4) { print(n); n = n + 1; }",
