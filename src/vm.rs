@@ -471,6 +471,19 @@ mod tests {
     }
 
     #[test]
+    fn explicitly_checks_null_output_in_both_engines() {
+        let programs = [
+            ("print(null)", vec!["null"]),
+            ("fn empty() { return null } print(empty())", vec!["null"]),
+            ("fn empty() { return } print(empty())", vec!["null"]),
+        ];
+        for (source, expected) in programs {
+            assert_eq!(run_source(source).unwrap(), expected, "VM output for: {source}");
+            assert_eq!(interpreter_output(source).unwrap(), expected, "interpreter output for: {source}");
+        }
+    }
+
+    #[test]
     fn vm_instance_can_be_reused_without_leaking_variables() {
         let mut vm = Vm::new();
         let first_tokens = Lexer::new("let secret = 41; print(secret)").scan_tokens().unwrap();
