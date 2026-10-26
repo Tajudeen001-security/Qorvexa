@@ -187,6 +187,15 @@ impl Interpreter {
                     self.output.push(value.to_string());
                     return Ok(Value::Null);
                 }
+                if name == "len" {
+                    if arguments.len() != 1 {
+                        return Err(RuntimeError { message: "len expects exactly one string argument".into() });
+                    }
+                    return match self.evaluate(&arguments[0])? {
+                        Value::String(value) => Ok(Value::Integer(value.chars().count() as i64)),
+                        _ => Err(RuntimeError { message: "len expects a string argument".into() }),
+                    };
+                }
                 let function = self.functions.get(name).cloned()
                     .ok_or_else(|| RuntimeError { message: format!("undefined function '{name}'") })?;
                 if function.parameters.len() != arguments.len() {
@@ -341,6 +350,16 @@ mod tests {
     #[test]
     fn prints_null_literal() {
         assert_eq!(run_source("print(null)").unwrap(), vec!["null"]);
+    }
+
+    #[test]
+    fn len_counts_unicode_characters_not_utf8_bytes() {
+        assert_eq!(execute("print(len(\"Qorvexa\")); print(len(\"é🙂\"))").unwrap(), vec!["7", "2"]);
+    }
+
+    #[test]
+    fn len_rejects_non_string_values() {
+        assert!(execute("print(len(42))").unwrap_err().contains("len expects a string"));
     }
 
     #[test]
