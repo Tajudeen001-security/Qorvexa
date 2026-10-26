@@ -2,6 +2,7 @@ use crate::ir::{validate, Instruction};
 use crate::interpreter::Value;
 use crate::lexer::TokenKind;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VmError {
@@ -145,7 +146,7 @@ impl Vm {
                     let mut values = Vec::with_capacity(*count);
                     for _ in 0..*count { values.push(pop(&mut stack).map_err(|m| self.error(pc, &m))?); }
                     values.reverse();
-                    stack.push(Value::List(values));
+                    stack.push(Value::List(Arc::new(values)));
                 }
                 Instruction::Index => {
                     let index = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
