@@ -1,10 +1,6 @@
-# Qorvexa Language Specification — Draft 0.1
+## List semantics
 
-**Status:** Design draft, subject to change  
-**Project:** Qorvexa  
-**Attribution:** By JagX and JRILICENSE
-
-This document records the initial design direction. It is not yet a finalized language standard. Any feature described as planned must not be treated as implemented until the compiler and tests prove it.
+List literals use square brackets: `[expression, ...]`. Empty lists and a trailing comma are allowed. Indexing uses `collection[index]` with zero-based integer indexes. A non-integer index, a non-list collection, or an index outside `0..length` is an error. Both interpreter and VM must produce equivalent results and safe errors.
 
 ## 1. Design principles
 
