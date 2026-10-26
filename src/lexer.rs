@@ -1,7 +1,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     Identifier(String), Integer(String), Decimal(String), StringLiteral(String),
-    Fn, Let, Mut, Return, If, Else, While, True, False, Print,
+    Fn, Let, Mut, Return, If, Else, While, True, False, Null, Print,
     LeftParen, RightParen, LeftBrace, RightBrace, Comma, Semicolon, Colon, Arrow,
     Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
     Greater, GreaterEqual, Eof,
@@ -105,7 +105,7 @@ impl Lexer {
             "fn" => TokenKind::Fn, "let" => TokenKind::Let, "mut" => TokenKind::Mut,
             "return" => TokenKind::Return, "if" => TokenKind::If, "else" => TokenKind::Else,
             "while" => TokenKind::While, "true" => TokenKind::True, "false" => TokenKind::False,
-            "print" => TokenKind::Print, _ => TokenKind::Identifier(text),
+            "null" => TokenKind::Null, "print" => TokenKind::Print, _ => TokenKind::Identifier(text),
         };
         self.token(kind)
     }
@@ -136,6 +136,7 @@ mod tests {
         let tokens = Lexer::new("fn main() { let n = 2 + 3; print(n) }").scan_tokens().unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::Fn));
         assert!(tokens.iter().any(|t| t.kind == TokenKind::Plus));
+        assert!(Lexer::new("let nothing = null").scan_tokens().unwrap().iter().any(|t| t.kind == TokenKind::Null));
         assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
     }
     #[test]
