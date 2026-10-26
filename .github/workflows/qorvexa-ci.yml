@@ -1,0 +1,36 @@
+name: Qorvexa Rust CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qorvexa-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (stable Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Compile all targets
+        run: cargo check --all-targets
+      - name: Run all tests
+        run: cargo test --all-targets
+      - name: Smoke-test CLI and sample program
+        run: |
+          cargo run -- --version
+          cargo run -- check examples/hello.qvx
+          cargo run -- vm examples/hello.qvx
+          cargo run -- run examples/hello.qvx
