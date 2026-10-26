@@ -452,6 +452,7 @@ mod tests {
     fn vm_matches_interpreter_for_core_programs() {
         let programs = [
             "print(2 + 3 * 4)",
+            "print(null)",
             "mut n = 0; while (n < 4) { print(n); n = n + 1; }",
             "if (3 > 2) { print(\"yes\") } else { print(\"no\") }",
             "fn add(a, b) { return a + b } print(add(8, 5))",
