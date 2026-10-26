@@ -55,12 +55,12 @@ fn json_string(value: &str) -> String {
     escaped.push('"');
     for ch in value.chars() {
         match ch {
-            '"' => escaped.push_str("\\\\\\""),
-            '\\\\' => escaped.push_str("\\\\\\\\"),
-            '\\n' => escaped.push_str("\\\\n"),
-            '\\r' => escaped.push_str("\\\\r"),
-            '\\t' => escaped.push_str("\\\\t"),
-            ch if ch <= '\\u{1f}' => escaped.push_str(&format!("\\\\u{:04x}", ch as u32)),
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            ch if ch <= '\u{1f}' => escaped.push_str(&format!("\\u{:04x}", ch as u32)),
             ch => escaped.push(ch),
         }
     }
@@ -70,14 +70,14 @@ fn json_string(value: &str) -> String {
 
 fn findings_json(scanner: &str, path: &str, findings: &[security::Finding]) -> String {
     let mut output = format!(
-        "{{\\n  \\"scanner\\": {},\\n  \\"file\\": {},\\n  \\"findings\\": [",
+        "{{\n  \"scanner\": {},\n  \"file\": {},\n  \"findings\": [",
         json_string(scanner),
         json_string(path)
     );
     for (index, finding) in findings.iter().enumerate() {
         if index > 0 { output.push(','); }
         output.push_str(&format!(
-            "\\n    {{\\"rule\\": {}, \\"severity\\": {}, \\"line\\": {}, \\"message\\": {}, \\"remediation\\": {}}}",
+            "\n    {{\"rule\": {}, \"severity\": {}, \"line\": {}, \"message\": {}, \"remediation\": {}}}",
             json_string(finding.rule),
             json_string(finding.severity.as_str()),
             finding.line,
@@ -87,7 +87,7 @@ fn findings_json(scanner: &str, path: &str, findings: &[security::Finding]) -> S
     }
     let high = findings.iter().filter(|finding| finding.severity == security::Severity::High).count();
     output.push_str(&format!(
-        "\\n  ],\\n  \\"summary\\": {{\\"count\\": {}, \\"high\\": {}}}\\n}}",
+        "\n  ],\n  \"summary\": {{\"count\": {}, \"high\": {}}}\n}}",
         findings.len(), high
     ));
     output
@@ -99,18 +99,18 @@ mod json_tests {
 
     #[test]
     fn json_string_escapes_quotes_slashes_and_control_characters() {
-        assert_eq!(json_string("a\\"b\\\\c\\n\\t"), "\\"a\\\\\\"b\\\\\\\\c\\\\n\\\\t\\"");
-        assert_eq!(json_string("x\\u{0001}y"), "\\"x\\\\u0001y\\"");
+        assert_eq!(json_string("a\"b\\c\n\t"), "\"a\\\"b\\\\c\\n\\t\"");
+        assert_eq!(json_string("x\u{0001}y"), "\"x\\u0001y\"");
     }
 
     #[test]
     fn findings_json_keeps_stable_fields_and_summary() {
         let findings = security::scan("require_auth = false");
         let report = findings_json("qorvexa-security", "app config.qvx", &findings);
-        assert!(report.contains("\\"scanner\\": \\"qorvexa-security\\""));
-        assert!(report.contains("\\"file\\": \\"app config.qvx\\""));
-        assert!(report.contains("\\"rule\\": \\"QXSEC009\\""));
-        assert!(report.contains("\\"summary\\": {\\"count\\": 1, \\"high\\": 1}"));
+        assert!(report.contains("\"scanner\": \"qorvexa-security\""));
+        assert!(report.contains("\"file\": \"app config.qvx\""));
+        assert!(report.contains("\"rule\": \"QXSEC009\""));
+        assert!(report.contains("\"summary\": {\"count\": 1, \"high\": 1}"));
     }
 }
 
