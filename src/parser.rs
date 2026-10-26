@@ -6,6 +6,7 @@ pub enum Expr {
     Decimal(f64),
     String(String),
     Boolean(bool),
+    Null,
     Variable(String),
     Assign { name: String, value: Box<Expr> },
     Unary { operator: TokenKind, right: Box<Expr> },
@@ -243,6 +244,7 @@ impl Parser {
             TokenKind::StringLiteral(value) => Ok(Expr::String(value)),
             TokenKind::True => Ok(Expr::Boolean(true)),
             TokenKind::False => Ok(Expr::Boolean(false)),
+            TokenKind::Null => Ok(Expr::Null),
             TokenKind::Identifier(name) => Ok(Expr::Variable(name)),
             TokenKind::LeftParen => {
                 let expr = self.expression()?;
@@ -349,6 +351,12 @@ mod tests {
     fn parses_function_parameters_and_body() {
         let statements = parse("fn sum(a, b) { return a + b }").unwrap();
         assert!(matches!(&statements[0], Stmt::Function { name, parameters, .. } if name == "sum" && parameters.len() == 2));
+    }
+
+    #[test]
+    fn parses_null_literal() {
+        let statements = parse("let missing = null; print(missing)").unwrap();
+        assert!(matches!(&statements[0], Stmt::Let { initializer: Expr::Null, .. }));
     }
 
     #[test]
