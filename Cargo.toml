@@ -10,3 +10,10 @@ name = "qorvexa"
 path = "src/main.rs"
 
 [dependencies]
+
+# Optimize shipped binaries while keeping link-time optimization practical.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
