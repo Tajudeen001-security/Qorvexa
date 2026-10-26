@@ -1,9 +1,5 @@
 
 
-## List semantics
-
-List literals use square brackets: `[expression, ...]`. Empty lists and a trailing comma are allowed. Indexing uses `collection[index]` with zero-based integer indexes. A non-integer index, a non-list collection, or an index outside `0..length` is an error. Both interpreter and VM must produce equivalent results and safe errors.
-
 ## 1. Design principles
 
 1. **General purpose:** one core language for many domains.
@@ -139,3 +135,7 @@ The first implementation milestone is a small, testable compiler foundation. The
 - Async/concurrency model.
 - Licensing for compiler, runtime, libraries, and registry.
 - Naming and trademark/domain availability.
+
+## List semantics
+
+List literals use square brackets: `[expression, ...]`. Empty lists and a trailing comma are allowed. Indexing uses `collection[index]` with zero-based integer indexes. A non-integer index, a non-list collection, or an index outside `0..length` is an error. Both interpreter and VM must produce equivalent results and safe errors.
