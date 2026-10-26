@@ -237,7 +237,8 @@ impl Vm {
                         let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
                         match value {
                             Value::String(text) => stack.push(Value::Integer(text.chars().count() as i64)),
-                            _ => return Err(self.error(pc, "len expects a string argument")),
+                            Value::List(values) => stack.push(Value::Integer(values.len() as i64)),
+                            _ => return Err(self.error(pc, "len expects a string or list argument")),
                         }
                         pc += 1;
                         continue;
@@ -460,6 +461,7 @@ mod tests {
         assert!(run_source("print([1][-1])").unwrap_err().contains("out of bounds"));
         assert!(run_source("print([1][true])").unwrap_err().contains("must be an integer"));
         assert!(run_source("print(1[0])").unwrap_err().contains("requires a list"));
+        assert_eq!(run_source("print(len([1, 2, 3])); print(len([]))").unwrap(), vec!["3", "0"]);
     }
 
     #[test]
