@@ -74,5 +74,5 @@ print(values[2]) // 30
 print([])
 ```
 
-List indexes are zero-based. Indexes must be integers and must be within bounds; negative and out-of-range indexes produce runtime errors instead of silently reading invalid memory. List construction and indexing are supported by both the tree-walking interpreter and the experimental IR virtual machine.
+The `len` built-in returns the number of list elements (and counts Unicode characters in strings). List indexes are zero-based. Indexes must be integers and must be within bounds; negative and out-of-range indexes produce runtime errors instead of silently reading invalid memory. List construction and indexing are supported by both the tree-walking interpreter and the experimental IR virtual machine.
 
