@@ -213,7 +213,8 @@ impl Interpreter {
                     }
                     return match self.evaluate(&arguments[0])? {
                         Value::String(value) => Ok(Value::Integer(value.chars().count() as i64)),
-                        _ => Err(RuntimeError { message: "len expects a string argument".into() }),
+                        Value::List(values) => Ok(Value::Integer(values.len() as i64)),
+                        _ => Err(RuntimeError { message: "len expects a string or list argument".into() }),
                     };
                 }
                 let function = self.functions.get(name).cloned()
@@ -389,6 +390,7 @@ mod tests {
         assert!(execute("print([1][ -1 ])").unwrap_err().contains("out of bounds"));
         assert!(execute("print([1][true])").unwrap_err().contains("must be an integer"));
         assert!(execute("print(1[0])").unwrap_err().contains("requires a list"));
+        assert_eq!(execute("print(len([1, 2, 3])); print(len([]))").unwrap(), vec!["3", "0"]);
     }
 
     #[test]
