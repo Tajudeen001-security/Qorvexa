@@ -115,7 +115,7 @@ impl Checker {
 
     fn check_expr(&self, expr: &Expr) -> Result<(), CheckError> {
         match expr {
-            Expr::Integer(_) | Expr::Decimal(_) | Expr::String(_) | Expr::Boolean(_) => Ok(()),
+            Expr::Integer(_) | Expr::Decimal(_) | Expr::String(_) | Expr::Boolean(_) | Expr::Null => Ok(()),
             Expr::Variable(name) => {
                 if self.lookup(name).is_some() {
                     Ok(())
@@ -169,6 +169,11 @@ mod tests {
         let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Checker::new().check(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn accepts_null_literal() {
+        assert!(check_source("let missing = null; print(missing)").is_ok());
     }
 
     #[test]
