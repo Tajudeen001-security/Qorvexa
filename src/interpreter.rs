@@ -152,6 +152,7 @@ impl Interpreter {
             Expr::Decimal(v) => Ok(Value::Decimal(*v)),
             Expr::String(v) => Ok(Value::String(v.clone())),
             Expr::Boolean(v) => Ok(Value::Boolean(*v)),
+            Expr::Null => Ok(Value::Null),
             Expr::Variable(name) => self.lookup(name),
             Expr::Assign { name, value } => {
                 let assigned = self.evaluate(value)?;
@@ -335,6 +336,11 @@ mod tests {
         let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Interpreter::new().run(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn prints_null_literal() {
+        assert_eq!(run_source("print(null)").unwrap(), vec!["null"]);
     }
 
     #[test]
