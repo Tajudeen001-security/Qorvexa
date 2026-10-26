@@ -204,8 +204,8 @@ impl TypeChecker {
                             return Err(TypeError { message: format!("len expects 1 argument, received {}", arguments.len()) });
                         }
                         let argument_type = self.infer(&arguments[0])?;
-                        if argument_type != Type::String && argument_type != Type::Unknown {
-                            return Err(TypeError { message: format!("len expects a string, got {}", argument_type.name()) });
+                        if argument_type != Type::String && argument_type != Type::List && argument_type != Type::Unknown {
+                            return Err(TypeError { message: format!("len expects a string or list, got {}", argument_type.name()) });
                         }
                         return Ok(Type::Integer);
                     }
@@ -239,6 +239,7 @@ mod tests {
         assert!(check_source("let values = [1, 2, 3]; print(values[1])").is_ok());
         assert!(check_source("print([1][true])").unwrap_err().contains("must be an integer"));
         assert!(check_source("print(1[0])").unwrap_err().contains("indexing requires a list"));
+        assert!(check_source("print(len([1, 2, 3]))").is_ok());
     }
 
     #[test]
