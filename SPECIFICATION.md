@@ -138,4 +138,4 @@ The first implementation milestone is a small, testable compiler foundation. The
 
 ## List semantics
 
-List literals use square brackets: `[expression, ...]`. Empty lists and a trailing comma are allowed. Indexing uses `collection[index]` with zero-based integer indexes. A non-integer index, a non-list collection, or an index outside `0..length` is an error. Both interpreter and VM must produce equivalent results and safe errors.
+List literals use square brackets: `[expression, ...]`. Empty lists and a trailing comma are allowed. Indexing uses `collection[index]` with zero-based integer indexes. A non-integer index, a non-list collection, or an index outside `0..length` is an error. The `len` built-in returns a list's element count and counts Unicode characters in strings. Both interpreter and VM must produce equivalent results and safe errors.
