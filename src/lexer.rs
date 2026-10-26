@@ -2,7 +2,7 @@
 pub enum TokenKind {
     Identifier(String), Integer(String), Decimal(String), StringLiteral(String),
     Fn, Let, Mut, Return, If, Else, While, True, False, Null, Print,
-    LeftParen, RightParen, LeftBrace, RightBrace, Comma, Semicolon, Colon, Arrow,
+    LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Arrow,
     Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
     Greater, GreaterEqual, Eof,
 }
@@ -42,6 +42,8 @@ impl Lexer {
                 ' ' | '\r' | '\t' | '\n' => {}
                 '(' => tokens.push(self.token(TokenKind::LeftParen)),
                 ')' => tokens.push(self.token(TokenKind::RightParen)),
+                '[' => tokens.push(self.token(TokenKind::LeftBracket)),
+                ']' => tokens.push(self.token(TokenKind::RightBracket)),
                 '{' => tokens.push(self.token(TokenKind::LeftBrace)),
                 '}' => tokens.push(self.token(TokenKind::RightBrace)),
                 ',' => tokens.push(self.token(TokenKind::Comma)),
