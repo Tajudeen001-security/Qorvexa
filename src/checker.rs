@@ -119,6 +119,8 @@ impl Checker {
     fn check_expr(&self, expr: &Expr) -> Result<(), CheckError> {
         match expr {
             Expr::Integer(_) | Expr::Decimal(_) | Expr::String(_) | Expr::Boolean(_) | Expr::Null => Ok(()),
+            Expr::List(elements) => { for element in elements { self.check_expr(element)?; } Ok(()) }
+            Expr::Index { collection, index } => { self.check_expr(collection)?; self.check_expr(index) }
             Expr::Variable(name) => {
                 if self.lookup(name).is_some() {
                     Ok(())
