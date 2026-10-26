@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn prints_null_literal() {
-        assert_eq!(run_source("print(null)").unwrap(), vec!["null"]);
+        assert_eq!(execute("print(null)").unwrap(), vec!["null"]);
     }
 
     #[test]
