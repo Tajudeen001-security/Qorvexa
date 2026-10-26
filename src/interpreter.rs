@@ -10,7 +10,7 @@ pub enum Value {
     String(String),
     Boolean(bool),
     Null,
-}
+    List(Vec<Value>),}
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -20,6 +20,7 @@ impl fmt::Display for Value {
             Value::String(v) => write!(f, "{v}"),
             Value::Boolean(v) => write!(f, "{v}"),
             Value::Null => write!(f, "null"),
+            Value::List(values) => write!(f, "[{}]", values.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
         }
     }
 }
@@ -153,6 +154,25 @@ impl Interpreter {
             Expr::String(v) => Ok(Value::String(v.clone())),
             Expr::Boolean(v) => Ok(Value::Boolean(*v)),
             Expr::Null => Ok(Value::Null),
+            Expr::List(elements) => {
+                let mut values = Vec::with_capacity(elements.len());
+                for element in elements { values.push(self.evaluate(element)?); }
+                Ok(Value::List(values))
+            }
+            Expr::Index { collection, index } => {
+                let collection = self.evaluate(collection)?;
+                let index = self.evaluate(index)?;
+                let Value::Integer(index) = index else {
+                    return Err(RuntimeError { message: "list index must be an integer".into() });
+                };
+                let Value::List(values) = collection else {
+                    return Err(RuntimeError { message: "indexing requires a list".into() });
+                };
+                if index < 0 || index as usize >= values.len() {
+                    return Err(RuntimeError { message: format!("list index {index} out of bounds for length {}", values.len()) });
+                }
+                Ok(values[index as usize].clone())
+            }
             Expr::Variable(name) => self.lookup(name),
             Expr::Assign { name, value } => {
                 let assigned = self.evaluate(value)?;
@@ -273,6 +293,7 @@ impl Value {
             Value::Integer(v) => *v != 0,
             Value::Decimal(v) => *v != 0.0,
             Value::String(v) => !v.is_empty(),
+            Value::List(v) => !v.is_empty(),
         }
     }
 }
