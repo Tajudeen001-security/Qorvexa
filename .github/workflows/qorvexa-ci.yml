@@ -34,3 +34,11 @@ jobs:
           cargo run -- check examples/hello.qvx
           cargo run -- vm examples/hello.qvx
           cargo run -- run examples/hello.qvx
+
+      - name: Smoke-test machine-readable security reports
+        run: |
+          printf 'service_url = "http://example.com"\n' > /tmp/qorvexa-config.txt
+          cargo run -- security-json /tmp/qorvexa-config.txt > /tmp/qorvexa-security.json
+          printf 'GET /index.html 200\n' > /tmp/qorvexa-trace.log
+          cargo run -- trace-json /tmp/qorvexa-trace.log > /tmp/qorvexa-trace.json
+          python3 -c 'import json; s=json.load(open("/tmp/qorvexa-security.json")); t=json.load(open("/tmp/qorvexa-trace.json")); assert s["scanner"] == "qorvexa-security" and isinstance(s["findings"], list) and "summary" in s; assert t["scanner"] == "qorvexa-trace" and isinstance(t["findings"], list) and "summary" in t; print("JSON report smoke tests passed")'
