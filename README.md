@@ -62,3 +62,17 @@ A project license has not yet been selected. Until a license is added, do not as
 ## Attribution
 
 Qorvexa — by JagX and JRILICENSE.
+
+## Lists
+
+Qorvexa supports list literals, including empty lists, nested expressions, and a trailing comma:
+
+```qvx
+let values = [10, 20, 30]
+print(values[0]) // 10
+print(values[2]) // 30
+print([])
+```
+
+List indexes are zero-based. Indexes must be integers and must be within bounds; negative and out-of-range indexes produce runtime errors instead of silently reading invalid memory. List construction and indexing are supported by both the tree-walking interpreter and the experimental IR virtual machine.
+
