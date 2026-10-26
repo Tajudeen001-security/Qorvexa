@@ -453,6 +453,8 @@ mod tests {
         let programs = [
             "print(2 + 3 * 4)",
             "print(null)",
+            "fn empty() { return null } print(empty())",
+            "fn empty() { return } print(empty())",
             "mut n = 0; while (n < 4) { print(n); n = n + 1; }",
             "if (3 > 2) { print(\"yes\") } else { print(\"no\") }",
             "fn add(a, b) { return a + b } print(add(8, 5))",
