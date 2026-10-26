@@ -233,7 +233,7 @@ impl Vm {
                     }
                     if name == "len" {
                         if *argument_count != 1 {
-                            return Err(self.error(pc, "len expects exactly one string argument"));
+                            return Err(self.error(pc, "len expects exactly one argument"));
                         }
                         let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
                         match value {
