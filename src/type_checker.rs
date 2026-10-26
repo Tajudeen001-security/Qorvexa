@@ -126,6 +126,7 @@ impl TypeChecker {
             Expr::Decimal(_) => Ok(Type::Decimal),
             Expr::String(_) => Ok(Type::String),
             Expr::Boolean(_) => Ok(Type::Boolean),
+            Expr::Null => Ok(Type::Null),
             Expr::Variable(name) => self.lookup(name).map(|binding| binding.ty).ok_or_else(|| TypeError {
                 message: format!("cannot infer type of undefined variable '{name}'"),
             }),
@@ -200,6 +201,11 @@ mod tests {
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Checker::new().check(&statements).map_err(|e| e.message)?;
         TypeChecker::new().check(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn infers_null_literal_type() {
+        assert!(check_source("let missing = null; print(missing)").is_ok());
     }
 
     #[test]
