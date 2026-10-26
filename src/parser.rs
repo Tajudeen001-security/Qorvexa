@@ -328,6 +328,14 @@ mod tests {
     }
 
     #[test]
+    fn parses_lists_and_chained_indexing() {
+        let statements = parse("let values = [10, 20, 30,]; print(values[1])").unwrap();
+        assert_eq!(statements.len(), 2);
+        assert!(matches!(&statements[0], Stmt::Let { initializer: Expr::List(items), .. } if items.len() == 3));
+        assert!(matches!(&statements[1], Stmt::Print(Expr::Call { arguments, .. }) if matches!(&arguments[0], Expr::Index { .. })));
+    }
+
+    #[test]
     fn parses_variable_and_print() {
         let statements = parse("let total = 2 + 3; print(total)").unwrap();
         assert_eq!(statements.len(), 2);
