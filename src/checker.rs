@@ -36,6 +36,9 @@ impl Checker {
         // consistently even when a function is declared later in the file.
         for statement in statements {
             if let Stmt::Function { name, parameters, .. } = statement {
+                if name == "len" || name == "print" {
+                    return Err(CheckError { message: format!("'{name}' is a reserved built-in function name") });
+                }
                 if self.functions.contains_key(name) {
                     return Err(CheckError { message: format!("function '{name}' is declared more than once") });
                 }
@@ -139,6 +142,12 @@ impl Checker {
             Expr::Call { callee, arguments } => {
                 for argument in arguments { self.check_expr(argument)?; }
                 if let Expr::Variable(name) = callee.as_ref() {
+                    if name == "len" || name == "print" {
+                        if arguments.len() != 1 {
+                            return Err(CheckError { message: format!("{name} expects 1 argument, received {}", arguments.len()) });
+                        }
+                        return Ok(());
+                    }
                     if let Some(signature) = self.functions.get(name) {
                         if signature.parameters != arguments.len() {
                             return Err(CheckError { message: format!("function '{name}' expects {} argument(s), received {}", signature.parameters, arguments.len()) });
@@ -189,6 +198,17 @@ mod tests {
     #[test]
     fn checks_function_arity() {
         assert!(check_source("fn add(a, b) { return a + b } print(add(1))").unwrap_err().contains("expects 2 argument"));
+    }
+
+    #[test]
+    fn accepts_len_builtin_and_checks_arity() {
+        assert!(check_source("print(len(\"Qorvexa\"))").is_ok());
+        assert!(check_source("print(len())").unwrap_err().contains("len expects 1 argument"));
+    }
+
+    #[test]
+    fn rejects_user_functions_that_shadow_builtins() {
+        assert!(check_source("fn len(value) { return value }").unwrap_err().contains("reserved built-in"));
     }
 
     #[test]
