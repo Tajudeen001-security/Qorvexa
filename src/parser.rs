@@ -332,7 +332,7 @@ mod tests {
         let statements = parse("let values = [10, 20, 30,]; print(values[1])").unwrap();
         assert_eq!(statements.len(), 2);
         assert!(matches!(&statements[0], Stmt::Let { initializer: Expr::List(items), .. } if items.len() == 3));
-        assert!(matches!(&statements[1], Stmt::Print(Expr::Call { arguments, .. }) if matches!(&arguments[0], Expr::Index { .. })));
+        assert!(matches!(&statements[1], Stmt::Print(Expr::Index { .. })));
     }
 
     #[test]
