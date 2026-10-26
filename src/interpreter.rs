@@ -210,7 +210,7 @@ impl Interpreter {
                 }
                 if name == "len" {
                     if arguments.len() != 1 {
-                        return Err(RuntimeError { message: "len expects exactly one string argument".into() });
+                        return Err(RuntimeError { message: "len expects exactly one argument".into() });
                     }
                     return match self.evaluate(&arguments[0])? {
                         Value::String(value) => Ok(Value::Integer(value.chars().count() as i64)),
