@@ -180,7 +180,21 @@ impl TypeChecker {
                     _ => Ok(Type::Unknown),
                 }
             }
-            Expr::Call { .. } => Ok(Type::Unknown),
+            Expr::Call { callee, arguments } => {
+                if let Expr::Variable(name) = callee.as_ref() {
+                    if name == "len" {
+                        if arguments.len() != 1 {
+                            return Err(TypeError { message: format!("len expects 1 argument, received {}", arguments.len()) });
+                        }
+                        let argument_type = self.infer(&arguments[0])?;
+                        if argument_type != Type::String && argument_type != Type::Unknown {
+                            return Err(TypeError { message: format!("len expects a string, got {}", argument_type.name()) });
+                        }
+                        return Ok(Type::Integer);
+                    }
+                }
+                Ok(Type::Unknown)
+            },
         }
     }
 
@@ -206,6 +220,12 @@ mod tests {
     #[test]
     fn infers_null_literal_type() {
         assert!(check_source("let missing = null; print(missing)").is_ok());
+    }
+
+    #[test]
+    fn infers_len_as_integer_and_rejects_non_string_arguments() {
+        assert!(check_source("let count = len(\"Qorvexa\"); mut total = 0; total = count").is_ok());
+        assert!(check_source("print(len(true))").unwrap_err().contains("len expects a string"));
     }
 
     #[test]
