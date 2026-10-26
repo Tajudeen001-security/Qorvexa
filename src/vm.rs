@@ -138,6 +138,29 @@ impl Vm {
                 },
                 Instruction::Bool(v) => stack.push(Value::Boolean(*v)),
                 Instruction::Null => stack.push(Value::Null),
+                Instruction::MakeList(count) => {
+                    if *count > self.max_operand_stack || *count > stack.len() {
+                        return Err(self.error(pc, "invalid list construction operand count"));
+                    }
+                    let mut values = Vec::with_capacity(*count);
+                    for _ in 0..*count { values.push(pop(&mut stack).map_err(|m| self.error(pc, &m))?); }
+                    values.reverse();
+                    stack.push(Value::List(values));
+                }
+                Instruction::Index => {
+                    let index = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    let collection = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    let Value::Integer(index) = index else {
+                        return Err(self.error(pc, "list index must be an integer"));
+                    };
+                    let Value::List(values) = collection else {
+                        return Err(self.error(pc, "indexing requires a list"));
+                    };
+                    if index < 0 || index as usize >= values.len() {
+                        return Err(self.error(pc, &format!("list index {index} out of bounds for length {}", values.len())));
+                    }
+                    stack.push(values[index as usize].clone());
+                }
                 Instruction::Load(name) => stack.push(self.lookup(name).map_err(|m| self.error(pc, &m))?),
                 Instruction::Declare(name, mutable) => {
                     let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
@@ -323,6 +346,7 @@ fn truthy(value: &Value) -> bool {
         Value::Integer(v) => *v != 0,
         Value::Decimal(v) => *v != 0.0,
         Value::String(v) => !v.is_empty(),
+        Value::List(v) => !v.is_empty(),
     }
 }
 
