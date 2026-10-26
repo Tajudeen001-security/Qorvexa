@@ -235,6 +235,13 @@ mod tests {
     }
 
     #[test]
+    fn accepts_list_literals_and_rejects_invalid_index_types() {
+        assert!(check_source("let values = [1, 2, 3]; print(values[1])").is_ok());
+        assert!(check_source("print([1][true])").unwrap_err().contains("must be an integer"));
+        assert!(check_source("print(1[0])").unwrap_err().contains("indexing requires a list"));
+    }
+
+    #[test]
     fn infers_null_literal_type() {
         assert!(check_source("let missing = null; print(missing)").is_ok());
     }
