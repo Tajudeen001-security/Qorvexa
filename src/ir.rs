@@ -6,6 +6,7 @@ use std::fmt;
 pub enum Instruction {
     Int(i64), Decimal(f64), Text(String), Bool(bool), Null,
     Load(String), Declare(String, bool), Store(String), Dup,
+    MakeList(usize), Index,
     Unary(TokenKind), Binary(TokenKind), Print, Pop,
     Label(usize), Jump(usize), JumpIfFalse(usize),
     Function(String, Vec<String>), EndFunction, Call(String, usize), Return,
@@ -24,6 +25,8 @@ impl fmt::Display for Instruction {
             Self::Declare(n, m) => write!(f, "DECLARE {} {n}", if *m { "MUT" } else { "LET" }),
             Self::Store(n) => write!(f, "STORE {n}"),
             Self::Dup => write!(f, "DUP"),
+            Self::MakeList(n) => write!(f, "MAKE_LIST {n}"),
+            Self::Index => write!(f, "INDEX"),
             Self::Unary(op) => write!(f, "UNARY {op:?}"),
             Self::Binary(op) => write!(f, "BINARY {op:?}"),
             Self::Print => write!(f, "PRINT"),
@@ -218,6 +221,16 @@ impl Lowerer {
             Expr::Decimal(v) => self.emit(Instruction::Decimal(*v)),
             Expr::String(v) => self.emit(Instruction::Text(v.clone())),
             Expr::Boolean(v) => self.emit(Instruction::Bool(*v)),
+            Expr::Null => self.emit(Instruction::Null),
+            Expr::List(elements) => {
+                for element in elements { self.expression(element)?; }
+                self.emit(Instruction::MakeList(elements.len()));
+            }
+            Expr::Index { collection, index } => {
+                self.expression(collection)?;
+                self.expression(index)?;
+                self.emit(Instruction::Index);
+            }
             Expr::Variable(n) => self.emit(Instruction::Load(n.clone())),
             Expr::Assign { name, value } => {
                 self.expression(value)?; self.emit(Instruction::Dup); self.emit(Instruction::Store(name.clone()));
