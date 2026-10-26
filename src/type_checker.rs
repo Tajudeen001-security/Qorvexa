@@ -9,6 +9,7 @@ enum Type {
     String,
     Boolean,
     Null,
+    List,
     Unknown,
 }
 
@@ -20,6 +21,7 @@ impl Type {
             Type::String => "string",
             Type::Boolean => "boolean",
             Type::Null => "null",
+            Type::List => "list",
             Type::Unknown => "unknown",
         }
     }
@@ -127,6 +129,21 @@ impl TypeChecker {
             Expr::String(_) => Ok(Type::String),
             Expr::Boolean(_) => Ok(Type::Boolean),
             Expr::Null => Ok(Type::Null),
+            Expr::List(elements) => {
+                for element in elements { self.infer(element)?; }
+                Ok(Type::List)
+            }
+            Expr::Index { collection, index } => {
+                let collection_type = self.infer(collection)?;
+                let index_type = self.infer(index)?;
+                if index_type != Type::Integer && index_type != Type::Unknown {
+                    return Err(TypeError { message: format!("list index must be an integer, got {}", index_type.name()) });
+                }
+                if collection_type != Type::List && collection_type != Type::Unknown {
+                    return Err(TypeError { message: format!("indexing requires a list, got {}", collection_type.name()) });
+                }
+                Ok(Type::Unknown)
+            }
             Expr::Variable(name) => self.lookup(name).map(|binding| binding.ty).ok_or_else(|| TypeError {
                 message: format!("cannot infer type of undefined variable '{name}'"),
             }),
