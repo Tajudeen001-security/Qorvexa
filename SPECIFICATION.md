@@ -1,3 +1,5 @@
+
+
 ## List semantics
 
 List literals use square brackets: `[expression, ...]`. Empty lists and a trailing comma are allowed. Indexing uses `collection[index]` with zero-based integer indexes. A non-integer index, a non-list collection, or an index outside `0..length` is an error. Both interpreter and VM must produce equivalent results and safe errors.
