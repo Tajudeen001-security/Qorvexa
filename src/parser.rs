@@ -13,6 +13,8 @@ pub enum Expr {
     Binary { left: Box<Expr>, operator: TokenKind, right: Box<Expr> },
     Grouping(Box<Expr>),
     Call { callee: Box<Expr>, arguments: Vec<Expr> },
+    List(Vec<Expr>),
+    Index { collection: Box<Expr>, index: Box<Expr> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -227,6 +229,10 @@ impl Parser {
                 }
                 self.consume(&TokenKind::RightParen, "expected ')' after arguments")?;
                 expr = Expr::Call { callee: Box::new(expr), arguments };
+            } else if self.matches(&[TokenKind::LeftBracket]) {
+                let index = self.expression()?;
+                self.consume(&TokenKind::RightBracket, "expected ']' after index")?;
+                expr = Expr::Index { collection: Box::new(expr), index: Box::new(index) };
             } else { break; }
         }
         Ok(expr)
@@ -246,6 +252,18 @@ impl Parser {
             TokenKind::False => Ok(Expr::Boolean(false)),
             TokenKind::Null => Ok(Expr::Null),
             TokenKind::Identifier(name) => Ok(Expr::Variable(name)),
+            TokenKind::LeftBracket => {
+                let mut elements = Vec::new();
+                if !self.check(&TokenKind::RightBracket) {
+                    loop {
+                        elements.push(self.expression()?);
+                        if !self.matches(&[TokenKind::Comma]) { break; }
+                        if self.check(&TokenKind::RightBracket) { break; }
+                    }
+                }
+                self.consume(&TokenKind::RightBracket, "expected closing bracket after list elements")?;
+                Ok(Expr::List(elements))
+            }
             TokenKind::LeftParen => {
                 let expr = self.expression()?;
                 self.consume(&TokenKind::RightParen, "expected ')' after expression")?;
