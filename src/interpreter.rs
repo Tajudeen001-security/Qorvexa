@@ -384,6 +384,14 @@ mod tests {
     }
 
     #[test]
+    fn evaluates_lists_and_indexing() {
+        assert_eq!(execute("let values = [10, 20, 30]; print(values[0]); print(values[2]); print([1, \"two\", null])").unwrap(), vec!["10", "30", "[1, two, null]"]);
+        assert!(execute("print([1][ -1 ])").unwrap_err().contains("out of bounds"));
+        assert!(execute("print([1][true])").unwrap_err().contains("must be an integer"));
+        assert!(execute("print(1[0])").unwrap_err().contains("requires a list"));
+    }
+
+    #[test]
     fn executes_arithmetic_and_print() {
         assert_eq!(execute("print(2 + 3 * 4)").unwrap(), vec!["14"]);
     }
