@@ -453,6 +453,16 @@ mod tests {
     }
 
     #[test]
+    fn list_indexing_matches_interpreter_and_checks_bounds() {
+        let source = "let values = [10, 20, 30]; print(values[0]); print(values[2]); print([1, \"two\", null])";
+        assert_eq!(run_source(source).unwrap(), vec!["10", "30", "[1, two, null]"]);
+        assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap());
+        assert!(run_source("print([1][-1])").unwrap_err().contains("out of bounds"));
+        assert!(run_source("print([1][true])").unwrap_err().contains("must be an integer"));
+        assert!(run_source("print(1[0])").unwrap_err().contains("requires a list"));
+    }
+
+    #[test]
     fn executes_arithmetic_and_print() {
         assert_eq!(run_source("print(2 + 3 * 4)").unwrap(), vec!["14"]);
     }
