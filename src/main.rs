@@ -30,7 +30,9 @@ fn usage(program: &str) {
     eprintln!("  {program} vm <source.qvx>    Execute lowered IR in the bytecode VM");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
     eprintln!("  {program} security <file>    Scan source/config for common security risks");
+    eprintln!("  {program} security-json <file> Emit machine-readable JSON security findings");
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
+    eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -45,6 +47,71 @@ fn read_source(path: &str) -> Result<String, String> {
         ));
     }
     fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))
+}
+
+/// Escape a string as a JSON string value without external dependencies.
+fn json_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\\\\""),
+            '\\\\' => escaped.push_str("\\\\\\\\"),
+            '\\n' => escaped.push_str("\\\\n"),
+            '\\r' => escaped.push_str("\\\\r"),
+            '\\t' => escaped.push_str("\\\\t"),
+            ch if ch <= '\\u{1f}' => escaped.push_str(&format!("\\\\u{:04x}", ch as u32)),
+            ch => escaped.push(ch),
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
+fn findings_json(scanner: &str, path: &str, findings: &[security::Finding]) -> String {
+    let mut output = format!(
+        "{{\\n  \\"scanner\\": {},\\n  \\"file\\": {},\\n  \\"findings\\": [",
+        json_string(scanner),
+        json_string(path)
+    );
+    for (index, finding) in findings.iter().enumerate() {
+        if index > 0 { output.push(','); }
+        output.push_str(&format!(
+            "\\n    {{\\"rule\\": {}, \\"severity\\": {}, \\"line\\": {}, \\"message\\": {}, \\"remediation\\": {}}}",
+            json_string(finding.rule),
+            json_string(finding.severity.as_str()),
+            finding.line,
+            json_string(finding.message),
+            json_string(finding.remediation)
+        ));
+    }
+    let high = findings.iter().filter(|finding| finding.severity == security::Severity::High).count();
+    output.push_str(&format!(
+        "\\n  ],\\n  \\"summary\\": {{\\"count\\": {}, \\"high\\": {}}}\\n}}",
+        findings.len(), high
+    ));
+    output
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::*;
+
+    #[test]
+    fn json_string_escapes_quotes_slashes_and_control_characters() {
+        assert_eq!(json_string("a\\"b\\\\c\\n\\t"), "\\"a\\\\\\"b\\\\\\\\c\\\\n\\\\t\\"");
+        assert_eq!(json_string("x\\u{0001}y"), "\\"x\\\\u0001y\\"");
+    }
+
+    #[test]
+    fn findings_json_keeps_stable_fields_and_summary() {
+        let findings = security::scan("require_auth = false");
+        let report = findings_json("qorvexa-security", "app config.qvx", &findings);
+        assert!(report.contains("\\"scanner\\": \\"qorvexa-security\\""));
+        assert!(report.contains("\\"file\\": \\"app config.qvx\\""));
+        assert!(report.contains("\\"rule\\": \\"QXSEC009\\""));
+        assert!(report.contains("\\"summary\\": {\\"count\\": 1, \\"high\\": 1}"));
+    }
 }
 
 fn run() -> Result<(), String> {
@@ -65,7 +132,7 @@ fn run() -> Result<(), String> {
 
     // Security scanners consume arbitrary source/log text; do not force it
     // through the Qorvexa lexer before scanning.
-    let tokens = if command == "security" || command == "trace" {
+    let tokens = if command == "security" || command == "trace" || command == "security-json" || command == "trace-json" {
         Vec::new()
     } else {
         let mut lexer = Lexer::new(&source);
@@ -75,6 +142,20 @@ fn run() -> Result<(), String> {
     };
 
     match command {
+        "trace-json" => {
+            let findings = security::scan_trace(&source);
+            println!("{}", findings_json("qorvexa-trace", path, &findings));
+            Ok(())
+        }
+        "security-json" => {
+            let findings = security::scan(&source);
+            println!("{}", findings_json("qorvexa-security", path, &findings));
+            if findings.iter().any(|finding| finding.severity == security::Severity::High) {
+                Err("high-severity security findings detected (JSON report emitted to stdout)".into())
+            } else {
+                Ok(())
+            }
+        }
         "trace" => {
             let findings = security::scan_trace(&source);
             if findings.is_empty() {
