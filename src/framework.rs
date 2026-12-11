@@ -1021,6 +1021,7 @@ mod http_contract_tests {
         ApplicationDefinition {
             name: "HttpDemo".into(),
             modules: vec!["qx.server".into()],
+            services: Vec::new(),
             middleware: Vec::new(),
             routes: vec![
                 RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
