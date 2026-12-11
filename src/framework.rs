@@ -1336,6 +1336,7 @@ mod http_contract_tests {
                 RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
                 RouteDefinition { method: HttpMethod::Post, path: "/users".into(), handler: "create_user".into() },
             ],
+            config_schema: ConfigSchema::new(),
         }
     }
 
