@@ -172,3 +172,12 @@ This parser currently handles one component declaration per input and a delibera
 ## Component compilation (early executable slice)
 
 The component DSL now has an initial compiler bridge. Run `qorvexa ui-check examples/counter.qvx` to parse and validate a component, or `qorvexa ui-html examples/counter.qvx` to render its initial state as escaped, accessibility-validated HTML. The compiled component also dispatches its closed set of declared events into the bounded reactive state store and re-renders from updated state in library-level tests. This is not yet browser hydration, a browser event loop, client-side event wiring, CSS compilation, or a native mobile renderer. The general-purpose `check`, `run`, `ir`, and `vm` commands still use the separate core-language grammar.
+
+
+## Responsive component styling
+
+The component compiler can emit validated light or dark responsive CSS:
+- `qorvexa ui-css examples/ui_counter.qvx`
+- `qorvexa ui-css-dark examples/ui_counter.qvx`
+
+The initial stylesheet includes mobile-first component layout, design-token variables, accessible keyboard focus styling, text wrapping, and medium/large viewport sizing. These are starter styles for the current HTML component subset; custom style syntax, browser interaction hydration, animation semantics, and native Android/iOS style adapters are not implemented yet.
