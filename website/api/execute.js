@@ -49,6 +49,15 @@ export default async function handler(req, res) {
     });
   }
 
+  const sandboxImage = process.env.QORVEXA_SANDBOX_IMAGE;
+  if (!sandboxImage) {
+    return reply(res, 503, {
+      success: false,
+      phase: "gateway",
+      error: "The pinned Qorvexa Rust runner image has not been configured."
+    });
+  }
+
   let sandbox;
   try {
     const gitSource = {
@@ -63,6 +72,7 @@ export default async function handler(req, res) {
     }
 
     sandbox = await Sandbox.create({
+      image: sandboxImage,
       source: gitSource,
       resources: { vcpus: 1 },
       timeout: EXECUTION_TIMEOUT_MS,
