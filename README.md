@@ -244,4 +244,4 @@ The framework also now defines transport-neutral `HttpRequest` and `HttpResponse
 qorvexa app-route examples/framework_app.qvx GET /users
 ```
 
-These are in-process routing and message contracts only. Handler argument conventions, conversion between HTTP messages and Qorvexa runtime values, handler invocation, middleware, socket listeners, and a production HTTP server are not implemented yet; the command does not start a server.
+The in-process execution bridge now loads a handler module without running arbitrary top-level statements, resolves the requested route, invokes its Qorvexa function, and converts its return value into a validated response. The handler receives one `request` argument with `method`, `path`, `headers`, and `body` fields. It may return a string (HTTP 200 text/plain) or a `QxResponse` structure containing integer `status`, string `body`, and optional `headers` list of `QxHeader { name, value }` values. See [examples/framework_handlers.qvx](examples/framework_handlers.qvx) for the source contract. This bridge is in-process only: it does not open a socket, parse raw HTTP bytes, provide middleware, or run a production HTTP server.
