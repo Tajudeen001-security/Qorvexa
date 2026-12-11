@@ -16,6 +16,7 @@ mod ui_library;
 mod framework;
 mod config;
 mod vm;
+mod playground;
 
 use checker::Checker;
 use interpreter::Interpreter;
@@ -39,6 +40,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ir <source.qvx>    Show lowered intermediate representation");
     eprintln!("  {program} vm <source.qvx>    Execute lowered IR in the bytecode VM");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
+    eprintln!("  {program} playground-run <source.qvx> Run through the real language pipeline and emit JSON");
     eprintln!("  {program} security <file>    Scan source/config for common security risks");
     eprintln!("  {program} security-json <file> Emit machine-readable JSON security findings");
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
@@ -227,6 +229,20 @@ fn run() -> Result<(), String> {
     let command = args[1].as_str();
     let path = args[2].as_str();
     let source = read_source(path)?;
+
+    if command == "playground-run" {
+        let limits = interpreter::ExecutionLimits {
+            max_steps: 50_000,
+            max_call_depth: 32,
+            max_output_bytes: 64 * 1024,
+        };
+        let result = playground::run_source(&source, limits);
+        println!("{}", result.to_json());
+        if result.success {
+            return Ok(());
+        }
+        return Err("playground execution failed; see JSON diagnostic on stdout".into());
+    }
 
     if command == "app-check" {
         let app = framework::parse_application_source(&source)
