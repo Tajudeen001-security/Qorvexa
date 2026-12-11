@@ -357,3 +357,18 @@ application JagXService {
 ```
 
 The supported profile names are `development`, `testing`, and `production`. A profile setting must follow its `config` declaration, match its declared type, and may not contain secret material. Resolution precedence is: explicit host profile values, explicit shared host values, application-declared defaults for the selected profile, then the schema's base default. Missing required settings still fail resolution. Use `app.resolve_config(ConfigProfile::Production, &shared, &production_values)` or `ApplicationRuntime::start_for_profile` to select a profile. Profile declarations are defaults, not a deployment system: Qorvexa does not yet load environment variables, secret managers, files, or cloud deployment metadata automatically.
+
+### Application readiness and service health probes
+
+A running `ApplicationRuntime` can produce a health report without exposing host resources to Qorvexa source code:
+
+```rust
+let report = runtime.health_report(&mut host_health_checks);
+if !report.is_healthy() {
+    // The host decides whether to remove the instance from service.
+}
+```
+
+Implement `RuntimeHealthCheck` to inspect each service value. Checks run in dependency-first startup order; one failure does not prevent later checks from running. The report contains an overall `Healthy` or `Unhealthy` status and a named result for each started service, including failure details. An application with no started services reports healthy with an empty check list.
+
+This is an in-process readiness API, not a network health endpoint or an automatic orchestrator integration. The host remains responsible for scheduling probes, publishing a health endpoint, restarting unhealthy processes, and coordinating shutdown. The runtime does not create background probe threads or install operating-system signal handlers.
