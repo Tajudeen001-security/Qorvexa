@@ -605,4 +605,14 @@ mod tests {
     fn rejects_comparing_string_with_boolean() {
         assert!(check_source("print(\"hello\" < true)").unwrap_err().contains("comparison requires"));
     }
+
+    #[test]
+    fn validates_mutable_structure_field_assignments() {
+        let valid = "struct Profile { city: string } struct Student { age: integer, profile: Profile } mut s = Student { age: 20, profile: Profile { city: \"Lagos\" } }; s.age = 21; s.profile.city = \"Abuja\"";
+        assert!(check_source(valid).is_ok());
+        assert!(check_source("struct Student { age: integer } let s = Student { age: 20 }; s.age = 21").unwrap_err().contains("immutable variable"));
+        assert!(check_source("struct Student { age: integer } mut s = Student { age: 20 }; s.age = \"old\"").unwrap_err().contains("field assignment expects integer"));
+        assert!(check_source("struct Student { age: integer } mut s = Student { age: 20 }; s.missing = 1").unwrap_err().contains("no field 'missing'"));
+    }
+
 }
