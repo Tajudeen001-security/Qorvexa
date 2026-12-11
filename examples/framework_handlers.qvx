@@ -43,5 +43,5 @@ fn create_user(request) {
 }
 
 fn health_check(request) {
-    return "healthy"
+    return "healthy for " + request.context.application
 }
