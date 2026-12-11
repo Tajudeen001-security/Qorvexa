@@ -398,4 +398,20 @@ mod tests {
         assert!(code.iter().any(|i| matches!(i, Instruction::Function(n, _) if n == "answer")));
         assert!(code.iter().any(|i| matches!(i, Instruction::Return)));
     }
+
+    #[test]
+    fn lowers_nested_structure_field_assignment() {
+        let code = lower("mut student = Student { age: 20 }; student.age = 21");
+        assert!(code.iter().any(|instruction| matches!(
+            instruction,
+            Instruction::SetField(root, path) if root == "student" && path == &vec!["age".to_string()]
+        )));
+    }
+
+    #[test]
+    fn validator_rejects_empty_structure_field_assignment_path() {
+        let error = validate(&[Instruction::SetField("student".into(), vec![])]).unwrap_err();
+        assert!(error.message.contains("non-empty field path"));
+    }
+
 }
