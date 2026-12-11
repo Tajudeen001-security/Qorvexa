@@ -156,6 +156,12 @@ impl ServiceRegistry {
     }
 }
 
+/// Read-only inventory of service types that a host can construct.
+/// Implementations should only report capability; they must not open resources.
+pub trait ServiceCapabilityCatalog {
+    fn supports(&self, service_type: &str) -> bool;
+}
+
 /// Host-owned callbacks for constructing and releasing application services.
 /// Implementations may open real resources; Qorvexa itself does not guess how
 /// to construct database pools, sockets, model sessions, or cloud clients.
@@ -237,6 +243,21 @@ impl ApplicationRuntime {
     ) -> Result<Self, FrameworkError> {
         let preflight = app.validate_environment(profile, shared, profile_values)?;
         Self::start_with_config(app, lifecycle, &preflight.config)
+    }
+
+    /// Preflight host capabilities and configuration before constructing services.
+    pub fn start_for_profile_with_capabilities(
+        app: &ApplicationDefinition,
+        lifecycle: &mut dyn ConfiguredServiceLifecycle,
+        profile: ConfigProfile,
+        shared: &ConfigInput,
+        profile_values: &ConfigInput,
+        capabilities: &dyn ServiceCapabilityCatalog,
+    ) -> Result<Self, FrameworkError> {
+        let report = app.validate_environment_with_capabilities(
+            profile, shared, profile_values, capabilities
+        )?;
+        Self::start_with_config(app, lifecycle, &report.config)
     }
 
     fn start_internal(
@@ -721,6 +742,29 @@ impl ApplicationDefinition {
             service_start_order,
             config,
         })
+    }
+
+    /// Validate the application, configuration, and host service capabilities
+    /// without constructing any resources.
+    pub fn validate_environment_with_capabilities(
+        &self,
+        profile: ConfigProfile,
+        shared: &ConfigInput,
+        profile_values: &ConfigInput,
+        capabilities: &dyn ServiceCapabilityCatalog,
+    ) -> Result<EnvironmentValidationReport, FrameworkError> {
+        let report = self.validate_environment(profile, shared, profile_values)?;
+        let unavailable = self.services.iter()
+            .filter(|service| !capabilities.supports(&service.type_name))
+            .map(|service| format!("{} ({})", service.name, service.type_name))
+            .collect::<Vec<_>>();
+        if !unavailable.is_empty() {
+            return Err(FrameworkError(format!(
+                "host does not provide required service capabilities: {}",
+                unavailable.join(", ")
+            )));
+        }
+        Ok(report)
     }
 
     /// Resolve an exact method/path pair without performing network I/O.
@@ -1212,6 +1256,38 @@ mod lifecycle_tests {
             self.events.push(format!("stop:{}", service.name));
             Ok(())
         }
+    }
+
+    struct TestCapabilities { supported: HashSet<String> }
+
+    impl ServiceCapabilityCatalog for TestCapabilities {
+        fn supports(&self, service_type: &str) -> bool {
+            self.supported.contains(service_type)
+        }
+    }
+
+    #[test]
+    fn capability_preflight_rejects_missing_host_service_types() {
+        let app = app_with_services();
+        let capabilities = TestCapabilities {
+            supported: ["DatabasePool".to_string()].into_iter().collect(),
+        };
+        let error = app.validate_environment_with_capabilities(
+            ConfigProfile::Development, &ConfigInput::new(), &ConfigInput::new(), &capabilities
+        ).unwrap_err();
+        assert!(error.0.contains("cache (CacheClient)"));
+    }
+
+    #[test]
+    fn capability_preflight_allows_supported_service_types() {
+        let app = app_with_services();
+        let capabilities = TestCapabilities {
+            supported: ["DatabasePool".to_string(), "CacheClient".to_string()].into_iter().collect(),
+        };
+        let report = app.validate_environment_with_capabilities(
+            ConfigProfile::Testing, &ConfigInput::new(), &ConfigInput::new(), &capabilities
+        ).unwrap();
+        assert_eq!(report.service_start_order, vec!["database", "cache"]);
     }
 
     #[test]
