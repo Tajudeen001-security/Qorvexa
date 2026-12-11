@@ -263,13 +263,13 @@ Application files can declare named, typed dependencies:
 ```qvx
 application JagXService {
     use qx.server
+    service cache: CacheClient depends database
     service database: DatabasePool
-    service cache: CacheClient
     route GET "/health" => health_check
 }
 ```
 
-The parser validates service identifiers and rejects duplicate names. Runtime code registers the actual values through `ServiceRegistry`; call `app.validate_services(&registry)` to verify that every declared service exists and its registered type tag matches. Missing or mismatched dependencies fail validation. Declarations do not construct services, open connections, manage asynchronous startup/shutdown, or inject values into `.qvx` handlers yet. The example declarations are contracts, not live database/cache connections.
+The parser validates service identifiers, rejects duplicate names, and accepts comma-separated dependencies with `depends`. Dependencies must name declared services; self-dependencies, repeated dependencies, and dependency cycles are rejected. The runtime calculates a stable dependency-first startup order, even when a dependent service appears earlier in the file. Independent services retain declaration order. The example declarations are contracts, not live database/cache connections.
 
 
 ### Accessing registered services from handlers
@@ -298,7 +298,7 @@ let mut runtime = ApplicationRuntime::start(&app, &mut host_services)?;
 runtime.shutdown(&mut host_services)?;
 ```
 
-Implement `ServiceLifecycle` in the host. Its `start` callback receives each `ServiceDefinition` in declaration order and returns the corresponding Qorvexa `Value`; its `stop` callback receives that service and value during cleanup. Startup stops at the first failure and rolls back already-started services in reverse order. Explicit shutdown also proceeds in reverse order, attempts every cleanup even if one stop fails, and reports collected errors. The runtime exposes the populated `ServiceRegistry` for request injection.
+Implement `ServiceLifecycle` in the host. Its `start` callback receives each `ServiceDefinition` in dependency order and returns the corresponding Qorvexa `Value`; its `stop` callback receives that service and value during cleanup. Startup stops at the first failure and rolls back already-started services in reverse order. Explicit shutdown also proceeds in reverse order, attempts every cleanup even if one stop fails, and reports collected errors. The runtime exposes the populated `ServiceRegistry` for request injection.
 
 This is a synchronous, in-process lifecycle contract. The host remains responsible for real resource construction, configuration, network clients, and calling `shutdown` during its own termination path. There is no async lifecycle executor, automatic process signal handling, or implicit cleanup on `Drop` yet.
 
