@@ -97,6 +97,13 @@ fn valid_url(value: &str) -> bool {
     true
 }
 
+fn contains_visible_text(node: &UiNode) -> bool {
+    match node {
+        UiNode::Text(text) => !text.trim().is_empty(),
+        UiNode::Element(element) => element.children.iter().any(contains_visible_text),
+    }
+}
+
 fn validate_node(node: &UiNode, path: &str) -> Result<(), UiError> {
     let UiNode::Element(element) = node else { return Ok(()); };
     let mut names = Vec::new();
@@ -116,7 +123,7 @@ fn validate_node(node: &UiNode, path: &str) -> Result<(), UiError> {
         }
     }
     let has_attr = |name: &str| element.attributes.iter().any(|(key, value)| key == name && !value.trim().is_empty());
-    let text_content = element.children.iter().any(|child| matches!(child, UiNode::Text(text) if !text.trim().is_empty()));
+    let text_content = element.children.iter().any(contains_visible_text);
     if element.tag == UiTag::Image && !has_attr("alt") {
         return Err(UiError { path: path.into(), message: "images require an alt attribute (use an empty alt only for decorative images)".into() });
     }
@@ -209,6 +216,11 @@ mod tests {
     fn requires_accessible_names_for_controls() {
         let button = UiNode::Element(UiElement::new(UiTag::Button));
         assert!(render_html(&button).unwrap_err().message.contains("accessible name"));
+        let nested_text_button = UiNode::Element(
+            UiElement::new(UiTag::Button)
+                .child(UiNode::Element(UiElement::new(UiTag::Span).text("Continue"))),
+        );
+        assert!(render_html(&nested_text_button).is_ok());
         let image = UiNode::Element(UiElement::new(UiTag::Image).attr("src", "/logo.png"));
         assert!(render_html(&image).unwrap_err().message.contains("alt"));
     }
