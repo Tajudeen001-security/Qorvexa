@@ -27,6 +27,7 @@ pub enum Stmt {
     While { condition: Expr, body: Box<Stmt> },
     Function { name: String, parameters: Vec<String>, parameter_types: Vec<Option<String>>, return_type: Option<String>, body: Vec<Stmt> },
     Return(Option<Expr>),
+    Struct { name: String, fields: Vec<(String, String)> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +59,9 @@ impl Parser {
         if self.matches(&[TokenKind::Fn]) {
             return self.function();
         }
+        if self.matches(&[TokenKind::Struct]) {
+            return self.struct_declaration();
+        }
         if self.matches(&[TokenKind::Let]) {
             return self.let_declaration(false);
         }
@@ -65,6 +69,22 @@ impl Parser {
             return self.let_declaration(true);
         }
         self.statement()
+    }
+
+    fn struct_declaration(&mut self) -> Result<Stmt, ParseError> {
+        let name = self.consume_identifier("expected structure name")?;
+        self.consume(&TokenKind::LeftBrace, "expected '{' after structure name")?;
+        let mut fields = Vec::new();
+        while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
+            let field_name = self.consume_identifier("expected field name")?;
+            self.consume(&TokenKind::Colon, "expected ':' after field name")?;
+            let field_type = self.type_annotation()?;
+            fields.push((field_name, field_type));
+            if !self.matches(&[TokenKind::Comma]) { break; }
+            if self.check(&TokenKind::RightBrace) { break; }
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after structure fields")?;
+        Ok(Stmt::Struct { name, fields })
     }
 
     fn function(&mut self) -> Result<Stmt, ParseError> {
