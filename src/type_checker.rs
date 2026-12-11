@@ -256,6 +256,16 @@ impl TypeChecker {
                 Ok(Type::List(Box::new(element_type)))
             }
             Expr::Get { object, .. } => { self.infer(object)?; Ok(Type::Unknown) }
+            Expr::StructInit { fields, .. } => {
+                let mut seen = std::collections::HashSet::new();
+                for (name, value) in fields {
+                    if !seen.insert(name) {
+                        return Err(TypeError { message: format!("structure initializer field '{name}' is provided more than once") });
+                    }
+                    self.infer(value)?;
+                }
+                Ok(Type::Unknown)
+            }
             Expr::Index { collection, index } => {
                 let collection_type = self.infer(collection)?;
                 let index_type = self.infer(index)?;
