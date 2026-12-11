@@ -235,8 +235,8 @@ impl ApplicationRuntime {
         shared: &ConfigInput,
         profile_values: &ConfigInput,
     ) -> Result<Self, FrameworkError> {
-        let config = app.resolve_config(profile, shared, profile_values)?;
-        Self::start_with_config(app, lifecycle, &config)
+        let preflight = app.validate_environment(profile, shared, profile_values)?;
+        Self::start_with_config(app, lifecycle, &preflight.config)
     }
 
     fn start_internal(
@@ -387,6 +387,22 @@ impl ApplicationRuntime {
         }
         errors
     }
+}
+
+/// Successful, side-effect-free preflight result for an application environment.
+/// The resolved configuration uses redacted Debug output; secrets remain available
+/// only through the explicit ResolvedConfig::get_secret accessor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnvironmentValidationReport {
+    pub application: String,
+    pub profile: ConfigProfile,
+    pub service_start_order: Vec<String>,
+    pub config: ResolvedConfig,
+}
+
+impl EnvironmentValidationReport {
+    pub fn service_count(&self) -> usize { self.service_start_order.len() }
+    pub fn config_value_count(&self) -> usize { self.config.len() }
 }
 
 /// Result of an application-level readiness inspection.
@@ -685,6 +701,26 @@ impl ApplicationDefinition {
             profile, shared, profile_values,
             self.profile_defaults.get(&profile).unwrap_or(&ConfigInput::new())
         ).map_err(config_framework_error)
+    }
+
+    /// Validate the application and fully resolve its deployment configuration
+    /// before any host lifecycle callback is allowed to construct resources.
+    pub fn validate_environment(
+        &self,
+        profile: ConfigProfile,
+        shared: &ConfigInput,
+        profile_values: &ConfigInput,
+    ) -> Result<EnvironmentValidationReport, FrameworkError> {
+        self.validate()?;
+        let service_start_order = self.service_start_order()?.into_iter()
+            .map(|service| service.name.clone()).collect();
+        let config = self.resolve_config(profile, shared, profile_values)?;
+        Ok(EnvironmentValidationReport {
+            application: self.name.clone(),
+            profile,
+            service_start_order,
+            config,
+        })
     }
 
     /// Resolve an exact method/path pair without performing network I/O.
@@ -1176,6 +1212,37 @@ mod lifecycle_tests {
             self.events.push(format!("stop:{}", service.name));
             Ok(())
         }
+    }
+
+    #[test]
+    fn environment_preflight_reports_profile_order_and_resolved_config() {
+        let mut app = app_with_services();
+        app.config_schema.define("database.url", ConfigType::Secret, true, None).unwrap();
+        let mut shared = ConfigInput::new();
+        shared.set("database.url", ConfigValue::Secret("postgres://do-not-print".into())).unwrap();
+        let report = app.validate_environment(
+            ConfigProfile::Production, &shared, &ConfigInput::new()
+        ).unwrap();
+        assert_eq!(report.application, "LifecycleApp");
+        assert_eq!(report.profile, ConfigProfile::Production);
+        assert_eq!(report.service_start_order, vec!["database", "cache"]);
+        assert_eq!(report.service_count(), 2);
+        assert_eq!(report.config_value_count(), 1);
+        assert_eq!(report.config.get_secret("database.url").unwrap(), "postgres://do-not-print");
+        assert!(!format!("{report:?}").contains("postgres://do-not-print"));
+    }
+
+    #[test]
+    fn failed_environment_preflight_never_starts_services() {
+        let mut app = app_with_services();
+        app.config_schema.define("database.url", ConfigType::Secret, true, None).unwrap();
+        let mut lifecycle = ConfigRecordingLifecycle::default();
+        let result = ApplicationRuntime::start_for_profile(
+            &app, &mut lifecycle, ConfigProfile::Production,
+            &ConfigInput::new(), &ConfigInput::new()
+        );
+        assert!(result.unwrap_err().0.contains("required"));
+        assert!(lifecycle.events.is_empty());
     }
 
     #[test]
