@@ -216,6 +216,13 @@ impl TypeChecker {
             }
             Expr::Call { callee, arguments } => {
                 if let Expr::Variable(name) = callee.as_ref() {
+                    if name == "to_string" {
+                        if arguments.len() != 1 {
+                            return Err(TypeError { message: format!("to_string expects 1 argument, received {}", arguments.len()) });
+                        }
+                        self.infer(&arguments[0])?;
+                        return Ok(Type::String);
+                    }
                     if name == "type_of" {
                         if arguments.len() != 1 {
                             return Err(TypeError { message: format!("type_of expects 1 argument, received {}", arguments.len()) });
@@ -302,6 +309,12 @@ mod tests {
     fn infers_len_as_integer_and_rejects_non_string_arguments() {
         assert!(check_source("let count = len(\\"Qorvexa\\"); mut total = 0; total = count").is_ok());
         assert!(check_source("print(len(true))").unwrap_err().contains("len expects a string"));
+    }
+
+    #[test]
+    fn infers_to_string_as_string() {
+        assert!(check_source("let label = to_string(42) + \" points\"; print(label)").is_ok());
+        assert!(check_source("print(to_string())").unwrap_err().contains("to_string expects 1 argument"));
     }
 
     #[test]
