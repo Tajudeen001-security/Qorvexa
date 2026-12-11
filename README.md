@@ -386,3 +386,10 @@ Call `app.validate_environment(profile, shared, profile_overrides)` to perform a
 `ApplicationRuntime::start_for_profile` uses this same preflight before invoking any service lifecycle callback. A missing required setting or invalid application therefore fails before the host starts opening database pools, sockets, model sessions, or other resources. The report's debug representation redacts secret values; trusted host code can access a secret only through `report.config.get_secret(...)`.
 
 Preflight is synchronous and in-process. It does not test whether external services are reachable, construct resources, read environment variables or secret stores, or verify that a deployment platform can run the application. Those checks remain responsibilities of host adapters and deployment tooling.
+
+
+### Host service capability preflight
+
+Hosts can implement \`ServiceCapabilityCatalog\` to report which declared service types they know how to construct. Use \`app.validate_environment_with_capabilities(...)\` to validate application structure, resolve configuration, calculate dependency order, and reject unavailable service types before any lifecycle callback runs. \`ApplicationRuntime::start_for_profile_with_capabilities\` applies this check before constructing services.
+
+The catalog is a read-only capability inventory. Its \`supports\` method must not create connections or other resources. A positive result means the host has an implementation path for that service type; it does not prove that a remote database, API, or model endpoint is reachable. Hosts still own connection construction and runtime health checks.
