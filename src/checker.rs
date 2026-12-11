@@ -129,6 +129,7 @@ impl Checker {
             Expr::Integer(_) | Expr::Decimal(_) | Expr::String(_) | Expr::Boolean(_) | Expr::Null => Ok(()),
             Expr::List(elements) => { for element in elements { self.check_expr(element)?; } Ok(()) }
             Expr::Index { collection, index } => { self.check_expr(collection)?; self.check_expr(index) }
+            Expr::Get { object, .. } => self.check_expr(object),
             Expr::Variable(name) => {
                 if self.lookup(name).is_some() {
                     Ok(())
