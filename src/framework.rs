@@ -848,13 +848,13 @@ mod lifecycle_tests {
                 handler: "health".into(),
             }],
         };
-        app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into() });
-        app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: Vec::new() });
+        app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: vec!["database".into()] });
+        app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() });
         app
     }
 
     #[test]
-    fn application_services_start_in_declaration_order_and_stop_in_reverse() {
+    fn application_services_start_in_dependency_order_and_stop_in_reverse() {
         let app = app_with_services();
         let mut lifecycle = RecordingLifecycle::default();
         let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
