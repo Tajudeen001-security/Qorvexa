@@ -130,7 +130,10 @@ impl Checker {
             Expr::List(elements) => { for element in elements { self.check_expr(element)?; } Ok(()) }
             Expr::Index { collection, index } => { self.check_expr(collection)?; self.check_expr(index) }
             Expr::Get { object, .. } => self.check_expr(object),
-            Expr::StructInit { fields, .. } => {
+            Expr::StructInit { name, fields } => {
+                if !self.structures.contains(name) {
+                    return Err(CheckError { message: format!("unknown structure '{name}'") });
+                }
                 for (_, value) in fields { self.check_expr(value)?; }
                 Ok(())
             }
