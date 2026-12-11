@@ -1,8 +1,8 @@
-# Enums and pattern matching design
+# Enums and pattern matching
 
-Status: **design approved for implementation; not yet executable**.
+Status: **initial executable support implemented; independent compilation and runtime validation still pending**.
 
-This document defines the first enum and pattern-matching milestone for Qorvexa. It is deliberately narrower than Rust-style enums: variants carry no payload in this milestone. Payload variants, destructuring, guards, and match expressions are future work.
+Qorvexa accepts module-level unit enum declarations and exhaustive `match` statements. The parser currently lowers them to existing language constructs so the interpreter and bytecode VM can execute them without introducing a new runtime instruction family.
 
 ## Syntax
 
@@ -24,7 +24,7 @@ match state {
 }
 ```
 
-A wildcard arm is allowed and covers any variants not named earlier:
+A final wildcard arm covers any variants not named earlier:
 
 ```qvx
 match state {
@@ -33,54 +33,35 @@ match state {
 }
 ```
 
-## Language rules
+## Current behavior
 
-1. An enum declaration has a unique type name and at least one unique variant name.
-2. Enum type and variant names are case-sensitive identifiers.
-3. A variant is constructed using qualified syntax: EnumName.VariantName.
-4. A qualified variant must refer to a declared enum and a declared variant. A bare variant name is not resolved implicitly.
-5. A match is a statement in this milestone. It evaluates its subject exactly once, then executes at most one arm.
-6. Each arm uses => followed by one statement. Braced blocks are supported as arm bodies.
-7. Each arm pattern must belong to the same enum type as the subject. Duplicate variant arms are errors.
-8. A match is exhaustive when every variant is covered exactly once, or when a final wildcard arm covers the remainder. A wildcard may appear only once and must be the final arm.
-9. Non-exhaustive matches are compile-time errors; there is no implicit no-op default.
-10. Enum values support equality and inequality only against values of the same enum type. Ordering and arithmetic are invalid.
-11. The interpreter and IR virtual machine must produce identical observable results and errors.
-12. The first implementation must retain current let/mut, structure, list, and function behavior.
+- Enum declarations must be at module scope and contain at least one unique variant.
+- Variants are referenced with qualified names such as `ConnectionState.Online`.
+- A declaration is lowered to an immutable structure namespace. Each variant field contains a qualified string tag, for example `"ConnectionState.Online"`.
+- Match subjects are evaluated once into a generated temporary variable.
+- Match arms are lowered to equality tests and conditional branches, preserving execution in both the tree-walk interpreter and IR VM.
+- All arms must use variants from the same declared enum.
+- Duplicate variants in an enum and duplicate match arms are rejected.
+- Without a wildcard, every declared variant must appear exactly once.
+- A wildcard may appear once and only as the final arm.
+- The match is a statement; arm bodies are statements or blocks.
 
-## Planned AST and runtime model
+## Current limitations
 
-- Stmt::Enum { name, variants } stores the declaration.
-- Expr::EnumVariant { enum_name, variant } represents a qualified variant value.
-- Stmt::Match { value, arms } stores ordered arms, each with a variant name or wildcard and a statement body.
-- Runtime values use an enum identity plus variant identity; display output is EnumName.VariantName.
-- Type checking registers all enum names before validating declarations, then resolves variants and checks match exhaustiveness.
-- IR lowering evaluates the subject once, dispatches by enum identity/variant, and jumps to a single arm body. The IR validator checks all jump targets and enum dispatch operands.
+This is a deliberately compatible first implementation, not yet a dedicated nominal enum runtime:
 
-## Diagnostics to implement
+- Enum values are currently represented by qualified string tags stored in a generated immutable structure namespace.
+- `type_of(ConnectionState.Online)` therefore currently reports `string`, not a nominal enum type.
+- The parser verifies the pattern enum and exhaustiveness, but does not yet statically prove that the match subject has that enum type.
+- Payload variants, destructuring, guards, match expressions, and enum-specific IR/VM instructions are not supported.
+- Enum declarations inside function or block scope are not supported.
 
-- Duplicate enum declaration.
-- Duplicate variant within an enum.
-- Empty enum declaration.
-- Unknown enum type or variant.
-- Variant used without a declared enum.
-- Match arm from a different enum type.
-- Duplicate match arm.
-- Wildcard not in final position or repeated.
-- Non-exhaustive match with the missing variant names listed.
-- Runtime corruption/type mismatch if malformed IR bypasses normal type checking.
+## Next hardening work
 
-## Implementation and conformance checklist
+1. Introduce a dedicated enum type in the type checker and reject a subject whose type does not match the arm enum.
+2. Introduce a nominal runtime enum value rather than a string tag.
+3. Add enum-specific IR/VM instructions and validation.
+4. Add interpreter/VM parity and negative tests for malformed or mismatched values.
+5. Run `cargo check --all-targets`, `cargo test --all-targets`, and CLI checks for `check`, `run`, and `vm` on an approved independent runner.
 
-- [ ] Lexer keywords: enum, match.
-- [ ] Parser support and parser regression tests.
-- [ ] Semantic registration and duplicate-name checks.
-- [ ] Static enum type and exhaustive-match checking.
-- [ ] Interpreter construction, equality, and dispatch.
-- [ ] IR representation, validation, and lowering.
-- [ ] VM construction, equality, and dispatch.
-- [ ] Interpreter/VM parity tests, including wildcard and error cases.
-- [ ] Executable example and README/SPECIFICATION updates.
-- [ ] cargo check --all-targets, cargo test --all-targets, and CLI example checks on an independent runner.
-
-This is a design contract, not a claim that enum syntax currently compiles. Do not advertise enum or match support until the checklist is implemented and validated.
+Do not describe payload variants, guards, enum-specific type identity, or native code generation as supported.
