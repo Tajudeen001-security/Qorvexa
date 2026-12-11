@@ -150,3 +150,20 @@ Qorvexa now accepts unit enum declarations and exhaustive statement matches. See
 ## Reactive UI foundation (early internal module)
 
 `src/reactive.rs` introduces typed state values and stable state identifiers, a bounded state store, and declarative event handlers for click, input, change, and submit events. The initial closed action set supports typed assignment, boolean toggling, checked integer increments, and bounded string appends; it does not execute arbitrary JavaScript. Reusable component contracts define required/defaulted props and named slots, with validation when an instance is created. This is runtime groundwork only: it is not yet connected to `.qvx` syntax, the semantic HTML tree, a browser event loop, or native Android/iOS widgets. Unit tests are included, but they have not been executed on this revision.
+
+
+## Declarative component syntax parser (early milestone)
+
+`src/ui_dsl.rs` introduces an isolated parser for the first `.qvx`-style component declaration subset: typed integer/boolean/string state, button labels, click/input/change/submit handler declarations, literal state assignments, integer increments, and text bindings. It validates duplicate state declarations, state references, assignment types, increment types, and trailing malformed source. For example:
+
+```qvx
+component Counter {
+    state count: integer = 0
+    button("Increase") {
+        on click { count = count + 1 }
+    }
+    text(count)
+}
+```
+
+This parser currently handles one component declaration per input and a deliberately small action grammar. It is not yet integrated with the main `qorvexa check/run` pipeline, reactive state store, semantic HTML renderer, or a browser/native renderer. Its unit tests are committed but have not been executed on this revision.
