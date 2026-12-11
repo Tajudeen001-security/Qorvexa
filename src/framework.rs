@@ -167,6 +167,7 @@ pub trait ServiceLifecycle {
 /// A started application service scope. Services are started in declaration
 /// order and released in reverse order. Call shutdown explicitly; this API is
 /// synchronous and does not imply an async runtime or automatic Drop cleanup.
+#[derive(Debug)]
 pub struct ApplicationRuntime {
     application: String,
     services: ServiceRegistry,
