@@ -515,6 +515,12 @@ pub fn validate_application_handlers(
         }
     }
 
+    for middleware in &app.middleware {
+        if !functions.contains(middleware.as_str()) {
+            return Err(FrameworkError(format!("application references missing middleware function '{middleware}'")));
+        }
+    }
+
     for route in &app.routes {
         if !functions.contains(route.handler.as_str()) {
             return Err(FrameworkError(format!(
@@ -620,6 +626,44 @@ mod http_contract_tests {
         assert_eq!(response.status, 200);
         assert_eq!(response.body, "ok");
         assert_eq!(response.headers[0].0, "Content-Type");
+    }
+
+    #[test]
+    fn middleware_runs_before_handler_and_can_continue_with_null() {
+        let mut application = app();
+        application.middleware.push("audit".into());
+        let source = r#"
+            fn audit(request) { return null }
+            fn list_users(request) { return "passed" }
+        "#;
+        let request = HttpRequest::new(HttpMethod::Get, "/users");
+        let response = execute_application_request(&application, source, &request).unwrap();
+        assert_eq!(response.body, "passed");
+    }
+
+    #[test]
+    fn middleware_can_short_circuit_with_a_response() {
+        let mut application = app();
+        application.middleware.push("deny".into());
+        let source = r#"
+            struct QxResponse { status: integer, body: string }
+            fn deny(request) {
+                return QxResponse { status: 403, body: "denied by policy" }
+            }
+            fn list_users(request) { return "handler must not run" }
+        "#;
+        let request = HttpRequest::new(HttpMethod::Get, "/users");
+        let response = execute_application_request(&application, source, &request).unwrap();
+        assert_eq!(response.status, 403);
+        assert_eq!(response.body, "denied by policy");
+    }
+
+    #[test]
+    fn handler_binding_requires_declared_middleware_functions() {
+        let mut application = app();
+        application.middleware.push("missing_guard".into());
+        let source = "fn list_users() {} fn create_user() {}";
+        assert!(validate_application_handlers(&application, source).unwrap_err().0.contains("missing middleware function"));
     }
 
     #[test]
