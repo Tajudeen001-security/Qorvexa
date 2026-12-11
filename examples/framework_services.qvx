@@ -6,6 +6,12 @@ application JagXServiceWithServices {
     config server.debug: boolean = false
     config database.url: secret required
 
+    profile development server.port = 3000
+    profile development server.debug = true
+    profile testing server.port = 18080
+    profile production server.port = 443
+    profile production server.debug = false
+
     service cache: CacheClient depends database
     service database: DatabasePool
 
