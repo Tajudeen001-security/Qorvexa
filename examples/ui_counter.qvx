@@ -1,0 +1,12 @@
+component Counter {
+    state count: integer = 0
+
+    button("Increase") {
+        on click {
+            count = count + 1
+        }
+    }
+
+    text("Current count:")
+    text(count)
+}
