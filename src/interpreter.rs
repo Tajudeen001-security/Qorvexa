@@ -80,6 +80,12 @@ impl Interpreter {
 
     pub fn run(&mut self, statements: &[Stmt]) -> Result<Vec<String>, RuntimeError> {
         self.output.clear();
+        self.structures.clear();
+        for statement in statements {
+            if let Stmt::Struct { name, fields } = statement {
+                self.structures.insert(name.clone(), fields.iter().map(|(field, _)| field.clone()).collect());
+            }
+        }
         for statement in statements {
             self.execute(statement)?;
         }
@@ -349,6 +355,7 @@ impl Value {
             Value::Boolean(_) => "boolean",
             Value::Null => "null",
             Value::List(_) => "list",
+            Value::Struct { .. } => "struct",
         }
     }
 
@@ -360,6 +367,7 @@ impl Value {
             Value::Decimal(v) => *v != 0.0,
             Value::String(v) => !v.is_empty(),
             Value::List(v) => !v.is_empty(),
+            Value::Struct { .. } => true,
         }
     }
 }
@@ -466,6 +474,18 @@ mod tests {
         assert!(execute("print([1][true])").unwrap_err().contains("must be an integer"));
         assert!(execute("print(1[0])").unwrap_err().contains("requires a list"));
         assert_eq!(execute("print(len([1, 2, 3])); print(len([]))").unwrap(), vec!["3", "0"]);
+    }
+
+    #[test]
+    fn constructs_structures_and_reads_nested_fields() {
+        let source = "struct Profile { city: string } struct Student { name: string, profile: Profile, age: integer } let student = Student { age: 20, profile: Profile { city: \"Lagos\" }, name: \"Ada\" }; print(student.name); print(student.profile.city); print(student.age)";
+        assert_eq!(execute(source).unwrap(), vec!["Ada", "Lagos", "20"]);
+    }
+
+    #[test]
+    fn rejects_missing_and_unknown_structure_fields_at_runtime() {
+        assert!(execute("struct Student { age: integer } print(Student { })").unwrap_err().contains("missing field"));
+        assert!(execute("struct Student { age: integer } print(Student { age: 1, extra: 2 })").unwrap_err().contains("no field 'extra'"));
     }
 
     #[test]
