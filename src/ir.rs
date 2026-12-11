@@ -170,6 +170,7 @@ impl Lowerer {
 
     fn statement(&mut self, stmt: &Stmt) -> Result<(), LowerError> {
         match stmt {
+            Stmt::Struct { .. } => {}
             Stmt::Let { name, mutable, initializer, .. } => {
                 self.expression(initializer)?;
                 self.emit(Instruction::Declare(name.clone(), *mutable));
