@@ -101,7 +101,7 @@ const SAFE_PROPERTIES: &[&str] = &[
 
 fn valid_token_value(value: &str) -> bool {
     !value.trim().is_empty()
-        && !value.chars().any(|ch| ch.is_control() || ch == '{' || ch == '}' || ch == '<' || ch == '>')
+        && !value.chars().any(|ch| ch.is_control() || ch == '{' || ch == '}' || ch == '<' || ch == '>' || ch == ';' || ch == '\\')
         && !value.to_ascii_lowercase().contains("expression(")
         && !value.to_ascii_lowercase().contains("javascript:")
 }
