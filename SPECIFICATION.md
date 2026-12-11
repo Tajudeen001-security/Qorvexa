@@ -36,17 +36,18 @@ Proposed core constructs include bindings, primitive types, functions, blocks, c
 
 ### 3.1 Current executable prototype subset
 
-The current Rust prototype implements a smaller, untyped subset than the illustrative syntax above:
+The current Rust prototype is experimental. Its implemented subset includes:
 
-- `let name = expression` declares an immutable binding.
-- `mut name = expression` declares a mutable binding.
-- Assignment to mutable bindings uses `name = expression`; assignment to immutable bindings is a runtime error.
-- Expressions include integer and decimal literals, strings, booleans, variables, unary operators, arithmetic, comparisons, equality, grouping, and named function calls.
-- Statements include `print`, blocks, `if`/`else`, `while`, function declarations, and `return`.
-- The command-line `run` command executes top-level statements. Declaring `fn main()` does not automatically invoke it yet.
-- Execution has step and call-depth limits. The prototype has no static type checker, module system, compiler backend, or production security guarantees.
+- `let name = expression` for immutable bindings and `mut name = expression` for mutable bindings; typed bindings may use primitive or list annotations.
+- Assignment to mutable bindings, with semantic checks for undeclared names and immutable reassignment.
+- Integer and decimal literals, strings, booleans, null, variables, unary/binary operators, grouping, named function calls, list literals, zero-based list indexing, and parsed dot-field access.
+- `print`, blocks, `if`/`else`, `while`, named functions, typed parameters, optional return-type annotations, and `return`.
+- A semantic checker and an initial static type-checking pass, including list types and function signatures.
+- Structure declarations using `struct Name { field: type }`. Structure declarations are recognized and checked for duplicate declarations/fields and supported field types. Structure construction and runtime field access are not implemented yet; parsed dot access must not be mistaken for working structure values.
+- A tree-walking interpreter and an experimental stack-based IR/VM execution path for the implemented subset. The VM is not a native compiler backend.
+- The CLI executes top-level statements; declaring `fn main()` does not automatically invoke it yet.
 
-This subset is experimental. The tests in the repository are the source of truth for what currently works.
+Execution paths include resource limits and defensive checks, but they are experimental and do not provide production security guarantees. Modules, a native compiler backend, and most standard-library domains remain unimplemented. The tests in the repository are the source of truth for executable behavior.
 
 ## 4. Type-system direction
 
