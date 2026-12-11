@@ -11,7 +11,9 @@ pub enum Value {
     String(String),
     Boolean(bool),
     Null,
-    List(Arc<Vec<Value>>),}
+    List(Arc<Vec<Value>>),
+    Struct { name: String, fields: Arc<Vec<(String, Value)>> },
+}
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -22,6 +24,9 @@ impl fmt::Display for Value {
             Value::Boolean(v) => write!(f, "{v}"),
             Value::Null => write!(f, "null"),
             Value::List(values) => write!(f, "[{}]", values.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
+            Value::Struct { name, fields } => write!(f, "{name} {{ {} }}", fields.iter()
+                .map(|(field, value)| format!("{field}: {value}"))
+                .collect::<Vec<_>>().join(", ")),
         }
     }
 }
@@ -46,6 +51,7 @@ struct Function {
 pub struct Interpreter {
     scopes: Vec<HashMap<String, Binding>>,
     functions: HashMap<String, Function>,
+    structures: HashMap<String, Vec<String>>,
     output: Vec<String>,
     steps: usize,
     max_steps: usize,
@@ -63,6 +69,7 @@ impl Interpreter {
         Self {
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
+            structures: HashMap::new(),
             output: Vec::new(),
             steps: 0,
             max_steps: 1_000_000,
@@ -86,7 +93,9 @@ impl Interpreter {
         }
 
         match stmt {
-            Stmt::Struct { .. } => {}
+            Stmt::Struct { name, fields } => {
+                self.structures.insert(name.clone(), fields.iter().map(|(field, _)| field.clone()).collect());
+            }
             Stmt::Let { name, mutable, initializer, .. } => {
                 let value = self.evaluate(initializer)?;
                 let scope = self.scopes.last_mut().expect("scope always exists");
@@ -161,8 +170,35 @@ impl Interpreter {
                 for element in elements { values.push(self.evaluate(element)?); }
                 Ok(Value::List(Arc::new(values)))
             }
-            Expr::Get { .. } => Err(RuntimeError { message: "structure field access is not implemented by the interpreter yet".into() }),
-            Expr::StructInit { .. } => Err(RuntimeError { message: "structure construction is parsed but not implemented by the interpreter yet".into() }),
+            Expr::Get { object, name } => {
+                let value = self.evaluate(object)?;
+                let Value::Struct { name: structure_name, fields } = value else {
+                    return Err(RuntimeError { message: format!("field access '{name}' requires a structure value") });
+                };
+                fields.iter().find(|(field, _)| field == name).map(|(_, value)| value.clone())
+                    .ok_or_else(|| RuntimeError { message: format!("structure '{structure_name}' has no field '{name}'") })
+            }
+            Expr::StructInit { name, fields } => {
+                let declared_fields = self.structures.get(name).cloned()
+                    .ok_or_else(|| RuntimeError { message: format!("unknown structure '{name}'") })?;
+                let mut values = Vec::with_capacity(fields.len());
+                for (field_name, expression) in fields {
+                    if values.iter().any(|(existing, _): &(String, Value)| existing == field_name) {
+                        return Err(RuntimeError { message: format!("structure field '{field_name}' is provided more than once") });
+                    }
+                    if !declared_fields.iter().any(|declared| declared == field_name) {
+                        return Err(RuntimeError { message: format!("structure '{name}' has no field '{field_name}'") });
+                    }
+                    values.push((field_name.clone(), self.evaluate(expression)?));
+                }
+                for field_name in &declared_fields {
+                    if !values.iter().any(|(provided, _)| provided == field_name) {
+                        return Err(RuntimeError { message: format!("missing field '{field_name}' in initializer for structure '{name}'") });
+                    }
+                }
+                values.sort_by_key(|(field, _)| declared_fields.iter().position(|declared| declared == field).unwrap_or(usize::MAX));
+                Ok(Value::Struct { name: name.clone(), fields: Arc::new(values) })
+            },
             Expr::Index { collection, index } => {
                 let collection = self.evaluate(collection)?;
                 let index = self.evaluate(index)?;
