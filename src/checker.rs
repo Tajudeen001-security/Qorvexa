@@ -36,7 +36,7 @@ impl Checker {
         // consistently even when a function is declared later in the file.
         for statement in statements {
             if let Stmt::Function { name, parameters, .. } = statement {
-                if name == "len" || name == "print" || name == "type_of" {
+                if name == "len" || name == "print" || name == "type_of" || name == "to_string" || name == "to_string" {
                     return Err(CheckError { message: format!("'{name}' is a reserved built-in function name") });
                 }
                 if self.functions.contains_key(name) {
@@ -204,9 +204,10 @@ mod tests {
 
     #[test]
     fn accepts_len_and_type_of_builtins_and_checks_arity() {
-        assert!(check_source("print(len(\"Qorvexa\")); print(type_of(42))").is_ok());
+        assert!(check_source("print(len(\"Qorvexa\")); print(type_of(42)); print(to_string(42))").is_ok());
         assert!(check_source("print(len())").unwrap_err().contains("len expects 1 argument"));
         assert!(check_source("print(type_of())").unwrap_err().contains("type_of expects 1 argument"));
+        assert!(check_source("print(to_string())").unwrap_err().contains("to_string expects 1 argument"));
     }
 
     #[test]
@@ -217,6 +218,7 @@ mod tests {
 
     #[test]
     fn rejects_user_functions_that_shadow_builtins() {
+        assert!(check_source("fn to_string(value) { return value }").unwrap_err().contains("reserved built-in"));
         assert!(check_source("fn len(value) { return value }").unwrap_err().contains("reserved built-in"));
     }
 
