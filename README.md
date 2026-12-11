@@ -5,7 +5,7 @@
 
 Qorvexa is a planned general-purpose programming language and development ecosystem for application development, AI, web services, mobile software, graphics, scientific computing, systems programming, robotics, and other computing domains.
 
-> **Status: Experimental prototype.** The repository now contains a lexer, parser, and small tree-walking interpreter for a limited subset of Qorvexa. This is not a production-ready compiler, and most roadmap domains are not implemented. CI is configured to build and test the prototype; successful CI results must be checked before calling a revision verified.
+> **Status: Experimental prototype.** The repository contains a lexer, parser, semantic and type checkers, a tree-walking interpreter, an intermediate representation (IR) lowerer, and an experimental bytecode virtual machine for a growing subset of Qorvexa. This is not a production-ready compiler, and most roadmap domains are not implemented. CI is configured to build and test the prototype; successful CI results must be checked before calling a revision verified.
 
 ## Project goals
 
@@ -40,13 +40,16 @@ cargo run -- check examples/hello.qvx
 cargo run -- ir examples/hello.qvx
 cargo run -- vm examples/hello.qvx
 cargo run -- run examples/hello.qvx
+cargo run -- check examples/structures.qvx
+cargo run -- run examples/structures.qvx
+cargo run -- vm examples/structures.qvx
 ```
 
-The prototype supports integer/decimal/string/boolean/null literals, list literals and zero-based list indexing, arithmetic, comparisons, immutable `let` bindings, mutable `mut` bindings, variable assignment (`count = count + 1`), print statements, blocks, if/else, while loops, named functions with parameters and return values, and the built-in `len(value)` function. `len` counts Unicode characters in strings and elements in lists, returns an integer, and rejects unsupported argument types. List indexes must be integers within bounds; invalid indexes produce errors. `print` and `len` are reserved built-in names. The `security <file>` command runs a dependency-free heuristic scan for common source/config risks, including hard-coded credential patterns, disabled TLS verification, plain HTTP URLs, broad permissions, dynamic evaluation/shell use, private-key markers, public-interface binding, wildcard CORS policies, disabled authentication, debug-mode settings, and MD5/SHA-1 usage. It reports rule IDs, line numbers, and remediation guidance without printing matched credential values. The `security-json <file>` and `trace-json <logfile>` commands emit machine-readable JSON reports (scanner name, file path, findings with rule/severity/line/message/remediation, and a count summary) for scripts and dashboards; JSON strings are escaped without adding dependencies. `security-json` still exits unsuccessfully when high-severity findings are detected, so automation can use the exit code as well as parse stdout. The `trace <logfile>` command performs offline, read-only log triage for repeated authentication failures and common web-attack probe patterns; it never connects to a host or executes commands, and it avoids echoing raw log lines or detected IP addresses. These scanners are early defensive tools: it can miss issues and produce false positives, and it is not a certified security audit. The language is still incomplete: compound assignment/update syntax, complete function type inference, modules, a native compiler backend, and most standard-library features are not implemented. Check the implementation and tests before relying on any feature.
+The prototype supports integer/decimal/string/boolean/null literals, list literals and zero-based list indexing, arithmetic, comparisons, immutable `let` bindings, mutable `mut` bindings, variable assignment (`count = count + 1`), print statements, blocks, if/else, while loops, named functions with parameters and return values, typed variables and function signatures, and the built-ins `len(value)`, `type_of(value)`, and `to_string(value)`. Structures can contain primitive, list, or other declared structure fields. Constructors require every declared field exactly once with a compatible value, and dot access supports nested fields. Both the tree-walking interpreter and experimental IR VM execute structure values. `len` counts Unicode characters in strings and elements in lists, returns an integer, and rejects unsupported argument types. List indexes must be integers within bounds; invalid indexes produce errors. `print` and `len` are reserved built-in names. The `security <file>` command runs a dependency-free heuristic scan for common source/config risks, including hard-coded credential patterns, disabled TLS verification, plain HTTP URLs, broad permissions, dynamic evaluation/shell use, private-key markers, public-interface binding, wildcard CORS policies, disabled authentication, debug-mode settings, and MD5/SHA-1 usage. It reports rule IDs, line numbers, and remediation guidance without printing matched credential values. The `security-json <file>` and `trace-json <logfile>` commands emit machine-readable JSON reports (scanner name, file path, findings with rule/severity/line/message/remediation, and a count summary) for scripts and dashboards; JSON strings are escaped without adding dependencies. `security-json` still exits unsuccessfully when high-severity findings are detected, so automation can use the exit code as well as parse stdout. The `trace <logfile>` command performs offline, read-only log triage for repeated authentication failures and common web-attack probe patterns; it never connects to a host or executes commands, and it avoids echoing raw log lines or detected IP addresses. These scanners are early defensive tools: it can miss issues and produce false positives, and it is not a certified security audit. The language is still incomplete: compound assignment/update syntax, modules, a native compiler backend, and most standard-library features are not implemented. Check the implementation and tests before relying on any feature.
 
 ## Repository layout
 
-The CLI rejects source files larger than 4 MiB before loading them. The prototype now includes a built-in defensive source-security scanner and an initial type-checking pass, a stack-oriented intermediate representation (IR) lowerer, an IR validator that blocks cross-function jumps, and an initial bytecode virtual machine with operand-stack, scope-depth, string-size, and finite-decimal safeguards. The `ir` command validates and displays lowered instructions; `vm` executes those instructions, while `run` uses the tree-walking interpreter as a separate execution path. Regression tests now compare VM output with interpreter output across arithmetic, loops, conditionals, functions, and string assignment, and check that reusing a VM does not leak variables between runs. The VM is experimental and does not generate native machine code. Its current resource limits are defensive safeguards, not a security certification; hostile-input fuzzing and successful CI runs are still required before production use. Run `cargo test --all-targets` to execute the suite; successful execution still needs to be confirmed in CI. The implementation will continue growing in small, testable steps.
+The CLI rejects source files larger than 4 MiB before loading them. The prototype now includes a built-in defensive source-security scanner and a static type-checking pass for primitive, list, and structure types, a stack-oriented intermediate representation (IR) lowerer, an IR validator that blocks cross-function jumps and rejects malformed structure operands, and a bytecode virtual machine with operand-stack, scope-depth, string-size, and finite-decimal safeguards. The `ir` command validates and displays lowered instructions; `vm` executes those instructions, while `run` uses the tree-walking interpreter as a separate execution path. Regression tests now compare VM output with interpreter output across arithmetic, loops, conditionals, functions, and string assignment, and check that reusing a VM does not leak variables between runs. The VM is experimental and does not generate native machine code. Its current resource limits are defensive safeguards, not a security certification; hostile-input fuzzing and successful CI runs are still required before production use. Run `cargo test --all-targets` to execute the suite; successful execution still needs to be confirmed in CI. The implementation will continue growing in small, testable steps.
 
 ## Getting involved
 
@@ -76,3 +79,35 @@ print([])
 
 The `len` built-in returns the number of list elements (and counts Unicode characters in strings). List indexes are zero-based. Indexes must be integers and must be within bounds; negative and out-of-range indexes produce runtime errors instead of silently reading invalid memory. List construction and indexing are supported by both the tree-walking interpreter and the experimental IR virtual machine.
 
+
+
+## Structures
+
+Structures can contain primitive fields, lists, or other declared structures. Every field must be supplied exactly once:
+
+```qvx
+struct Address {
+    city: string,
+    country: string
+}
+
+struct Student {
+    name: string,
+    age: integer,
+    address: Address
+}
+
+let student = Student {
+    name: "Ada",
+    age: 20,
+    address: Address {
+        city: "Lagos",
+        country: "Nigeria"
+    }
+}
+
+print(student.name)
+print(student.address.city)
+```
+
+Run `cargo run -- run examples/structures.qvx` to execute the complete example. The `check`, `ir`, `vm`, and `run` commands all perform semantic and type validation before execution or lowering.
