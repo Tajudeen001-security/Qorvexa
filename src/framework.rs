@@ -84,7 +84,7 @@ impl ApplicationDefinition {
         }
         let mut routes = HashSet::new();
         for route in &self.routes {
-            if !route.path.starts_with('/') || route.path.contains('?') || route.path.contains('#') || route.path.chars().any(char::is_control) {
+            if !route.path.starts_with('/') || route.path.starts_with("//") || route.path.contains('?') || route.path.contains('#') || route.path.chars().any(char::is_control) {
                 return Err(FrameworkError(format!("route path '{}' must be an absolute clean path", route.path)));
             }
             if route.handler.trim().is_empty() { return Err(FrameworkError("route handler cannot be empty".into())); }
