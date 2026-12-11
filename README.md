@@ -145,3 +145,8 @@ Qorvexa accepts module-level unit enum declarations and exhaustive statement mat
 ## Enums and pattern matching
 
 Qorvexa now accepts unit enum declarations and exhaustive statement matches. See [examples/enums_match.qvx](examples/enums_match.qvx). The current frontend lowers enum namespaces to immutable structure constants containing qualified string tags, and lowers match statements to a temporary plus conditional branches. This is an initial compatible representation, not yet a dedicated nominal enum value in the runtime or bytecode.
+
+
+## Reactive UI foundation (early internal module)
+
+`src/reactive.rs` introduces typed state values and stable state identifiers, a bounded state store, and declarative event handlers for click, input, change, and submit events. The initial closed action set supports typed assignment, boolean toggling, checked integer increments, and bounded string appends; it does not execute arbitrary JavaScript. Reusable component contracts define required/defaulted props and named slots, with validation when an instance is created. This is runtime groundwork only: it is not yet connected to `.qvx` syntax, the semantic HTML tree, a browser event loop, or native Android/iOS widgets. Unit tests are included, but they have not been executed on this revision.
