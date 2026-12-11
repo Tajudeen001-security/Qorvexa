@@ -94,7 +94,13 @@ Initial target identities are `browser`, `wasm`, `android`, `ios`, `desktop`, `s
 
 Potential future targets also include GPU compute and additional device classes. No target is supported merely because it appears in the registry.
 
-## 8. Standard-library domains (roadmap)
+## 8. Frontend UI foundation (early internal module)
+
+`src/ui.rs` currently defines a typed semantic UI tree (`UiNode`, `UiElement`, and `UiTag`) and a validating HTML serializer. The initial element set covers common page landmarks, headings, text, links, images, buttons, forms, labels, and lists. Rendering escapes text and attribute values, rejects attributes outside an explicit allowlist, rejects event-handler attributes, restricts URL schemes, requires image alternative text, and checks accessible names on links and buttons.
+
+This module is an internal compiler foundation. It is not yet exposed through Qorvexa syntax and does not constitute a browser runtime, CSS engine, responsive layout system, state/event model, animation engine, or native Android/iOS UI backend. The next frontend milestones must add a declarative source syntax, typed style/layout primitives with responsive breakpoints, component composition, state and event semantics, and platform adapters. Accessibility and security checks must remain part of compilation rather than optional post-processing.
+
+## 9. Standard-library domains (roadmap)
 
 - Text, collections, mathematics, time, files, and processes.
 - Networking, HTTP, TLS, serialization, and databases.
@@ -106,7 +112,7 @@ Potential future targets also include GPU compute and additional device classes.
 
 The core standard library should stay coherent; specialized domains may live in versioned packages.
 
-## 9. Security requirements
+## 10. Security requirements
 
 - Never commit credentials or secrets.
 - Package dependencies must be versioned and auditable.
@@ -117,11 +123,11 @@ The core standard library should stay coherent; specialized domains may live in 
 - Compiler and package-manager inputs require adversarial testing.
 - Security-sensitive features need threat models and regression tests.
 
-## 10. Compatibility and versioning
+## 11. Compatibility and versioning
 
 Before a stable release, the project must define semantic versioning, language editions, deprecation rules, package compatibility, and a conformance suite. Until then, syntax and APIs may change.
 
-## 11. Defensive security tooling
+## 12. Defensive security tooling
 
 The current `security <file>` CLI command is an early, dependency-free heuristic scanner for common source/config mistakes. The `trace <logfile>` command performs offline, read-only log triage for repeated authentication failures from a single IPv4 address and common path-traversal, SQL-injection, script-injection, and encoded PowerShell indicators. The source/config scanner checks for likely hard-coded secrets, disabled TLS verification, plain HTTP URLs, overly broad permissions, dynamic evaluation/shell use, private-key markers, services bound to every network interface, wildcard CORS policies, disabled authentication settings, debug mode, and MD5/SHA-1 usage. The `security-json <file>` and `trace-json <logfile>` variants emit dependency-free JSON reports for downstream automation, including stable finding fields and a summary count. JSON output is a reporting format, not a stronger detection engine. The scanners do not execute inspected files, perform network probing, prove a system is secure, or replace specialist security testing. Future defensive tooling should prioritize authorized asset inventory, safe configuration audits, log/trace analysis, incident timelines, detection rules, and human-reviewed response actions. Any future network or system-control features must have explicit scope and authorization safeguards.
 
