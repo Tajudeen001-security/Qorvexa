@@ -208,6 +208,13 @@ impl Interpreter {
                     self.output.push(value.to_string());
                     return Ok(Value::Null);
                 }
+                if name == "to_string" {
+                    if arguments.len() != 1 {
+                        return Err(RuntimeError { message: "to_string expects exactly one argument".into() });
+                    }
+                    let value = self.evaluate(&arguments[0])?;
+                    return Ok(Value::String(value.to_string()));
+                }
                 if name == "type_of" {
                     if arguments.len() != 1 {
                         return Err(RuntimeError { message: "type_of expects exactly one argument".into() });
@@ -391,6 +398,11 @@ mod tests {
     #[test]
     fn prints_null_literal() {
         assert_eq!(execute("print(null)").unwrap(), vec!["null"]);
+    }
+
+    #[test]
+    fn to_string_converts_values_for_string_operations() {
+        assert_eq!(execute("print(to_string(42)); print(to_string(true)); print(to_string([1, 2])); print(to_string(null))").unwrap(), vec!["42", "true", "[1, 2]", "null"]);
     }
 
     #[test]
