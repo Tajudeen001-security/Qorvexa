@@ -100,6 +100,12 @@ Potential future targets also include GPU compute and additional device classes.
 
 This module is an internal compiler foundation. It is not yet exposed through Qorvexa syntax and does not constitute a browser runtime, CSS engine, responsive layout system, state/event model, animation engine, or native Android/iOS UI backend. The next frontend milestones must add a declarative source syntax, typed style/layout primitives with responsive breakpoints, component composition, state and event semantics, and platform adapters. Accessibility and security checks must remain part of compilation rather than optional post-processing.
 
+## 9. Responsive styling foundation (early internal module)
+
+`src/style.rs` defines `DesignTokens`, `StyleRule`, `Declaration`, and `Breakpoint`, with base, small (640px), medium (768px), large (1024px), and extra-large (1280px) viewport tiers. The stylesheet generator emits CSS custom properties and mobile-first media queries. It validates a restricted property allowlist, selector character set, token bounds, and declaration values to prevent straightforward markup/declaration injection.
+
+This module is deliberately a limited compiler foundation. It does not yet parse CSS or a Qorvexa style DSL, calculate layout, provide a component theme system, guarantee browser compatibility, or translate styles to native Android/iOS controls. Those require separate parsing, layout, accessibility, rendering, and platform conformance work.
+
 ## 9. Standard-library domains (roadmap)
 
 - Text, collections, mathematics, time, files, and processes.
