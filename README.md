@@ -254,3 +254,19 @@ qorvexa app-exec examples/framework_app.qvx examples/framework_handlers.qvx POST
 \`\`\`
 
 This bridge does not open a socket, parse raw HTTP bytes, or run a production HTTP server. Middleware is currently in-process function chaining, not yet a configurable socket-server pipeline.
+
+
+## Application service declarations
+
+Application files can declare named, typed dependencies:
+
+```qvx
+application JagXService {
+    use qx.server
+    service database: DatabasePool
+    service cache: CacheClient
+    route GET "/health" => health_check
+}
+```
+
+The parser validates service identifiers and rejects duplicate names. Runtime code registers the actual values through `ServiceRegistry`; call `app.validate_services(&registry)` to verify that every declared service exists and its registered type tag matches. Missing or mismatched dependencies fail validation. Declarations do not construct services, open connections, manage asynchronous startup/shutdown, or inject values into `.qvx` handlers yet. The example declarations are contracts, not live database/cache connections.
