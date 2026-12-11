@@ -161,7 +161,8 @@ impl Interpreter {
                 for element in elements { values.push(self.evaluate(element)?); }
                 Ok(Value::List(Arc::new(values)))
             }
-            Expr::Get { .. } => Err(RuntimeError { message: "structure field access is parsed but runtime structure values are not implemented yet".into() }),
+            Expr::Get { .. } => Err(RuntimeError { message: "structure field access is not implemented by the interpreter yet".into() }),
+            Expr::StructInit { .. } => Err(RuntimeError { message: "structure construction is parsed but not implemented by the interpreter yet".into() }),
             Expr::Index { collection, index } => {
                 let collection = self.evaluate(collection)?;
                 let index = self.evaluate(index)?;
