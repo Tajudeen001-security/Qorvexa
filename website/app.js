@@ -1,45 +1,70 @@
-const starter = \`component Counter {
-    state count: integer = 0
-
-    button("Increase") {
-        on click { count = count + 1 }
-    }
-
-    text(count)
-}\`;
+const starter = `print("Hello from Qorvexa")`;
 const source = document.querySelector("#source");
 const preview = document.querySelector("#preview");
 const output = document.querySelector("#console");
 const status = document.querySelector("#editor-status");
+const runButton = document.querySelector("#run");
 source.value = starter;
-document.querySelector("#reset").addEventListener("click", () => { source.value = starter; runPreview(); });
-function log(message, ok=true) {
-  output.innerHTML = '<span class="console-label">OUTPUT</span><p></p>';
-  output.querySelector("p").textContent = message;
-  status.textContent = ok ? "PREVIEW READY" : "CHECK SOURCE";
+
+document.querySelector("#reset").addEventListener("click", () => {
+  source.value = starter;
+  showIdle();
+});
+
+function showIdle() {
+  preview.innerHTML = '<div class="empty-preview"><div class="preview-glyph">Q</div><strong>Ready for execution</strong><span>Your program will run in an isolated Qorvexa worker.</span></div>';
+  output.innerHTML = '<span class="console-label">OUTPUT</span><p>Waiting for your first run…</p>';
+  status.textContent = "READY · ISOLATED RUNNER";
 }
-function runPreview() {
+
+function showOutput(result) {
+  const lines = Array.isArray(result.output) ? result.output : [];
+  preview.innerHTML = '<div class="empty-preview"><div class="preview-glyph">QX</div><strong></strong><span></span></div>';
+  preview.querySelector("strong").textContent = result.success ? "Program completed" : "Program stopped";
+  preview.querySelector("span").textContent = "Compiler phase: " + (result.phase || "unknown");
+  output.innerHTML = '<span class="console-label">PROGRAM OUTPUT</span><pre></pre>';
+  output.querySelector("pre").textContent = lines.length ? lines.join("\\n") : (result.error || "No output.");
+  status.textContent = result.success ? "EXECUTION COMPLETE" : "EXECUTION ERROR · " + (result.phase || "unknown").toUpperCase();
+}
+
+function showGatewayError(message) {
+  preview.innerHTML = '<div class="empty-preview"><div class="preview-glyph">!</div><strong>Execution gateway unavailable</strong><span></span></div>';
+  preview.querySelector("span").textContent = message;
+  output.innerHTML = '<span class="console-label">GATEWAY</span><p></p>';
+  output.querySelector("p").textContent = message;
+  status.textContent = "RUNNER NOT READY";
+}
+
+async function runProgram() {
   const code = source.value;
-  const component = code.match(/component\s+([A-Za-z_]\w*)\s*\{([\s\S]*)\}\s*$/);
-  const state = code.match(/state\s+([A-Za-z_]\w*)\s*:\s*integer\s*=\s*(-?\d+)/);
-  const button = code.match(/button\s*\(\s*"([^"]+)"\s*\)\s*\{\s*on\s+click\s*\{\s*([A-Za-z_]\w*)\s*=\s*\2\s*\+\s*1\s*\}\s*\}/);
-  const text = code.match(/text\s*\(\s*([A-Za-z_]\w*)\s*\)/);
-  if (!component || !state || !button || !text || state[1] !== button[2] || state[1] !== text[1]) {
-    preview.innerHTML = '<div class="empty-preview"><div class="preview-glyph">!</div><strong>Preview subset not recognised</strong><span>Try the Counter example grammar shown in the editor.</span></div>';
-    log("This preview lab currently supports one component, integer state, a button that increments that state, and text(state). Full compiler diagnostics are not available here.", false);
+  if (!code.trim()) {
+    showGatewayError("Enter a Qorvexa program before running it.");
     return;
   }
-  const name = component[1], stateName = state[1], label = button[1];
-  let count = Number(state[2]);
-  preview.innerHTML = '<article class="counter-card"><span class="tag">QORVEXA COMPONENT</span><h3></h3><p>Interactive state preview</p><output></output><button type="button"></button></article>';
-  preview.querySelector("h3").textContent = name;
-  const value = preview.querySelector("output"), action = preview.querySelector("button");
-  action.textContent = label;
-  const paint = () => { value.textContent = count; };
-  action.addEventListener("click", () => { count += 1; paint(); });
-  paint();
-  log("Preview rendered. " + stateName + " starts at " + state[2] + " and increments when the button is clicked.");
+  runButton.disabled = true;
+  runButton.textContent = "Running…";
+  status.textContent = "STARTING ISOLATED RUNNER";
+  output.innerHTML = '<span class="console-label">GATEWAY</span><p>Creating a fresh isolated execution environment…</p>';
+  try {
+    const response = await fetch("/api/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: code })
+    });
+    const result = await response.json();
+    if (!response.ok && result && result.phase === "gateway") {
+      showGatewayError(result.error || "The execution service is not ready.");
+    } else {
+      showOutput(result);
+    }
+  } catch {
+    showGatewayError("Could not reach the Qorvexa execution gateway. Check your connection and try again.");
+  } finally {
+    runButton.disabled = false;
+    runButton.innerHTML = 'Run Qorvexa <span>▶</span>';
+  }
 }
-document.querySelector("#run").addEventListener("click", runPreview);
+
+document.querySelector("#run").addEventListener("click", runProgram);
 document.querySelector("#menu").addEventListener("click", () => document.querySelector(".topbar nav").classList.toggle("open"));
-runPreview();
+showIdle();
