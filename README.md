@@ -303,3 +303,12 @@ Implement `ServiceLifecycle` in the host. Its `start` callback receives each `Se
 This is a synchronous, in-process lifecycle contract. The host remains responsible for real resource construction, configuration, network clients, and calling `shutdown` during its own termination path. There is no async lifecycle executor, automatic process signal handling, or implicit cleanup on `Drop` yet.
 
 The original `execute_application_request` remains available for applications with no declared services. If an application declares services, use the `_with_services` entry point and register them first. The CLI's simple `app-exec` command does not yet offer host-service configuration, so the main [framework app example](examples/framework_app.qvx) remains service-free and runnable through that command. See [framework_services.qvx](examples/framework_services.qvx) for the declaration-only example.
+
+
+## Typed application configuration (framework runtime core)
+
+Qorvexa's first-party configuration core is implemented in \`src/config.rs\`. Hosts define a \`ConfigSchema\` with typed keys (\`String\`, \`Integer\`, \`Decimal\`, \`Boolean\`, or \`Secret\`), mark required values, and optionally supply defaults. They then provide shared values plus a selected \`Development\`, \`Testing\`, or \`Production\` profile override to \`ConfigSchema::resolve\`.
+
+Profile values take precedence over shared values; shared values take precedence over schema defaults. Unknown keys, missing required keys, duplicate schema definitions, invalid key names, type mismatches, and non-finite decimals are rejected. Secret values have redacted \`Debug\` output and are retrieved only through the explicit \`get_secret\` accessor.
+
+The host supplies configuration explicitly through \`ConfigInput\`; Qorvexa does not silently read process environment variables, local files, or cloud secret stores. This keeps tests deterministic and lets deployment adapters decide how secrets are loaded. The resolved configuration is currently a Rust framework API and is not yet parsed from \`.qvx\` application declarations or automatically injected into service constructors.
