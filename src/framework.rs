@@ -50,6 +50,17 @@ impl HttpMethod {
     pub fn as_str(self) -> &'static str {
         match self { Self::Get => "GET", Self::Post => "POST", Self::Put => "PUT", Self::Patch => "PATCH", Self::Delete => "DELETE" }
     }
+
+    pub fn parse(value: &str) -> Result<Self, FrameworkError> {
+        match value {
+            "GET" => Ok(Self::Get),
+            "POST" => Ok(Self::Post),
+            "PUT" => Ok(Self::Put),
+            "PATCH" => Ok(Self::Patch),
+            "DELETE" => Ok(Self::Delete),
+            _ => Err(FrameworkError(format!("unsupported HTTP method '{value}'"))),
+        }
+    }
 }
 
 /// A transport-neutral HTTP request passed from a host adapter into Qorvexa.
