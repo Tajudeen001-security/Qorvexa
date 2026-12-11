@@ -1,0 +1,151 @@
+//! Qorvexa Framework: first-party application architecture and runtime contracts.
+//!
+//! This module defines Qorvexa-owned app structure, routing, lifecycle, and
+//! capability composition. It is intentionally independent of web/native UI APIs;
+//! platform hosts will implement the framework contracts behind compiler backends.
+
+use std::collections::HashSet;
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameworkDomain {
+    Frontend, Backend, Data, Networking, Identity, Realtime, Ai, Cloud, Testing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameworkModule {
+    pub name: &'static str,
+    pub domain: FrameworkDomain,
+    pub purpose: &'static str,
+}
+
+/// Qorvexa's first-party framework modules; these are contracts, not claims
+/// that every underlying service or platform backend is already implemented.
+pub const CORE_MODULES: &[FrameworkModule] = &[
+    FrameworkModule { name: "qx.ui", domain: FrameworkDomain::Frontend, purpose: "components, layout, styling, accessibility and interaction" },
+    FrameworkModule { name: "qx.navigation", domain: FrameworkDomain::Frontend, purpose: "screens, routes, transitions and deep links" },
+    FrameworkModule { name: "qx.state", domain: FrameworkDomain::Frontend, purpose: "typed state, events and reactive updates" },
+    FrameworkModule { name: "qx.server", domain: FrameworkDomain::Backend, purpose: "application servers, services and request handling" },
+    FrameworkModule { name: "qx.api", domain: FrameworkDomain::Backend, purpose: "typed endpoints, validation and middleware contracts" },
+    FrameworkModule { name: "qx.data", domain: FrameworkDomain::Data, purpose: "data models, queries and transaction contracts" },
+    FrameworkModule { name: "qx.net", domain: FrameworkDomain::Networking, purpose: "network clients, protocols and transport abstractions" },
+    FrameworkModule { name: "qx.identity", domain: FrameworkDomain::Identity, purpose: "authentication, authorization and session contracts" },
+    FrameworkModule { name: "qx.realtime", domain: FrameworkDomain::Realtime, purpose: "events, subscriptions and live communication" },
+    FrameworkModule { name: "qx.ai", domain: FrameworkDomain::Ai, purpose: "model interfaces, inference and tool orchestration" },
+    FrameworkModule { name: "qx.cloud", domain: FrameworkDomain::Cloud, purpose: "configuration, deployment and distributed services" },
+    FrameworkModule { name: "qx.test", domain: FrameworkDomain::Testing, purpose: "unit, integration and application test support" },
+];
+
+pub fn find_module(name: &str) -> Option<&'static FrameworkModule> {
+    CORE_MODULES.iter().find(|module| module.name == name)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HttpMethod { Get, Post, Put, Patch, Delete }
+
+impl HttpMethod {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::Get => "GET", Self::Post => "POST", Self::Put => "PUT", Self::Patch => "PATCH", Self::Delete => "DELETE" }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteDefinition {
+    pub method: HttpMethod,
+    pub path: String,
+    pub handler: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplicationDefinition {
+    pub name: String,
+    pub modules: Vec<String>,
+    pub routes: Vec<RouteDefinition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameworkError(pub String);
+
+impl fmt::Display for FrameworkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) }
+}
+impl std::error::Error for FrameworkError {}
+
+impl ApplicationDefinition {
+    /// Validate the application boundary before a backend builds or launches it.
+    pub fn validate(&self) -> Result<(), FrameworkError> {
+        if !valid_identifier(&self.name) {
+            return Err(FrameworkError("application name must be a non-empty identifier".into()));
+        }
+        let mut modules = HashSet::new();
+        for name in &self.modules {
+            if !modules.insert(name) { return Err(FrameworkError(format!("module '{name}' is included more than once"))); }
+            if find_module(name).is_none() { return Err(FrameworkError(format!("unknown Qorvexa framework module '{name}'"))); }
+        }
+        let mut routes = HashSet::new();
+        for route in &self.routes {
+            if !route.path.starts_with('/') || route.path.contains('?') || route.path.contains('#') || route.path.chars().any(char::is_control) {
+                return Err(FrameworkError(format!("route path '{}' must be an absolute clean path", route.path)));
+            }
+            if route.handler.trim().is_empty() { return Err(FrameworkError("route handler cannot be empty".into())); }
+            if !routes.insert((route.method, route.path.as_str())) {
+                return Err(FrameworkError(format!("duplicate route {} {}", route.method.as_str(), route.path)));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(chars.next(), Some(ch) if ch == '_' || ch.is_ascii_alphabetic())
+        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> ApplicationDefinition {
+        ApplicationDefinition {
+            name: "JagXService".into(),
+            modules: vec!["qx.server".into(), "qx.api".into(), "qx.identity".into()],
+            routes: vec![RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() }],
+        }
+    }
+
+    #[test]
+    fn framework_exposes_full_stack_first_party_domains() {
+        for name in ["qx.ui", "qx.server", "qx.data", "qx.net", "qx.identity", "qx.ai", "qx.cloud"] {
+            assert!(find_module(name).is_some(), "missing framework module {name}");
+        }
+    }
+
+    #[test]
+    fn validates_application_and_route_contracts() {
+        assert!(sample().validate().is_ok());
+        let mut invalid = sample();
+        invalid.routes.push(invalid.routes[0].clone());
+        assert!(invalid.validate().unwrap_err().0.contains("duplicate route"));
+    }
+
+    #[test]
+    fn rejects_unknown_modules_and_unsafe_route_shapes() {
+        let mut unknown = sample();
+        unknown.modules.push("qx.magic".into());
+        assert!(unknown.validate().unwrap_err().0.contains("unknown Qorvexa framework module"));
+        let mut bad_path = sample();
+        bad_path.routes[0].path = "//users?admin=true".into();
+        assert!(bad_path.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_modules_and_invalid_application_names() {
+        let mut duplicate = sample();
+        duplicate.modules.push("qx.api".into());
+        assert!(duplicate.validate().unwrap_err().0.contains("more than once"));
+        let mut invalid_name = sample();
+        invalid_name.name = "JagX Service".into();
+        assert!(invalid_name.validate().is_err());
+    }
+}
