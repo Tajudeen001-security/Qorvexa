@@ -186,7 +186,8 @@ impl ApplicationRuntime {
             started: Vec::new(),
         };
 
-        for definition in &app.services {
+        let startup_order = app.service_start_order()?;
+        for definition in startup_order {
             let value = match lifecycle.start(definition) {
                 Ok(value) => value,
                 Err(error) => {
@@ -487,6 +488,7 @@ pub struct RouteDefinition {
 pub struct ServiceDefinition {
     pub name: String,
     pub type_name: String,
+    pub dependencies: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -519,6 +521,34 @@ impl ApplicationDefinition {
         }
     }
 
+    /// Return services in stable dependency-first startup order.
+    /// Independent services retain their declaration order.
+    pub fn service_start_order(&self) -> Result<Vec<&ServiceDefinition>, FrameworkError> {
+        let mut ordered = Vec::with_capacity(self.services.len());
+        let mut completed = HashSet::new();
+        while ordered.len() < self.services.len() {
+            let next = self.services.iter().find(|service| {
+                !completed.contains(service.name.as_str())
+                    && service.dependencies.iter().all(|dependency| completed.contains(dependency.as_str()))
+            });
+            match next {
+                Some(service) => {
+                    completed.insert(service.name.as_str());
+                    ordered.push(service);
+                }
+                None => {
+                    let blocked = self.services.iter()
+                        .filter(|service| !completed.contains(service.name.as_str()))
+                        .map(|service| service.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(FrameworkError(format!("service dependency cycle detected among: {blocked}")));
+                }
+            }
+        }
+        Ok(ordered)
+    }
+
     /// Ensure every declared dependency is registered with its declared type.
     pub fn validate_services(&self, registry: &ServiceRegistry) -> Result<(), FrameworkError> {
         self.validate()?;
@@ -544,6 +574,24 @@ impl ApplicationDefinition {
             if !valid_identifier(&service.type_name) { return Err(FrameworkError(format!("service type '{}' must be an identifier", service.type_name))); }
             if !services.insert(service.name.as_str()) { return Err(FrameworkError(format!("service '{}' is declared more than once", service.name))); }
         }
+        for service in &self.services {
+            let mut dependencies = HashSet::new();
+            for dependency in &service.dependencies {
+                if !valid_identifier(dependency) {
+                    return Err(FrameworkError(format!("dependency '{}' of service '{}' must be an identifier", dependency, service.name)));
+                }
+                if dependency == &service.name {
+                    return Err(FrameworkError(format!("service '{}' cannot depend on itself", service.name)));
+                }
+                if !dependencies.insert(dependency.as_str()) {
+                    return Err(FrameworkError(format!("service '{}' declares dependency '{}' more than once", service.name, dependency)));
+                }
+                if !services.contains(dependency.as_str()) {
+                    return Err(FrameworkError(format!("service '{}' depends on undeclared service '{}'", service.name, dependency)));
+                }
+            }
+        }
+        self.service_start_order()?;
         let mut middleware = HashSet::new();
         for name in &self.middleware {
             if !valid_identifier(name) {
@@ -589,7 +637,7 @@ mod tests {
     #[test]
     fn application_services_are_injected_into_request_context() {
         let mut app = sample();
-        app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into() });
+        app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() });
         let mut services = ServiceRegistry::new();
         services.register("database", "DatabasePool", Value::String("db-ready".into())).unwrap();
         let handlers = r#"
@@ -694,11 +742,21 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
             continue;
         }
         if let Some(service) = line.strip_prefix("service ") {
-            let (name, type_name) = service.split_once(':')
+            let (name, declaration) = service.split_once(':')
                 .ok_or_else(|| FrameworkError(format!("line {line_no}: service requires 'name: Type'")))?;
-            let definition = ServiceDefinition { name: name.trim().to_string(), type_name: type_name.trim().to_string() };
-            if !valid_identifier(&definition.name) || !valid_identifier(&definition.type_name) {
-                return Err(FrameworkError(format!("line {line_no}: service name and type must be identifiers")));
+            let mut parts = declaration.splitn(2, " depends ");
+            let type_name = parts.next().unwrap_or("").trim();
+            let dependencies = parts.next().map(|list| {
+                list.split(',').map(|name| name.trim().to_string()).collect::<Vec<_>>()
+            }).unwrap_or_default();
+            let definition = ServiceDefinition {
+                name: name.trim().to_string(),
+                type_name: type_name.to_string(),
+                dependencies,
+            };
+            if !valid_identifier(&definition.name) || !valid_identifier(&definition.type_name)
+                || definition.dependencies.iter().any(|dependency| !valid_identifier(dependency)) {
+                return Err(FrameworkError(format!("line {line_no}: service name, type, and dependencies must be identifiers")));
             }
             app.services.push(definition);
             continue;
@@ -791,7 +849,7 @@ mod lifecycle_tests {
             }],
         };
         app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into() });
-        app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into() });
+        app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: Vec::new() });
         app
     }
 
@@ -868,8 +926,8 @@ mod parser_tests {
 }"#;
         let app = parse_application_source(source).unwrap();
         assert_eq!(app.services, vec![
-            ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into() },
-            ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into() },
+            ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() },
+            ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: Vec::new() },
         ]);
         let mut registry = ServiceRegistry::new();
         registry.register("database", "DatabasePool", Value::Null).unwrap();
