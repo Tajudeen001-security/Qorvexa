@@ -103,6 +103,22 @@ pub fn validate(code: &[Instruction]) -> Result<(), ValidationError> {
         }
     }
 
+    for (index, instruction) in code.iter().enumerate() {
+        if let Instruction::MakeStruct(name, fields) = instruction {
+            if name.trim().is_empty() {
+                return Err(fail(index, "MAKE_STRUCT requires a structure name"));
+            }
+            for (field_index, field) in fields.iter().enumerate() {
+                if field.trim().is_empty() {
+                    return Err(fail(index, "MAKE_STRUCT field names cannot be empty"));
+                }
+                if fields[..field_index].contains(field) {
+                    return Err(fail(index, &format!("MAKE_STRUCT contains duplicate field '{field}'")));
+                }
+            }
+        }
+    }
+
     let mut in_function = false;
     let mut function_names = HashSet::new();
     let mut scope_depth = 0usize;
