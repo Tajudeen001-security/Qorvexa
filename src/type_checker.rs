@@ -385,6 +385,13 @@ mod tests {
     }
 
     #[test]
+    fn validates_structure_field_types_and_duplicate_fields() {
+        assert!(check_source("struct Student { name: string, age: integer, scores: list<integer> }").is_ok());
+        assert!(check_source("struct Student { age: unknown }").unwrap_err().contains("unknown type"));
+        assert!(check_source("struct Student { age: integer, age: decimal }").unwrap_err().contains("declared more than once"));
+    }
+
+    #[test]
     fn accepts_list_literals_and_rejects_invalid_index_types() {
         assert!(check_source("let values = [1, 2, 3]; print(values[1])").is_ok());
         assert!(check_source("print([1][true])").unwrap_err().contains("must be an integer"));
