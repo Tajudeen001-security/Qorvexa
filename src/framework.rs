@@ -1761,7 +1761,7 @@ mod runtime_health_tests {
         };
         app.validate().unwrap();
         let mut lifecycle = Lifecycle;
-        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        let mut runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
         let mut probe = Probe { failing: HashSet::new(), visited: Vec::new() };
         let report = runtime.health_report(&mut probe);
         assert!(report.is_healthy());
