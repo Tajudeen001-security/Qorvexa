@@ -87,12 +87,14 @@ const ALLOWED_ATTRIBUTES: &[&str] = &[
 
 fn valid_url(value: &str) -> bool {
     let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) || trimmed.starts_with("//") {
+        return false;
+    }
     let lower = trimmed.to_ascii_lowercase();
-    !trimmed.is_empty()
-        && !lower.starts_with("javascript:")
-        && !lower.starts_with("data:")
-        && !lower.starts_with("vbscript:")
-        && !trimmed.chars().any(char::is_control)
+    if let Some((scheme, _)) = lower.split_once(':') {
+        return matches!(scheme, "https" | "http" | "mailto" | "tel");
+    }
+    true
 }
 
 fn validate_node(node: &UiNode, path: &str) -> Result<(), UiError> {
