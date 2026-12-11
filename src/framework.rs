@@ -11,6 +11,7 @@ use crate::interpreter::{Interpreter, Value};
 use crate::lexer::Lexer;
 use crate::parser::{Parser, Stmt};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameworkDomain {
@@ -92,6 +93,27 @@ impl HttpRequest {
     }
 }
 
+/// Request-scoped metadata created by the Qorvexa application runtime.
+/// The identifier is unique within this process; hosts may supply their own
+/// globally unique identifiers when a distributed tracing adapter is added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestContext {
+    pub application: String,
+    pub request_id: String,
+}
+
+static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+
+impl RequestContext {
+    pub fn new(application: impl Into<String>) -> Self {
+        let sequence = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+        Self {
+            application: application.into(),
+            request_id: format!("qx-{sequence:016x}"),
+        }
+    }
+}
+
 /// A transport-neutral response returned by a Qorvexa handler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
@@ -156,6 +178,14 @@ pub fn execute_application_request(
             ("value".into(), Value::String(value.clone())),
         ]),
     }).collect::<Vec<_>>();
+    let request_context = RequestContext::new(app.name.clone());
+    let context_value = Value::Struct {
+        name: "QxContext".into(),
+        fields: Arc::new(vec![
+            ("application".into(), Value::String(request_context.application)),
+            ("request_id".into(), Value::String(request_context.request_id)),
+        ]),
+    };
     let request_value = Value::Struct {
         name: "QxRequest".into(),
         fields: Arc::new(vec![
@@ -163,6 +193,7 @@ pub fn execute_application_request(
             ("path".into(), Value::String(request.path.clone())),
             ("headers".into(), Value::List(Arc::new(header_values))),
             ("body".into(), Value::String(request.body.clone())),
+            ("context".into(), context_value),
         ]),
     };
 
@@ -639,6 +670,24 @@ mod http_contract_tests {
         assert_eq!(response.status, 200);
         assert_eq!(response.body, "ok");
         assert_eq!(response.headers[0].0, "Content-Type");
+    }
+
+    #[test]
+    fn request_context_is_shared_with_middleware_and_route_handler() {
+        let mut application = app();
+        application.middleware.push("inspect_context".into());
+        let source = r#"
+            fn inspect_context(request) {
+                return null
+            }
+            fn list_users(request) {
+                return request.context.application + ":" + request.context.request_id
+            }
+        "#;
+        let request = HttpRequest::new(HttpMethod::Get, "/users");
+        let response = execute_application_request(&application, source, &request).unwrap();
+        assert!(response.body.starts_with("JagXService:qx-"));
+        assert_eq!(response.body.len(), "JagXService:qx-".len() + 16);
     }
 
     #[test]
