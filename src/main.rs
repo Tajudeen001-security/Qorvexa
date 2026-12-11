@@ -6,6 +6,7 @@ mod parser;
 mod security;
 mod type_checker;
 mod target;
+mod ui;
 mod vm;
 
 use checker::Checker;
