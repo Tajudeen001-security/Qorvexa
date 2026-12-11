@@ -8,6 +8,7 @@ mod type_checker;
 mod target;
 mod ui;
 mod style;
+mod reactive;
 mod vm;
 
 use checker::Checker;
