@@ -36,7 +36,7 @@ impl Checker {
         // consistently even when a function is declared later in the file.
         for statement in statements {
             if let Stmt::Function { name, parameters, .. } = statement {
-                if name == "len" || name == "print" {
+                if name == "len" || name == "print" || name == "type_of" {
                     return Err(CheckError { message: format!("'{name}' is a reserved built-in function name") });
                 }
                 if self.functions.contains_key(name) {
@@ -144,7 +144,7 @@ impl Checker {
             Expr::Call { callee, arguments } => {
                 for argument in arguments { self.check_expr(argument)?; }
                 if let Expr::Variable(name) = callee.as_ref() {
-                    if name == "len" || name == "print" {
+                    if name == "len" || name == "print" || name == "type_of" {
                         if arguments.len() != 1 {
                             return Err(CheckError { message: format!("{name} expects 1 argument, received {}", arguments.len()) });
                         }
@@ -200,6 +200,13 @@ mod tests {
     #[test]
     fn checks_function_arity() {
         assert!(check_source("fn add(a, b) { return a + b } print(add(1))").unwrap_err().contains("expects 2 argument"));
+    }
+
+    #[test]
+    fn accepts_len_and_type_of_builtins_and_checks_arity() {
+        assert!(check_source("print(len(\"Qorvexa\")); print(type_of(42))").is_ok());
+        assert!(check_source("print(len())").unwrap_err().contains("len expects 1 argument"));
+        assert!(check_source("print(type_of())").unwrap_err().contains("type_of expects 1 argument"));
     }
 
     #[test]
