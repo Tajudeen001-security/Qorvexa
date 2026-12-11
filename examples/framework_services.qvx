@@ -2,6 +2,10 @@ application JagXServiceWithServices {
     use qx.server
     use qx.data
 
+    config server.port: integer = 8080
+    config server.debug: boolean = false
+    config database.url: secret required
+
     service cache: CacheClient depends database
     service database: DatabasePool
 
