@@ -12,6 +12,7 @@ mod reactive;
 mod ui_dsl;
 mod ui_compile;
 mod qx_ui;
+mod ui_library;
 mod vm;
 
 use checker::Checker;
@@ -40,6 +41,7 @@ fn usage(program: &str) {
     eprintln!("  {program} security-json <file> Emit machine-readable JSON security findings");
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
+    eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
     eprintln!("  {program} ui-html <source.qvx>  Compile a component and render initial HTML");
@@ -132,6 +134,14 @@ fn run() -> Result<(), String> {
 
     if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") {
         println!("Qorvexa {VERSION}");
+        return Ok(());
+    }
+    if args.len() == 2 && args[1] == "ui-library" {
+        println!("Qorvexa standard UI component library:");
+        for item in ui_library::standard_components() {
+            let props = item.props.iter().map(|prop| format!("{}: {:?}", prop.name, prop.value_type)).collect::<Vec<_>>().join(", ");
+            println!("  {}({}) slots: {}", item.name, props, item.slots.join(", "));
+        }
         return Ok(());
     }
     if args.len() == 2 && args[1] == "targets" {
