@@ -905,7 +905,7 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
     let name = header.strip_suffix('{')
         .ok_or_else(|| FrameworkError(format!("line {line_no}: application declaration must open with '{{'")))?
         .trim().to_string();
-    let mut app = ApplicationDefinition { name, modules: Vec::new(), services: Vec::new(), middleware: Vec::new(), routes: Vec::new(), config_schema: ConfigSchema::new() };
+    let mut app = ApplicationDefinition { name, modules: Vec::new(), services: Vec::new(), middleware: Vec::new(), routes: Vec::new(), config_schema: ConfigSchema::new(), profile_defaults: HashMap::new() };
     let mut closed = false;
     while let Some((line_no, line)) = lines.next() {
         if line == "}" { closed = true; break; }
@@ -1049,6 +1049,7 @@ mod lifecycle_tests {
                 handler: "health".into(),
             }],
             config_schema: ConfigSchema::new(),
+            profile_defaults: HashMap::new(),
         };
         app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: vec!["database".into()] });
         app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() });
@@ -1194,6 +1195,45 @@ mod parser_tests {
         let app = parse_application_source("application Api {\n config database.url: secret required\n}").unwrap();
         let error = app.resolve_config(ConfigProfile::Production, &ConfigInput::new(), &ConfigInput::new()).unwrap_err();
         assert!(error.0.contains("required configuration key 'database.url'"));
+    }
+
+    #[test]
+    fn parses_deployment_profile_defaults_and_applies_precedence() {
+        let source = r#"application JagXService {
+    use qx.server
+    config server.port: integer = 8080
+    config server.debug: boolean = false
+    config database.url: secret required
+    profile development server.port = 3000
+    profile production server.port = 443
+    profile production server.debug = true
+}"#;
+        let app = parse_application_source(source).unwrap();
+        let mut shared = ConfigInput::new();
+        shared.set("server.port", ConfigValue::Integer(9090)).unwrap();
+        shared.set("database.url", ConfigValue::Secret("external-secret".into())).unwrap();
+        let development = app.resolve_config(ConfigProfile::Development, &shared, &ConfigInput::new()).unwrap();
+        assert_eq!(development.get_integer("server.port").unwrap(), 9090);
+        let production = app.resolve_config(ConfigProfile::Production, &shared, &ConfigInput::new()).unwrap();
+        assert_eq!(production.get_integer("server.port").unwrap(), 9090);
+        assert!(production.get_boolean("server.debug").unwrap());
+        let mut explicit_profile = ConfigInput::new();
+        explicit_profile.set("server.port", ConfigValue::Integer(9443)).unwrap();
+        let overridden = app.resolve_config(ConfigProfile::Production, &shared, &explicit_profile).unwrap();
+        assert_eq!(overridden.get_integer("server.port").unwrap(), 9443);
+        assert!(describe_application(&app).contains("production: 2 setting(s)"));
+    }
+
+    #[test]
+    fn rejects_invalid_deployment_profile_declarations() {
+        let app_before_schema = "application Bad {\n profile production server.port = 443\n config server.port: integer = 8080\n}";
+        assert!(parse_application_source(app_before_schema).unwrap_err().0.contains("must follow its config declaration"));
+        let secret = "application Bad {\n config database.url: secret required\n profile production database.url = \"unsafe\"\n}";
+        assert!(parse_application_source(secret).unwrap_err().0.contains("secrets must be supplied by the host"));
+        let duplicate = "application Bad {\n config server.port: integer = 8080\n profile production server.port = 443\n profile production server.port = 8443\n}";
+        assert!(parse_application_source(duplicate).unwrap_err().0.contains("defines 'server.port' more than once"));
+        let unknown = "application Bad {\n profile staging server.port = 8080\n}";
+        assert!(parse_application_source(unknown).unwrap_err().0.contains("unsupported deployment profile"));
     }
 
     #[test]
