@@ -9,6 +9,7 @@ pub enum Expr {
     Null,
     Variable(String),
     Assign { name: String, value: Box<Expr> },
+    SetField { root: String, path: Vec<String>, value: Box<Expr> },
     Unary { operator: TokenKind, right: Box<Expr> },
     Binary { left: Box<Expr>, operator: TokenKind, right: Box<Expr> },
     Grouping(Box<Expr>),
@@ -194,16 +195,39 @@ impl Parser {
         if self.matches(&[TokenKind::Equal]) {
             let equals = self.previous().clone();
             let value = self.assignment()?;
-            if let Expr::Variable(name) = expr {
-                return Ok(Expr::Assign { name, value: Box::new(value) });
+            match expr {
+                Expr::Variable(name) => return Ok(Expr::Assign { name, value: Box::new(value) }),
+                target @ Expr::Get { .. } => {
+                    if let Some((root, path)) = Self::field_assignment_target(target) {
+                        return Ok(Expr::SetField { root, path, value: Box::new(value) });
+                    }
+                }
+                _ => {}
             }
             return Err(ParseError {
-                message: "invalid assignment target; assign to a variable name".into(),
+                message: "invalid assignment target; expected a variable or structure field".into(),
                 line: equals.line,
                 column: equals.column,
             });
         }
         Ok(expr)
+    }
+
+    fn field_assignment_target(expr: Expr) -> Option<(String, Vec<String>)> {
+        fn collect(expr: Expr, path: &mut Vec<String>) -> Option<String> {
+            match expr {
+                Expr::Variable(root) => Some(root),
+                Expr::Get { object, name } => {
+                    let root = collect(*object, path)?;
+                    path.push(name);
+                    Some(root)
+                }
+                _ => None,
+            }
+        }
+        let mut path = Vec::new();
+        let root = collect(expr, &mut path)?;
+        Some((root, path))
     }
 
     fn equality(&mut self) -> Result<Expr, ParseError> {
