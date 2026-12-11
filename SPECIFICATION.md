@@ -142,9 +142,9 @@ The first implementation milestone is a small, testable compiler foundation. The
 List literals use square brackets: `[expression, ...]`. Empty lists and a trailing comma are allowed. Indexing uses `collection[index]` with zero-based integer indexes. A non-integer index, a non-list collection, or an index outside `0..length` is an error. The `len` built-in returns a list's element count and counts Unicode characters in strings. Both interpreter and VM must produce equivalent results and safe errors.
 
 
-## Enum and pattern-matching design
+## Enum and pattern-matching support
 
-The next planned language feature is defined in [docs/ENUMS_AND_MATCH.md](docs/ENUMS_AND_MATCH.md). The design specifies unit enum variants, qualified construction, exhaustive match statements, wildcard coverage, compile-time diagnostics, and equivalent interpreter/VM behavior. This remains planned syntax until implementation and independent validation are complete.
+The parser accepts module-level unit enums and exhaustive match statements. Enum declarations lower to immutable structure namespaces with qualified string tags; match subjects are evaluated once into a generated temporary and arms become conditional branches. This transitional representation uses existing interpreter and VM structure, string, equality, and jump operations. Dedicated nominal enum runtime values, enum-specific static types, payload variants, and guards remain future work. Independent compilation and runtime validation are still pending.
 
 
 ## Initial enum and match support
