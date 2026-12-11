@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use crate::config::ResolvedConfig;
+use crate::config::{ConfigError, ConfigInput, ConfigProfile, ConfigSchema, ConfigType, ConfigValue, ResolvedConfig};
 use crate::interpreter::{Interpreter, Value};
 use crate::lexer::Lexer;
 use crate::parser::{Parser, Stmt};
@@ -211,6 +211,18 @@ impl ApplicationRuntime {
     ) -> Result<Self, FrameworkError> {
         let mut adapter = ConfiguredLifecycleAdapter { lifecycle, config };
         Self::start_internal(app, &mut adapter)
+    }
+
+    /// Resolve the application's declared schema and start its services for a profile.
+    pub fn start_for_profile(
+        app: &ApplicationDefinition,
+        lifecycle: &mut dyn ConfiguredServiceLifecycle,
+        profile: ConfigProfile,
+        shared: &ConfigInput,
+        profile_values: &ConfigInput,
+    ) -> Result<Self, FrameworkError> {
+        let config = app.resolve_config(profile, shared, profile_values)?;
+        Self::start_with_config(app, lifecycle, &config)
     }
 
     fn start_internal(
@@ -536,6 +548,7 @@ pub struct ApplicationDefinition {
     pub services: Vec<ServiceDefinition>,
     pub middleware: Vec<String>,
     pub routes: Vec<RouteDefinition>,
+    pub config_schema: ConfigSchema,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -547,6 +560,11 @@ impl fmt::Display for FrameworkError {
 impl std::error::Error for FrameworkError {}
 
 impl ApplicationDefinition {
+    /// Resolve declared application settings using shared values and profile overrides.
+    pub fn resolve_config(&self, profile: ConfigProfile, shared: &ConfigInput, profile_values: &ConfigInput) -> Result<ResolvedConfig, FrameworkError> {
+        self.config_schema.resolve(profile, shared, profile_values).map_err(config_framework_error)
+    }
+
     /// Resolve an exact method/path pair without performing network I/O.
     pub fn resolve_route(&self, method: HttpMethod, path: &str) -> Result<&RouteDefinition, RouteError> {
         if let Some(route) = self.routes.iter().find(|route| route.path == path && route.method == method) {
@@ -669,6 +687,7 @@ mod tests {
             services: Vec::new(),
             middleware: Vec::new(),
             routes: vec![RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() }],
+            config_schema: ConfigSchema::new(),
         }
     }
 
@@ -749,6 +768,59 @@ fn list_users(request) {
     }
 }
 
+fn config_framework_error(error: ConfigError) -> FrameworkError { FrameworkError(error.to_string()) }
+
+fn parse_application_config(source: &str, line_no: usize, schema: &mut ConfigSchema) -> Result<(), FrameworkError> {
+    let (name, declaration) = source.split_once(':')
+        .ok_or_else(|| FrameworkError(format!("line {line_no}: config requires 'key: type [= default]'")))?;
+    let name = name.trim();
+    let declaration = declaration.trim();
+    let (type_name, default_source) = match declaration.split_once('=') {
+        Some((kind, value)) => (kind.trim(), Some(value.trim())),
+        None => (declaration, None),
+    };
+    let (value_type, required) = match type_name.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["string"] => (ConfigType::String, false),
+        ["integer"] => (ConfigType::Integer, false),
+        ["decimal"] => (ConfigType::Decimal, false),
+        ["boolean"] => (ConfigType::Boolean, false),
+        ["secret", "required"] => (ConfigType::Secret, true),
+        ["string", "required"] => (ConfigType::String, true),
+        ["integer", "required"] => (ConfigType::Integer, true),
+        ["decimal", "required"] => (ConfigType::Decimal, true),
+        ["boolean", "required"] => (ConfigType::Boolean, true),
+        _ => return Err(FrameworkError(format!("line {line_no}: unsupported config type or modifier '{type_name}'"))),
+    };
+    if value_type == ConfigType::Secret && default_source.is_some() {
+        return Err(FrameworkError(format!("line {line_no}: secret configuration cannot have a source-code default")));
+    }
+    let default = if let Some(raw) = default_source {
+        let value = match value_type {
+            ConfigType::String => {
+                if raw.len() < 2 || !raw.starts_with('"') || !raw.ends_with('"') {
+                    return Err(FrameworkError(format!("line {line_no}: string defaults must be quoted")));
+                }
+                ConfigValue::String(raw[1..raw.len()-1].to_string())
+            }
+            ConfigType::Integer => ConfigValue::Integer(raw.parse::<i64>()
+                .map_err(|_| FrameworkError(format!("line {line_no}: invalid integer default '{raw}'")))?),
+            ConfigType::Decimal => {
+                let value = raw.parse::<f64>().map_err(|_| FrameworkError(format!("line {line_no}: invalid decimal default '{raw}'")))?;
+                if !value.is_finite() { return Err(FrameworkError(format!("line {line_no}: decimal default must be finite"))); }
+                ConfigValue::Decimal(value)
+            }
+            ConfigType::Boolean => match raw {
+                "true" => ConfigValue::Boolean(true),
+                "false" => ConfigValue::Boolean(false),
+                _ => return Err(FrameworkError(format!("line {line_no}: boolean default must be true or false"))),
+            },
+            ConfigType::Secret => return Err(FrameworkError(format!("line {line_no}: secret configuration cannot have a source-code default"))),
+        };
+        Some(value)
+    } else { None };
+    schema.define(name, value_type, required, default).map_err(config_framework_error)
+}
+
 /// Parse the first Qorvexa Framework application declaration format.
 ///
 /// Syntax:
@@ -769,7 +841,7 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
     let name = header.strip_suffix('{')
         .ok_or_else(|| FrameworkError(format!("line {line_no}: application declaration must open with '{{'")))?
         .trim().to_string();
-    let mut app = ApplicationDefinition { name, modules: Vec::new(), services: Vec::new(), middleware: Vec::new(), routes: Vec::new() };
+    let mut app = ApplicationDefinition { name, modules: Vec::new(), services: Vec::new(), middleware: Vec::new(), routes: Vec::new(), config_schema: ConfigSchema::new() };
     let mut closed = false;
     while let Some((line_no, line)) = lines.next() {
         if line == "}" { closed = true; break; }
@@ -777,6 +849,10 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
             let module = module.trim();
             if module.is_empty() { return Err(FrameworkError(format!("line {line_no}: expected framework module name"))); }
             app.modules.push(module.to_string());
+            continue;
+        }
+        if let Some(config) = line.strip_prefix("config ") {
+            parse_application_config(config, line_no, &mut app.config_schema)?;
             continue;
         }
         if let Some(service) = line.strip_prefix("service ") {
@@ -836,6 +912,12 @@ pub fn describe_application(app: &ApplicationDefinition) -> String {
     let mut output = format!("Application {}\n", app.name);
     output.push_str("Framework modules:\n");
     for module in &app.modules { output.push_str(&format!("  - {module}\n")); }
+    output.push_str("Configuration (values supplied by host):\n");
+    for field in app.config_schema.fields() {
+        let requirement = if field.required { " required" } else { " optional" };
+        let default = field.default.as_ref().map(|value| format!(" default={value:?}")).unwrap_or_default();
+        output.push_str(&format!("  - {}: {:?}{}{}\n", field.name, field.value_type, requirement, default));
+    }
     output.push_str("Services (explicit registrations required):\n");
     for service in &app.services {
         let dependencies = if service.dependencies.is_empty() {
@@ -892,6 +974,7 @@ mod lifecycle_tests {
                 path: "/health".into(),
                 handler: "health".into(),
             }],
+            config_schema: ConfigSchema::new(),
         };
         app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: vec!["database".into()] });
         app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() });
@@ -1145,6 +1228,7 @@ mod handler_binding_tests {
                 RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
                 RouteDefinition { method: HttpMethod::Post, path: "/users".into(), handler: "create_user".into() },
             ],
+            config_schema: ConfigSchema::new(),
         }
     }
 
