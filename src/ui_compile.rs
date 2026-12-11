@@ -214,6 +214,17 @@ mod tests {
     }
 
     #[test]
+    fn emits_responsive_light_and_dark_component_stylesheets() {
+        let light = component_stylesheet(false).unwrap();
+        let dark = component_stylesheet(true).unwrap();
+        assert!(light.contains("@media (min-width: 768px)"));
+        assert!(light.contains("button:focus-visible"));
+        assert!(light.contains("--qvx-color-surface: #ffffff"));
+        assert!(dark.contains("--qvx-color-surface: #171923"));
+        assert!(dark.contains("--qvx-color-text: #f7f7fb"));
+    }
+
+    #[test]
     fn rendering_escapes_user_visible_text() {
         let source = r#"component Safe { text("<script>") }"#;
         let component = compile_component_source(source).unwrap();
