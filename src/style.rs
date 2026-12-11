@@ -95,7 +95,7 @@ const SAFE_PROPERTIES: &[&str] = &[
     "overflow-y", "box-sizing", "color", "background", "background-color",
     "border", "border-color", "border-radius", "box-shadow", "font-family",
     "font-size", "font-weight", "line-height", "letter-spacing", "text-align",
-    "text-decoration", "text-transform", "white-space", "opacity", "transform",
+    "text-decoration", "text-transform", "white-space", "overflow-wrap", "outline", "outline-offset", "opacity", "transform",
     "transition", "animation", "cursor", "object-fit", "object-position",
 ];
 
