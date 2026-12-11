@@ -244,4 +244,11 @@ The framework also now defines transport-neutral `HttpRequest` and `HttpResponse
 qorvexa app-route examples/framework_app.qvx GET /users
 ```
 
-The in-process execution bridge now loads a handler module without running arbitrary top-level statements, resolves the requested route, invokes its Qorvexa function, and converts its return value into a validated response. The handler receives one `request` argument with `method`, `path`, `headers`, and `body` fields. It may return a string (HTTP 200 text/plain) or a `QxResponse` structure containing integer `status`, string `body`, and optional `headers` list of `QxHeader { name, value }` values. See [examples/framework_handlers.qvx](examples/framework_handlers.qvx) for the source contract. This bridge is in-process only: it does not open a socket, parse raw HTTP bytes, provide middleware, or run a production HTTP server.
+The in-process execution bridge loads a handler module without running arbitrary top-level statements, resolves the requested route, invokes its Qorvexa function, and converts its return value into a validated response. The handler receives one \`request\` argument with \`method\`, \`path\`, \`headers\`, and \`body\` fields. It may return a string (HTTP 200 text/plain) or a \`QxResponse\` structure containing integer \`status\`, string \`body\`, and optional \`headers\` list of \`QxHeader { name, value }\` values. See [examples/framework_handlers.qvx](examples/framework_handlers.qvx) for the source contract. Execute a single in-process request (optional body is the final argument) with:
+
+\`\`\`sh
+qorvexa app-exec examples/framework_app.qvx examples/framework_handlers.qvx GET /users
+qorvexa app-exec examples/framework_app.qvx examples/framework_handlers.qvx POST /users '{"name":"Ada"}'
+\`\`\`
+
+This bridge does not open a socket, parse raw HTTP bytes, provide middleware, or run a production HTTP server.
