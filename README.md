@@ -379,3 +379,10 @@ This is an in-process readiness API, not a network health endpoint or an automat
 Shutdown now borrows the runtime mutably instead of consuming it. This lets the host inspect the terminal state and safely call shutdown again: a `Stopped` runtime returns success without repeating cleanup, while a `Failed` runtime returns the recorded cleanup errors and does not stop resources twice. `shutdown_configured` follows the same state rules while retaining the configuration snapshot for service cleanup.
 
 Startup still validates the application before constructing services. Services start in dependency order; a failure triggers reverse-order rollback. The state machine is synchronous and process-local. It does not install OS signal handlers, coordinate multiple processes, or provide async cancellation.
+### Environment preflight before service startup
+
+Call `app.validate_environment(profile, shared, profile_overrides)` to perform a side-effect-free startup preflight. It validates the application declaration and dependency graph, resolves all required and optional configuration values using the selected profile's precedence rules, and returns an `EnvironmentValidationReport` containing the application name, selected profile, dependency-first service startup order, and resolved typed configuration.
+
+`ApplicationRuntime::start_for_profile` uses this same preflight before invoking any service lifecycle callback. A missing required setting or invalid application therefore fails before the host starts opening database pools, sockets, model sessions, or other resources. The report's debug representation redacts secret values; trusted host code can access a secret only through `report.config.get_secret(...)`.
+
+Preflight is synchronous and in-process. It does not test whether external services are reachable, construct resources, read environment variables or secret stores, or verify that a deployment platform can run the application. Those checks remain responsibilities of host adapters and deployment tooling.
