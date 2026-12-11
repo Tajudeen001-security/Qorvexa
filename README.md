@@ -372,3 +372,10 @@ if !report.is_healthy() {
 Implement `RuntimeHealthCheck` to inspect each service value. Checks run in dependency-first startup order; one failure does not prevent later checks from running. The report contains an overall `Healthy` or `Unhealthy` status and a named result for each started service, including failure details. An application with no started services reports healthy with an empty check list.
 
 This is an in-process readiness API, not a network health endpoint or an automatic orchestrator integration. The host remains responsible for scheduling probes, publishing a health endpoint, restarting unhealthy processes, and coordinating shutdown. The runtime does not create background probe threads or install operating-system signal handlers.
+### Application runtime state and repeat-safe shutdown
+
+`ApplicationRuntime::state()` exposes the runtime lifecycle as `Created`, `Starting`, `Running`, `Stopping`, `Stopped`, or `Failed`. A successfully returned runtime is in `Running`. Calling `shutdown` moves it through `Stopping` and then to `Stopped`, or to `Failed` if one or more service cleanup callbacks fail.
+
+Shutdown now borrows the runtime mutably instead of consuming it. This lets the host inspect the terminal state and safely call shutdown again: a `Stopped` runtime returns success without repeating cleanup, while a `Failed` runtime returns the recorded cleanup errors and does not stop resources twice. `shutdown_configured` follows the same state rules while retaining the configuration snapshot for service cleanup.
+
+Startup still validates the application before constructing services. Services start in dependency order; a failure triggers reverse-order rollback. The state machine is synchronous and process-local. It does not install OS signal handlers, coordinate multiple processes, or provide async cancellation.
