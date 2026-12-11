@@ -1079,6 +1079,49 @@ mod parser_tests {
     }
 
     #[test]
+    fn parses_typed_application_config_and_resolves_profile_overrides() {
+        let source = r#"application JagXService {
+    use qx.server
+    config server.port: integer = 8080
+    config server.debug: boolean = false
+    config app.name: string = "JagX"
+    config database.url: secret required
+    route GET "/health" => health
+}"#;
+        let app = parse_application_source(source).unwrap();
+        assert_eq!(app.config_schema.fields().len(), 4);
+        let mut shared = ConfigInput::new();
+        shared.set("database.url", ConfigValue::Secret("postgres://host/db".into())).unwrap();
+        let mut production = ConfigInput::new();
+        production.set("server.port", ConfigValue::Integer(9443)).unwrap();
+        let resolved = app.resolve_config(ConfigProfile::Production, &shared, &production).unwrap();
+        assert_eq!(resolved.get_integer("server.port").unwrap(), 9443);
+        assert_eq!(resolved.get_boolean("server.debug").unwrap(), false);
+        assert_eq!(resolved.get_string("app.name").unwrap(), "JagX");
+        assert_eq!(resolved.get_secret("database.url").unwrap(), "postgres://host/db");
+        let summary = describe_application(&app);
+        assert!(summary.contains("database.url: Secret required"));
+        assert!(!summary.contains("postgres://host/db"));
+    }
+
+    #[test]
+    fn rejects_invalid_application_config_declarations() {
+        let duplicate = "application Bad {\n config server.port: integer = 8080\n config server.port: integer = 9000\n}";
+        assert!(parse_application_source(duplicate).unwrap_err().0.contains("defined more than once"));
+        assert!(parse_application_source("application Bad {\n config database.url: secret = \"hidden\"\n}").unwrap_err().0.contains("secret configuration"));
+        assert!(parse_application_source("application Bad {\n config server.port: integer = nope\n}").unwrap_err().0.contains("invalid integer"));
+        assert!(parse_application_source("application Bad {\n config server.debug: boolean = yes\n}").unwrap_err().0.contains("boolean default"));
+        assert!(parse_application_source("application Bad {\n config server.port: mystery = 1\n}").unwrap_err().0.contains("unsupported config type"));
+    }
+
+    #[test]
+    fn application_profile_resolution_requires_declared_secrets() {
+        let app = parse_application_source("application Api {\n config database.url: secret required\n}").unwrap();
+        let error = app.resolve_config(ConfigProfile::Production, &ConfigInput::new(), &ConfigInput::new()).unwrap_err();
+        assert!(error.0.contains("required configuration key 'database.url'"));
+    }
+
+    #[test]
     fn parses_service_declarations_and_validates_registry_bindings() {
         let source = r#"application Api {
     use qx.server
