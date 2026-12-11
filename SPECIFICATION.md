@@ -86,9 +86,13 @@ Proposed stages:
 
 An established compiler backend such as LLVM may be evaluated for native targets. Backend selection must follow a small working prototype and build-cost assessment.
 
-## 7. Execution targets (roadmap)
+## 7. Execution targets and target registry (roadmap)
 
-Potential targets include native desktop/server programs, WebAssembly, browser integration, Android, Apple platforms, embedded devices, and GPU compute. Each target has separate toolchain and platform requirements. No target is supported merely because it appears on this list.
+The prototype now has a declarative target registry in `src/target.rs`, exposed through `qorvexa targets`. It records target identity, current support level, whether a platform SDK is required, and intended output kinds. The registry is planning metadata only: all entries remain `Planned`, and it does not generate code or claim a working backend.
+
+Initial target identities are `browser`, `wasm`, `android`, `ios`, `desktop`, `server`, and `embedded`. The Android and iOS targets explicitly require their real platform SDKs and native build/signing paths. Future operating systems can be added as new target descriptors without changing the language syntax. Each target must later provide a compiler backend, runtime/API adapter, reproducible packaging, and target-specific conformance tests before its support level can be raised.
+
+Potential future targets also include GPU compute and additional device classes. No target is supported merely because it appears in the registry.
 
 ## 8. Standard-library domains (roadmap)
 
