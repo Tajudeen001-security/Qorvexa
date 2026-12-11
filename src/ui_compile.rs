@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use crate::reactive::{Action, EventHandler, EventKind, StateId, StateStore, UiEvent, UiValue};
 use crate::ui::{render_html, UiElement as HtmlElement, UiNode, UiTag};
+use crate::style::{render_stylesheet, Breakpoint, Declaration, DesignTokens, StyleRule};
 use crate::ui_dsl::{parse_component_source, Component, UiAction, UiElement, UiEventKind, UiLiteral, UiLiteralOrBinding, UiDslError};
 
 #[derive(Debug)]
@@ -84,6 +85,61 @@ impl CompiledComponent {
         }
         render_html(&UiNode::Element(root)).map_err(|error| UiCompileError::Render(error.to_string()))
     }
+}
+
+/// Generate a responsive stylesheet for Qorvexa component markup.
+pub fn component_stylesheet(dark: bool) -> Result<String, UiCompileError> {
+    let mut tokens = DesignTokens::default();
+    if dark {
+        tokens.color_brand = "#9b8cff".into();
+        tokens.color_surface = "#171923".into();
+        tokens.color_text = "#f7f7fb".into();
+        tokens.color_muted = "#a7adbd".into();
+        tokens.color_border = "#34394a".into();
+    }
+    let rules = vec![
+        StyleRule { selector: ".qorvexa-component".into(), breakpoint: Breakpoint::Base, declarations: vec![
+            Declaration::new("box-sizing", "border-box"),
+            Declaration::new("display", "flex"),
+            Declaration::new("flex-direction", "column"),
+            Declaration::new("gap", "calc(var(--qvx-space-unit) * 3)"),
+            Declaration::new("width", "100%"),
+            Declaration::new("max-width", "100%"),
+            Declaration::new("padding", "calc(var(--qvx-space-unit) * 4)"),
+            Declaration::new("color", "var(--qvx-color-text)"),
+            Declaration::new("background-color", "var(--qvx-color-surface)"),
+            Declaration::new("font-family", "var(--qvx-font-family)"),
+        ]},
+        StyleRule { selector: ".qorvexa-component button".into(), breakpoint: Breakpoint::Base, declarations: vec![
+            Declaration::new("min-height", "44px"),
+            Declaration::new("padding", "12px 18px"),
+            Declaration::new("border", "1px solid var(--qvx-color-brand)"),
+            Declaration::new("border-radius", "var(--qvx-radius-md)"),
+            Declaration::new("color", "#ffffff"),
+            Declaration::new("background-color", "var(--qvx-color-brand)"),
+            Declaration::new("font-weight", "600"),
+            Declaration::new("cursor", "pointer"),
+            Declaration::new("transition", "transform 160ms ease, opacity 160ms ease"),
+        ]},
+        StyleRule { selector: ".qorvexa-component button:focus-visible".into(), breakpoint: Breakpoint::Base, declarations: vec![
+            Declaration::new("outline", "3px solid var(--qvx-color-brand)"),
+            Declaration::new("outline-offset", "3px"),
+        ]},
+        StyleRule { selector: ".qorvexa-component span".into(), breakpoint: Breakpoint::Base, declarations: vec![
+            Declaration::new("line-height", "1.5"),
+            Declaration::new("overflow-wrap", "anywhere"),
+        ]},
+        StyleRule { selector: ".qorvexa-component".into(), breakpoint: Breakpoint::Medium, declarations: vec![
+            Declaration::new("max-width", "768px"),
+            Declaration::new("margin-left", "auto"),
+            Declaration::new("margin-right", "auto"),
+            Declaration::new("padding", "calc(var(--qvx-space-unit) * 6)"),
+        ]},
+        StyleRule { selector: ".qorvexa-component".into(), breakpoint: Breakpoint::Large, declarations: vec![
+            Declaration::new("max-width", "1024px"),
+        ]},
+    ];
+    render_stylesheet(&tokens, &rules).map_err(|error| UiCompileError::Render(error.to_string()))
 }
 
 pub fn compile_component_source(source: &str) -> Result<CompiledComponent, UiCompileError> {
