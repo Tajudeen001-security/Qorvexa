@@ -3,7 +3,7 @@
   "name": "qorvexa-academy",
   "version": "1.0.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.19.0"
   },
   "dependencies": {
     "@vercel/sandbox": "5.2.0"
