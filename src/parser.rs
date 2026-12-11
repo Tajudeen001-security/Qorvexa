@@ -15,6 +15,7 @@ pub enum Expr {
     Call { callee: Box<Expr>, arguments: Vec<Expr> },
     List(Vec<Expr>),
     Index { collection: Box<Expr>, index: Box<Expr> },
+    Get { object: Box<Expr>, name: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +271,9 @@ impl Parser {
                 let index = self.expression()?;
                 self.consume(&TokenKind::RightBracket, "expected ']' after index")?;
                 expr = Expr::Index { collection: Box::new(expr), index: Box::new(index) };
+            } else if self.matches(&[TokenKind::Dot]) {
+                let name = self.consume_identifier("expected field name after '.'")?;
+                expr = Expr::Get { object: Box::new(expr), name };
             } else { break; }
         }
         Ok(expr)
@@ -392,6 +396,13 @@ mod tests {
         assert_eq!(statements.len(), 2);
         assert!(matches!(&statements[0], Stmt::Let { initializer: Expr::List(items), .. } if items.len() == 3));
         assert!(matches!(&statements[1], Stmt::Print(Expr::Index { .. })));
+    }
+
+    #[test]
+    fn parses_chained_structure_field_access() {
+        let statements = parse("print(student.profile.name)").unwrap();
+        assert!(matches!(&statements[0], Stmt::Print(Expr::Get { name, object })
+            if name == "name" && matches!(object.as_ref(), Expr::Get { name, .. } if name == "profile")));
     }
 
     #[test]
