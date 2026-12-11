@@ -21,3 +21,18 @@ let student = Student {
 print(student.name)
 print(student.address.city)
 print(student.address.country)
+
+// Mutate a structure only through a mutable root binding.
+mut editable = Student {
+    name: "Ada",
+    age: 20,
+    address: Address {
+        city: "Lagos",
+        country: "Nigeria"
+    }
+}
+
+editable.age = 21
+editable.address.city = "Abuja"
+print(editable.age)
+print(editable.address.city)
