@@ -166,9 +166,23 @@ pub fn execute_application_request(
         ]),
     };
 
+    for middleware in &app.middleware {
+        let result = interpreter.call_function(middleware, vec![request_value.clone()])
+            .map_err(|error| FrameworkError(format!("middleware '{middleware}': {}", error.message)))?;
+        if !matches!(result, Value::Null) {
+            return response_from_handler_value(result)
+                .map_err(|error| FrameworkError(format!("middleware '{middleware}' returned an invalid response: {error}")));
+        }
+    }
+
     let result = interpreter.call_function(&route.handler, vec![request_value])
         .map_err(|error| FrameworkError(format!("handler '{}': {}", route.handler, error.message)))?;
+    response_from_handler_value(result)
 
+}
+
+
+fn response_from_handler_value(result: Value) -> Result<HttpResponse, FrameworkError> {
     match result {
         Value::String(body) => HttpResponse::new(200, body)?
             .with_header("Content-Type", "text/plain; charset=utf-8"),
