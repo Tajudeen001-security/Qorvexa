@@ -2,36 +2,55 @@ use crate::lexer::TokenKind;
 use crate::parser::{Expr, Stmt};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Type {
     Integer,
     Decimal,
     String,
     Boolean,
     Null,
-    List,
+    List(Box<Type>),
     Unknown,
 }
 
 impl Type {
-    fn name(self) -> &'static str {
+    fn name(&self) -> String {
         match self {
-            Type::Integer => "integer",
-            Type::Decimal => "decimal",
-            Type::String => "string",
-            Type::Boolean => "boolean",
-            Type::Null => "null",
-            Type::List => "list",
-            Type::Unknown => "unknown",
+            Type::Integer => "integer".into(),
+            Type::Decimal => "decimal".into(),
+            Type::String => "string".into(),
+            Type::Boolean => "boolean".into(),
+            Type::Null => "null".into(),
+            Type::List(element) => format!("list<{}>", element.name()),
+            Type::Unknown => "unknown".into(),
         }
     }
 
-    fn numeric(self) -> bool {
+    fn numeric(&self) -> bool {
         matches!(self, Type::Integer | Type::Decimal)
     }
 
-    fn compatible(self, other: Type) -> bool {
-        self == Type::Unknown || other == Type::Unknown || self == other || (self.numeric() && other.numeric())
+    fn compatible(&self, other: &Type) -> bool {
+        match (self, other) {
+            (Type::Unknown, _) | (_, Type::Unknown) => true,
+            (Type::Decimal, Type::Integer) => true,
+            (Type::List(a), Type::List(b)) => a.compatible(b),
+            _ => self == other,
+        }
+    }
+
+    fn merge(left: Type, right: Type) -> Result<Type, TypeError> {
+        if left == Type::Unknown { return Ok(right); }
+        if right == Type::Unknown { return Ok(left); }
+        if left == Type::Decimal && right == Type::Integer { return Ok(Type::Decimal); }
+        if left == Type::Integer && right == Type::Decimal { return Ok(Type::Decimal); }
+        match (left, right) {
+            (Type::List(a), Type::List(b)) => Ok(Type::List(Box::new(Type::merge(*a, *b)?))),
+            (a, b) if a == b => Ok(a),
+            (a, b) => Err(TypeError {
+                message: format!("list elements must have compatible types, got {} and {}", a.name(), b.name()),
+            }),
+        }
     }
 }
 
@@ -56,13 +75,6 @@ impl TypeChecker {
     }
 
     pub fn check(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
-        for statement in statements {
-            if let Stmt::Function { parameters, .. } = statement {
-                // Function parameter and return types are inferred in a later
-                // phase; Unknown keeps this first pass conservative.
-                let _ = parameters;
-            }
-        }
         for statement in statements {
             self.check_statement(statement)?;
         }
@@ -130,8 +142,11 @@ impl TypeChecker {
             Expr::Boolean(_) => Ok(Type::Boolean),
             Expr::Null => Ok(Type::Null),
             Expr::List(elements) => {
-                for element in elements { self.infer(element)?; }
-                Ok(Type::List)
+                let mut element_type = Type::Unknown;
+                for element in elements {
+                    element_type = Type::merge(element_type, self.infer(element)?)?;
+                }
+                Ok(Type::List(Box::new(element_type)))
             }
             Expr::Index { collection, index } => {
                 let collection_type = self.infer(collection)?;
@@ -139,12 +154,13 @@ impl TypeChecker {
                 if index_type != Type::Integer && index_type != Type::Unknown {
                     return Err(TypeError { message: format!("list index must be an integer, got {}", index_type.name()) });
                 }
-                if collection_type != Type::List && collection_type != Type::Unknown {
-                    return Err(TypeError { message: format!("indexing requires a list, got {}", collection_type.name()) });
+                match collection_type {
+                    Type::List(element_type) => Ok(*element_type),
+                    Type::Unknown => Ok(Type::Unknown),
+                    other => Err(TypeError { message: format!("indexing requires a list, got {}", other.name()) }),
                 }
-                Ok(Type::Unknown)
             }
-            Expr::Variable(name) => self.lookup(name).map(|binding| binding.ty).ok_or_else(|| TypeError {
+            Expr::Variable(name) => self.lookup(name).map(|binding| binding.ty.clone()).ok_or_else(|| TypeError {
                 message: format!("cannot infer type of undefined variable '{name}'"),
             }),
             Expr::Grouping(inner) => self.infer(inner),
@@ -154,10 +170,9 @@ impl TypeChecker {
                     message: format!("cannot infer assignment to undefined variable '{name}'"),
                 })?;
                 if !binding.mutable {
-                    // The semantic checker reports this with the clearer mutability diagnostic.
                     return Ok(value_type);
                 }
-                if !binding.ty.compatible(value_type) {
+                if !binding.ty.compatible(&value_type) {
                     return Err(TypeError { message: format!(
                         "type mismatch assigning {} to variable '{name}' of type {}",
                         value_type.name(), binding.ty.name()
@@ -184,7 +199,9 @@ impl TypeChecker {
                     Plus if lhs.numeric() && rhs.numeric() => Ok(if lhs == Type::Decimal || rhs == Type::Decimal { Type::Decimal } else { Type::Integer }),
                     Plus => Err(TypeError { message: format!("'+' requires numbers or a string operand, got {} and {}", lhs.name(), rhs.name()) }),
                     Minus | Star | Slash if lhs == Type::Unknown || rhs == Type::Unknown => Ok(Type::Unknown),
-                    Minus | Star | Slash if lhs.numeric() && rhs.numeric() => Ok(if lhs == Type::Decimal || rhs == Type::Decimal || (*operator == Slash) { if *operator == Slash && lhs == Type::Integer && rhs == Type::Integer { Type::Integer } else { Type::Decimal } } else { Type::Integer }),
+                    Minus | Star | Slash if lhs.numeric() && rhs.numeric() => Ok(if lhs == Type::Decimal || rhs == Type::Decimal || (*operator == Slash) {
+                        if *operator == Slash && lhs == Type::Integer && rhs == Type::Integer { Type::Integer } else { Type::Decimal }
+                    } else { Type::Integer }),
                     Minus | Star | Slash => Err(TypeError { message: "arithmetic operators require numeric operands".into() }),
                     Greater | GreaterEqual | Less | LessEqual => {
                         if lhs == Type::Unknown || rhs == Type::Unknown || (lhs.numeric() && rhs.numeric()) || (lhs == Type::String && rhs == Type::String) {
@@ -204,14 +221,14 @@ impl TypeChecker {
                             return Err(TypeError { message: format!("len expects 1 argument, received {}", arguments.len()) });
                         }
                         let argument_type = self.infer(&arguments[0])?;
-                        if argument_type != Type::String && argument_type != Type::List && argument_type != Type::Unknown {
+                        if !matches!(argument_type, Type::String | Type::List(_) | Type::Unknown) {
                             return Err(TypeError { message: format!("len expects a string or list, got {}", argument_type.name()) });
                         }
                         return Ok(Type::Integer);
                     }
                 }
                 Ok(Type::Unknown)
-            },
+            }
         }
     }
 
@@ -243,24 +260,51 @@ mod tests {
     }
 
     #[test]
+    fn infers_indexed_element_type_for_mutable_bindings() {
+        assert!(check_source("let scores = [75, 82, 91]; mut first = scores[0]; first = 95").is_ok());
+        assert!(check_source("let scores = [75, 82, 91]; mut first = scores[0]; first = \\"high\\"").unwrap_err().contains("type mismatch"));
+    }
+
+    #[test]
+    fn supports_nested_collection_types() {
+        assert!(check_source("let matrix = [[1, 2], [3, 4]]; mut cell = matrix[0][1]; cell = 9").is_ok());
+        assert!(check_source("let matrix = [[1, 2], [3, 4]]; mut cell = matrix[0][1]; cell = \\"bad\\"").unwrap_err().contains("type mismatch"));
+    }
+
+    #[test]
+    fn rejects_incompatible_collection_elements() {
+        assert!(check_source("let values = [1, \\"two\\", 3]").unwrap_err().contains("list elements must have compatible types"));
+    }
+
+    #[test]
+    fn allows_numeric_widening_inside_collections() {
+        assert!(check_source("let values = [1, 2.5, 3]; mut item = values[0]; item = 4.5").is_ok());
+    }
+
+    #[test]
+    fn infers_empty_list_as_unknown_element_type() {
+        assert!(check_source("let values = []; print(len(values))").is_ok());
+    }
+
+    #[test]
     fn infers_null_literal_type() {
         assert!(check_source("let missing = null; print(missing)").is_ok());
     }
 
     #[test]
     fn infers_len_as_integer_and_rejects_non_string_arguments() {
-        assert!(check_source("let count = len(\"Qorvexa\"); mut total = 0; total = count").is_ok());
+        assert!(check_source("let count = len(\\"Qorvexa\\"); mut total = 0; total = count").is_ok());
         assert!(check_source("print(len(true))").unwrap_err().contains("len expects a string"));
     }
 
     #[test]
     fn rejects_string_subtraction() {
-        assert!(check_source("print(\"hello\" - \"world\")").unwrap_err().contains("numeric operands"));
+        assert!(check_source("print(\\"hello\\" - \\"world\\")").unwrap_err().contains("numeric operands"));
     }
 
     #[test]
     fn rejects_assigning_string_to_numeric_binding() {
-        assert!(check_source("mut count = 1; count = \"many\"").unwrap_err().contains("type mismatch"));
+        assert!(check_source("mut count = 1; count = \\"many\\"").unwrap_err().contains("type mismatch"));
     }
 
     #[test]
@@ -270,7 +314,7 @@ mod tests {
 
     #[test]
     fn infers_string_concatenation() {
-        assert!(check_source("let label = \"Qorvexa\" + \" language\"; print(label)").is_ok());
+        assert!(check_source("let label = \\"Qorvexa\\" + \\" language\\"; print(label)").is_ok());
     }
 
     #[test]
@@ -280,6 +324,6 @@ mod tests {
 
     #[test]
     fn rejects_comparing_string_with_boolean() {
-        assert!(check_source("print(\"hello\" < true)").unwrap_err().contains("comparison requires"));
+        assert!(check_source("print(\\"hello\\" < true)").unwrap_err().contains("comparison requires"));
     }
 }
