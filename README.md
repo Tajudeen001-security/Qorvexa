@@ -427,3 +427,16 @@ The command runs source through the actual lexer, parser, semantic checker, type
 The local playground command applies tighter defaults than the general interpreter: 50,000 statement/loop steps, 32 nested function calls, and 64 KiB of emitted output. Hosts can call `playground::run_source` with explicit `ExecutionLimits` and receive the same structured result.
 
 This is an execution core and local CLI interface, not yet a public hosted execution API. The Vercel Academy site is a static frontend and cannot directly invoke this Rust module. Do not connect arbitrary browser source to a public endpoint until the runtime is hosted in a separate constrained worker with hard wall-clock and memory limits, per-request process isolation, rate limiting, and no filesystem, network, or process capabilities. The existing browser preview remains labelled as a limited component preview until that secure bridge is deployed.
+
+
+### Bounded stdin worker mode
+
+The runtime can now be invoked as a one-program stdin worker:
+
+```bash
+printf 'print("Hello from Qorvexa")' | qorvexa playground-stdin
+```
+
+The process reads at most 256 KiB plus one sentinel byte, rejects oversized and invalid UTF-8 input with a structured JSON result, and emits exactly one JSON result on stdout for validly framed requests. The worker uses 50,000 statement/loop steps, 32 nested function calls, and 64 KiB of output. A non-successful program exits non-zero; diagnostics remain in the JSON stdout result while the CLI also writes a short process error to stderr.
+
+A future HTTP gateway can pass a single request body to a fresh worker process over stdin, read its JSON stdout, enforce a hard wall-clock timeout, cap stderr, terminate the process on timeout, and discard the process after the response. Never run multiple users' programs in a shared long-lived interpreter. The stdin worker itself is not an HTTP server and does not create OS-level sandboxing, memory limits, filesystem restrictions, network restrictions, or rate limiting. Those must be enforced by the host/container boundary before exposing it publicly.
