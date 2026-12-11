@@ -474,7 +474,12 @@ mod parser_tests {
 
     #[test]
     fn parses_ordered_middleware_declarations() {
-        let source = "application Api {\n    use qx.server\n    middleware request_id\n    middleware access_guard\n    route GET \\"/health\\" => health\n}";
+        let source = r#"application Api {
+    use qx.server
+    middleware request_id
+    middleware access_guard
+    route GET "/health" => health
+}"#;
         let app = parse_application_source(source).unwrap();
         assert_eq!(app.middleware, vec!["request_id", "access_guard"]);
     }
