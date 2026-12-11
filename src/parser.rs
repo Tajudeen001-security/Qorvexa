@@ -25,7 +25,7 @@ pub enum Stmt {
     Block(Vec<Stmt>),
     If { condition: Expr, then_branch: Box<Stmt>, else_branch: Option<Box<Stmt>> },
     While { condition: Expr, body: Box<Stmt> },
-    Function { name: String, parameters: Vec<String>, body: Vec<Stmt> },
+    Function { name: String, parameters: Vec<String>, parameter_types: Vec<Option<String>>, body: Vec<Stmt> },
     Return(Option<Expr>),
 }
 
@@ -71,16 +71,23 @@ impl Parser {
         let name = self.consume_identifier("expected function name")?;
         self.consume(&TokenKind::LeftParen, "expected '(' after function name")?;
         let mut parameters = Vec::new();
+        let mut parameter_types = Vec::new();
         if !self.check(&TokenKind::RightParen) {
             loop {
                 parameters.push(self.consume_identifier("expected parameter name")?);
+                let parameter_type = if self.matches(&[TokenKind::Colon]) {
+                    Some(self.consume_identifier("expected parameter type after ':'")?)
+                } else {
+                    None
+                };
+                parameter_types.push(parameter_type);
                 if !self.matches(&[TokenKind::Comma]) { break; }
             }
         }
         self.consume(&TokenKind::RightParen, "expected ')' after parameters")?;
         self.consume(&TokenKind::LeftBrace, "expected '{' before function body")?;
         let body = self.block_contents()?;
-        Ok(Stmt::Function { name, parameters, body })
+        Ok(Stmt::Function { name, parameters, parameter_types, body })
     }
 
     fn let_declaration(&mut self, mutable: bool) -> Result<Stmt, ParseError> {
@@ -377,6 +384,13 @@ mod tests {
     fn parses_function_parameters_and_body() {
         let statements = parse("fn sum(a, b) { return a + b }").unwrap();
         assert!(matches!(&statements[0], Stmt::Function { name, parameters, .. } if name == "sum" && parameters.len() == 2));
+    }
+
+    #[test]
+    fn parses_typed_function_parameters() {
+        let statements = parse("fn sum(a: integer, b: decimal) { return a + b }").unwrap();
+        assert!(matches!(&statements[0], Stmt::Function { parameter_types, .. }
+            if parameter_types == &vec![Some("integer".into()), Some("decimal".into())]));
     }
 
     #[test]
