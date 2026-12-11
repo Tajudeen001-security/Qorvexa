@@ -6,7 +6,7 @@ use std::fmt;
 pub enum Instruction {
     Int(i64), Decimal(f64), Text(String), Bool(bool), Null,
     Load(String), Declare(String, bool), Store(String), Dup,
-    MakeList(usize), Index,
+    MakeList(usize), MakeStruct(String, Vec<String>), Index, GetField(String),
     Unary(TokenKind), Binary(TokenKind), Print, Pop,
     Label(usize), Jump(usize), JumpIfFalse(usize),
     Function(String, Vec<String>), EndFunction, Call(String, usize), Return,
@@ -26,7 +26,9 @@ impl fmt::Display for Instruction {
             Self::Store(n) => write!(f, "STORE {n}"),
             Self::Dup => write!(f, "DUP"),
             Self::MakeList(n) => write!(f, "MAKE_LIST {n}"),
+            Self::MakeStruct(name, fields) => write!(f, "MAKE_STRUCT {name} ({})", fields.join(", ")),
             Self::Index => write!(f, "INDEX"),
+            Self::GetField(name) => write!(f, "GET_FIELD {name}"),
             Self::Unary(op) => write!(f, "UNARY {op:?}"),
             Self::Binary(op) => write!(f, "BINARY {op:?}"),
             Self::Print => write!(f, "PRINT"),
@@ -227,8 +229,14 @@ impl Lowerer {
                 for element in elements { self.expression(element)?; }
                 self.emit(Instruction::MakeList(elements.len()));
             }
-            Expr::Get { .. } => return Err(LowerError { message: "structure field access is not yet supported by the bytecode backend".into() }),
-            Expr::StructInit { .. } => return Err(LowerError { message: "structure construction is not yet supported by the bytecode backend".into() }),
+            Expr::Get { object, name } => {
+                self.expression(object)?;
+                self.emit(Instruction::GetField(name.clone()));
+            }
+            Expr::StructInit { name, fields } => {
+                for (_, value) in fields { self.expression(value)?; }
+                self.emit(Instruction::MakeStruct(name.clone(), fields.iter().map(|(field, _)| field.clone()).collect()));
+            }
             Expr::Index { collection, index } => {
                 self.expression(collection)?;
                 self.expression(index)?;
