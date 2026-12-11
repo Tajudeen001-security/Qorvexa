@@ -106,6 +106,10 @@ This module is an internal compiler foundation. It is not yet exposed through Qo
 
 This module is deliberately a limited compiler foundation. It does not yet parse CSS or a Qorvexa style DSL, calculate layout, provide a component theme system, guarantee browser compatibility, or translate styles to native Android/iOS controls. Those require separate parsing, layout, accessibility, rendering, and platform conformance work.
 
+## 10. Reactive UI and component semantics (early internal module)
+
+`src/reactive.rs` provides a typed state store with stable identifiers, bounded string values, finite decimal checks, and declarative event handlers for click, input, change, and submit events. Its closed action set supports type-checked assignment, boolean toggling, checked integer increments, and bounded string appends; arbitrary code execution is intentionally excluded. Reusable component definitions describe required/defaulted typed props and named slots, and instance creation validates supplied values and slot names. This module is not yet connected to the `.qvx` parser, semantic UI tree, browser event loop, or native mobile controls. Future work must define source-level component/state/event syntax and connect updates to deterministic rendering and platform adapters.
+
 ## 10. Standard-library domains (roadmap)
 
 - Text, collections, mathematics, time, files, and processes.
