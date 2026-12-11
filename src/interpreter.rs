@@ -225,6 +225,13 @@ impl Interpreter {
                 self.assign(name, assigned.clone())?;
                 Ok(assigned)
             }
+            Expr::SetField { root, path, value } => {
+                let assigned = self.evaluate(value)?;
+                let current = self.lookup(root)?;
+                let updated = update_struct_field(current, path, assigned.clone())?;
+                self.assign(root, updated)?;
+                Ok(assigned)
+            }
             Expr::Grouping(inner) => self.evaluate(inner),
             Expr::Unary { operator, right } => {
                 let value = self.evaluate(right)?;
@@ -344,6 +351,26 @@ impl Interpreter {
             _ => Err(RuntimeError { message: "unsupported binary operation".into() }),
         }
     }
+}
+
+fn update_struct_field(value: Value, path: &[String], assigned: Value) -> Result<Value, RuntimeError> {
+    let Some((field_name, remaining)) = path.split_first() else {
+        return Err(RuntimeError { message: "field assignment requires at least one field".into() });
+    };
+    let Value::Struct { name, fields } = value else {
+        return Err(RuntimeError { message: format!("field assignment '{field_name}' requires a structure value") });
+    };
+    let mut updated_fields = fields.as_ref().clone();
+    let Some(index) = updated_fields.iter().position(|(field, _)| field == field_name) else {
+        return Err(RuntimeError { message: format!("structure '{name}' has no field '{field_name}'") });
+    };
+    if remaining.is_empty() {
+        updated_fields[index].1 = assigned;
+    } else {
+        let nested = updated_fields[index].1.clone();
+        updated_fields[index].1 = update_struct_field(nested, remaining, assigned)?;
+    }
+    Ok(Value::Struct { name, fields: Arc::new(updated_fields) })
 }
 
 impl Value {
