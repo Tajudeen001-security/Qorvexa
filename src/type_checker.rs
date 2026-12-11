@@ -615,4 +615,10 @@ mod tests {
         assert!(check_source("struct Student { age: integer } mut s = Student { age: 20 }; s.missing = 1").unwrap_err().contains("no field 'missing'"));
     }
 
+
+    #[test]
+    fn typechecks_enum_namespaces_and_match_branches() {
+        let source = "enum State { Offline, Online } let current = State.Online; match current { State.Offline => print(0), State.Online => print(1) }";
+        assert!(check_source(source).is_ok());
+    }
 }
