@@ -1,11 +1,36 @@
-fn list_users() {
-    return null
+struct QxHeader {
+    name: string,
+    value: string
 }
 
-fn create_user() {
-    return null
+struct QxResponse {
+    status: integer,
+    body: string,
+    headers: list<QxHeader>
 }
 
-fn health_check() {
-    return null
+fn list_users(request) {
+    return QxResponse {
+        status: 200,
+        body: "Users requested at " + request.path,
+        headers: [QxHeader {
+            name: "Content-Type",
+            value: "text/plain; charset=utf-8"
+        }]
+    }
+}
+
+fn create_user(request) {
+    return QxResponse {
+        status: 201,
+        body: "Created user from: " + request.body,
+        headers: [QxHeader {
+            name: "Content-Type",
+            value: "text/plain; charset=utf-8"
+        }]
+    }
+}
+
+fn health_check(request) {
+    return "healthy"
 }
