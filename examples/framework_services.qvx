@@ -1,0 +1,9 @@
+application JagXServiceWithServices {
+    use qx.server
+    use qx.data
+
+    service database: DatabasePool
+    service cache: CacheClient
+
+    route GET "/health" => health_check
+}
