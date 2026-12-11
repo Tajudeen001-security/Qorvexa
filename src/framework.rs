@@ -150,7 +150,6 @@ impl ServiceRegistry {
     pub fn contains(&self, name: &str) -> bool { self.entries.contains_key(name) }
     pub fn len(&self) -> usize { self.entries.len() }
     pub fn is_empty(&self) -> bool { self.entries.is_empty() }
-}
 
     fn unregister(&mut self, name: &str) -> Option<Value> {
         self.entries.remove(name).map(|entry| entry.value)
@@ -285,6 +284,36 @@ impl ApplicationRuntime {
     pub fn application(&self) -> &str { &self.application }
     pub fn services(&self) -> &ServiceRegistry { &self.services }
 
+    /// Inspect every started service without mutating runtime state.
+    /// Probes are ordered by actual startup order; all probes run even if one fails.
+    pub fn health_report(&self, checks: &mut dyn RuntimeHealthCheck) -> HealthReport {
+        let mut results = Vec::with_capacity(self.started.len());
+        for service in &self.started {
+            let result = match self.services.get(&service.name, &service.type_name) {
+                Ok(value) => checks.check(service, value),
+                Err(error) => Err(error),
+            };
+            results.push(match result {
+                Ok(()) => HealthCheckResult {
+                    name: service.name.clone(),
+                    status: HealthStatus::Healthy,
+                    detail: None,
+                },
+                Err(error) => HealthCheckResult {
+                    name: service.name.clone(),
+                    status: HealthStatus::Unhealthy,
+                    detail: Some(error.to_string()),
+                },
+            });
+        }
+        let status = if results.iter().all(|result| result.status == HealthStatus::Healthy) {
+            HealthStatus::Healthy
+        } else {
+            HealthStatus::Unhealthy
+        };
+        HealthReport { application: self.application.clone(), status, checks: results }
+    }
+
     /// Shut down a runtime started with configuration-aware lifecycle callbacks.
     pub fn shutdown_configured(self, lifecycle: &mut dyn ConfiguredServiceLifecycle) -> Result<(), FrameworkError> {
         let config = self.configured_snapshot.clone()
@@ -318,6 +347,43 @@ impl ApplicationRuntime {
         }
         errors
     }
+}
+
+/// Result of an application-level readiness inspection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealthStatus {
+    Healthy,
+    Unhealthy,
+}
+
+/// One named health check and its optional failure detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthCheckResult {
+    pub name: String,
+    pub status: HealthStatus,
+    pub detail: Option<String>,
+}
+
+/// Aggregate health report. A report is healthy only when every registered
+/// check succeeds; an empty check set is healthy by definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthReport {
+    pub application: String,
+    pub status: HealthStatus,
+    pub checks: Vec<HealthCheckResult>,
+}
+
+impl HealthReport {
+    pub fn is_healthy(&self) -> bool {
+        self.status == HealthStatus::Healthy
+    }
+}
+
+/// Host-provided probes for services that need live readiness checks.
+/// The framework invokes checks in service startup order and records failures
+/// without stopping subsequent probes.
+pub trait RuntimeHealthCheck {
+    fn check(&mut self, service: &ServiceDefinition, value: &Value) -> Result<(), FrameworkError>;
 }
 
 /// Request-scoped metadata created by the Qorvexa application runtime.
@@ -1574,5 +1640,86 @@ mod http_contract_tests {
         assert!(HttpResponse::new(200, "bad")
             .unwrap()
             .with_header("X-Test", "safe\nInjected: true").is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod runtime_health_tests {
+    use super::*;
+
+    struct Probe {
+        failing: HashSet<String>,
+        visited: Vec<String>,
+    }
+
+    impl RuntimeHealthCheck for Probe {
+        fn check(&mut self, service: &ServiceDefinition, _value: &Value) -> Result<(), FrameworkError> {
+            self.visited.push(service.name.clone());
+            if self.failing.contains(&service.name) {
+                Err(FrameworkError(format!("{} is unavailable", service.name)))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct Lifecycle;
+
+    impl ServiceLifecycle for Lifecycle {
+        fn start(&mut self, _service: &ServiceDefinition) -> Result<Value, FrameworkError> {
+            Ok(Value::Null)
+        }
+        fn stop(&mut self, _service: &ServiceDefinition, _value: Value) -> Result<(), FrameworkError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn health_report_checks_every_started_service_in_dependency_order() {
+        let mut app = ApplicationDefinition {
+            name: "HealthDemo".into(),
+            modules: vec!["qx.server".into()],
+            services: vec![
+                ServiceDefinition { name: "cache".into(), type_name: "Cache".into(), dependencies: vec!["database".into()] },
+                ServiceDefinition { name: "database".into(), type_name: "Database".into(), dependencies: Vec::new() },
+            ],
+            middleware: Vec::new(),
+            routes: Vec::new(),
+            config_schema: ConfigSchema::new(),
+            profile_defaults: HashMap::new(),
+        };
+        app.validate().unwrap();
+        let mut lifecycle = Lifecycle;
+        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        let mut probe = Probe { failing: HashSet::from(["cache".to_string()]), visited: Vec::new() };
+        let report = runtime.health_report(&mut probe);
+        assert_eq!(probe.visited, vec!["database", "cache"]);
+        assert_eq!(report.status, HealthStatus::Unhealthy);
+        assert_eq!(report.checks[0].status, HealthStatus::Healthy);
+        assert_eq!(report.checks[1].detail.as_deref(), Some("cache is unavailable"));
+        assert!(!report.is_healthy());
+        runtime.shutdown(&mut lifecycle).unwrap();
+    }
+
+    #[test]
+    fn empty_health_report_is_healthy() {
+        let mut app = ApplicationDefinition {
+            name: "NoServices".into(),
+            modules: vec!["qx.server".into()],
+            services: Vec::new(),
+            middleware: Vec::new(),
+            routes: Vec::new(),
+            config_schema: ConfigSchema::new(),
+            profile_defaults: HashMap::new(),
+        };
+        app.validate().unwrap();
+        let mut lifecycle = Lifecycle;
+        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        let mut probe = Probe { failing: HashSet::new(), visited: Vec::new() };
+        let report = runtime.health_report(&mut probe);
+        assert!(report.is_healthy());
+        assert!(report.checks.is_empty());
+        runtime.shutdown(&mut lifecycle).unwrap();
     }
 }
