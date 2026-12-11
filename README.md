@@ -319,3 +319,20 @@ The host supplies configuration explicitly through \`ConfigInput\`; Qorvexa does
 After resolving a ConfigSchema for a deployment profile, hosts can call `ApplicationRuntime::start_with_config(&app, &mut lifecycle, &resolved)`. Implement `ConfiguredServiceLifecycle` and read typed values from the immutable `ResolvedConfig` passed to each `start_with_config` callback. The same validated snapshot is shared across dependency-ordered service startup; service shutdown and startup rollback retain the existing reverse-order guarantees.
 
 Secrets are intentionally accessible to trusted host constructors through `get_secret`, but remain redacted in debug output. This API does not log configuration values or automatically expose them to request handlers. The original `ServiceLifecycle` and `ApplicationRuntime::start` APIs remain supported for applications that do not need configuration injection.
+
+
+### Configuration in application files
+
+Declare settings inside an application block with `config key: type = default`. Supported types are `string`, `integer`, `decimal`, `boolean`, and `secret required`. Append `required` to any non-secret type when a value must be supplied. Secret declarations cannot have source-code defaults:
+
+```qvx
+application JagXService {
+    use qx.server
+    config server.port: integer = 8080
+    config server.debug: boolean = false
+    config app.name: string = "JagX"
+    config database.url: secret required
+}
+```
+
+The application parser rejects duplicate keys, unsupported types, malformed literals, and secret defaults. `describe_application` lists names, types, required/optional status, and non-secret defaults; it never prints runtime secret values. Hosts populate `ConfigInput` and call `app.resolve_config(profile, shared, profile_overrides)`, or use `ApplicationRuntime::start_for_profile` to resolve the schema and construct services in one operation. The profile override wins over shared input, which wins over a declared default. Configuration-aware services receive the same immutable resolved snapshot during startup and can be released with `runtime.shutdown_configured(&mut lifecycle)`; secret values are available only through the explicit `get_secret` accessor. Configuration is not automatically exposed to request handlers.
