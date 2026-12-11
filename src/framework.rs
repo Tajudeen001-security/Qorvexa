@@ -193,6 +193,7 @@ pub struct ApplicationRuntime {
     application: String,
     services: ServiceRegistry,
     started: Vec<ServiceDefinition>,
+    configured_snapshot: Option<ResolvedConfig>,
 }
 
 impl ApplicationRuntime {
@@ -210,7 +211,9 @@ impl ApplicationRuntime {
         config: &ResolvedConfig,
     ) -> Result<Self, FrameworkError> {
         let mut adapter = ConfiguredLifecycleAdapter { lifecycle, config };
-        Self::start_internal(app, &mut adapter)
+        let mut runtime = Self::start_internal(app, &mut adapter)?;
+        runtime.configured_snapshot = Some(config.clone());
+        Ok(runtime)
     }
 
     /// Resolve the application's declared schema and start its services for a profile.
@@ -234,6 +237,7 @@ impl ApplicationRuntime {
             application: app.name.clone(),
             services: ServiceRegistry::new(),
             started: Vec::new(),
+            configured_snapshot: None,
         };
 
         let startup_order = app.service_start_order()?;
@@ -280,6 +284,14 @@ impl ApplicationRuntime {
 
     pub fn application(&self) -> &str { &self.application }
     pub fn services(&self) -> &ServiceRegistry { &self.services }
+
+    /// Shut down a runtime started with configuration-aware lifecycle callbacks.
+    pub fn shutdown_configured(self, lifecycle: &mut dyn ConfiguredServiceLifecycle) -> Result<(), FrameworkError> {
+        let config = self.configured_snapshot.clone()
+            .ok_or_else(|| FrameworkError("application runtime was not started with configuration".into()))?;
+        let mut adapter = ConfiguredLifecycleAdapter { lifecycle, config: &config };
+        self.shutdown(&mut adapter)
+    }
 
     /// Stop all started services in reverse declaration order. Every stop is
     /// attempted even when an earlier stop fails; all failures are returned.
@@ -1012,7 +1024,7 @@ mod lifecycle_tests {
         assert_eq!(lifecycle.observed_secret.as_deref(), Some("postgres://private"));
         assert_eq!(lifecycle.events, vec!["start:database", "start:cache"]);
         assert_eq!(runtime.services().get("cache", "CacheClient").unwrap(), &Value::String("cache-configured".into()));
-        runtime.shutdown(&mut lifecycle).unwrap();
+        runtime.shutdown_configured(&mut lifecycle).unwrap();
         assert_eq!(lifecycle.events, vec!["start:database", "start:cache", "stop:cache", "stop:database"]);
     }
     #[test]
