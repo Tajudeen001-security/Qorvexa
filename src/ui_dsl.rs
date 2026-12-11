@@ -125,6 +125,19 @@ impl Parser {
                             return Err(self.error("increment action requires integer state"));
                         }
                     }
+                    if let UiAction::Set { name, value } = &handler.action {
+                        let compatible = states.iter().find(|state| &state.name == name).is_some_and(|state| {
+                            matches!(
+                                (&state.value_type, value),
+                                (UiStateType::Integer, UiLiteral::Integer(_))
+                                    | (UiStateType::Boolean, UiLiteral::Boolean(_))
+                                    | (UiStateType::String, UiLiteral::String(_))
+                            )
+                        });
+                        if !compatible {
+                            return Err(self.error("event assignment value does not match state type"));
+                        }
+                    }
                 }
             }
             if let UiElement::Text(UiLiteralOrBinding::Binding(name)) = element {
@@ -314,6 +327,8 @@ mod tests {
         assert!(parse_component_source("component A { state count: integer = true }").unwrap_err().message.contains("does not match"));
         let wrong = "component A { state title: string = \"Hi\" button(\"Go\") { on click { title = title + 1 } } }";
         assert!(parse_component_source(wrong).unwrap_err().message.contains("requires integer state"));
+        let bad_assignment = "component A { state count: integer = 0 button(\\"Go\\") { on click { count = true } } }";
+        assert!(parse_component_source(bad_assignment).unwrap_err().message.contains("does not match state type"));
     }
 
     #[test]
