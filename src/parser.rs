@@ -563,4 +563,37 @@ mod tests {
         assert!(matches!(value.as_ref(), Expr::String(city) if city == "Abuja"));
     }
 
+
+    #[test]
+    fn expands_enum_declarations_into_a_constant_variant_namespace() {
+        let statements = parse("enum State { Offline, Online, } let current = State.Online").unwrap();
+        assert!(matches!(&statements[0], Stmt::Struct { name, fields }
+            if name == "State" && fields == &vec![("Offline".into(), "string".into()), ("Online".into(), "string".into())]));
+        assert!(matches!(&statements[1], Stmt::Let { name, initializer: Expr::StructInit { name: structure, fields }, .. }
+            if name == "State" && structure == "State" && fields.len() == 2
+            && matches!(&fields[1].1, Expr::String(value) if value == "State.Online")));
+    }
+
+    #[test]
+    fn parses_exhaustive_match_and_desugars_to_single_evaluation_branching() {
+        let statements = parse("enum State { Offline, Online } let current = State.Online match current { State.Offline => print(0), State.Online => print(1) }").unwrap();
+        assert!(matches!(&statements[3], Stmt::Block(items) if items.len() == 2
+            && matches!(&items[0], Stmt::Let { name, .. } if name.starts_with("__qvx_match_"))
+            && matches!(&items[1], Stmt::If { .. })));
+    }
+
+    #[test]
+    fn rejects_non_exhaustive_and_duplicate_match_arms() {
+        assert!(parse("enum State { Offline, Online } match State.Online { State.Online => print(1) }")
+            .unwrap_err().message.contains("non-exhaustive"));
+        assert!(parse("enum State { Offline, Online } match State.Online { State.Online => print(1), State.Online => print(2), State.Offline => print(0) }")
+            .unwrap_err().message.contains("duplicate match arm"));
+    }
+
+    #[test]
+    fn accepts_final_wildcard_and_rejects_non_final_wildcard() {
+        assert!(parse("enum State { Offline, Online } match State.Online { State.Online => print(1), _ => print(0) }").is_ok());
+        assert!(parse("enum State { Offline, Online } match State.Online { _ => print(0), State.Online => print(1) }")
+            .unwrap_err().message.contains("wildcard arm must be the final"));
+    }
 }
