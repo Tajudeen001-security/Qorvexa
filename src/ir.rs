@@ -6,7 +6,7 @@ use std::fmt;
 pub enum Instruction {
     Int(i64), Decimal(f64), Text(String), Bool(bool), Null,
     Load(String), Declare(String, bool), Store(String), Dup,
-    MakeList(usize), MakeStruct(String, Vec<String>), Index, GetField(String),
+    MakeList(usize), MakeStruct(String, Vec<String>), Index, GetField(String), SetField(String, Vec<String>),
     Unary(TokenKind), Binary(TokenKind), Print, Pop,
     Label(usize), Jump(usize), JumpIfFalse(usize),
     Function(String, Vec<String>), EndFunction, Call(String, usize), Return,
@@ -29,6 +29,7 @@ impl fmt::Display for Instruction {
             Self::MakeStruct(name, fields) => write!(f, "MAKE_STRUCT {name} ({})", fields.join(", ")),
             Self::Index => write!(f, "INDEX"),
             Self::GetField(name) => write!(f, "GET_FIELD {name}"),
+            Self::SetField(root, path) => write!(f, "SET_FIELD {root}.{}", path.join(".")),
             Self::Unary(op) => write!(f, "UNARY {op:?}"),
             Self::Binary(op) => write!(f, "BINARY {op:?}"),
             Self::Print => write!(f, "PRINT"),
@@ -104,6 +105,11 @@ pub fn validate(code: &[Instruction]) -> Result<(), ValidationError> {
     }
 
     for (index, instruction) in code.iter().enumerate() {
+        if let Instruction::SetField(root, path) = instruction {
+            if root.trim().is_empty() || path.is_empty() || path.iter().any(|field| field.trim().is_empty()) {
+                return Err(fail(index, "SET_FIELD requires a root variable and non-empty field path"));
+            }
+        }
         if let Instruction::MakeStruct(name, fields) = instruction {
             if name.trim().is_empty() {
                 return Err(fail(index, "MAKE_STRUCT requires a structure name"));
@@ -261,6 +267,11 @@ impl Lowerer {
             Expr::Variable(n) => self.emit(Instruction::Load(n.clone())),
             Expr::Assign { name, value } => {
                 self.expression(value)?; self.emit(Instruction::Dup); self.emit(Instruction::Store(name.clone()));
+            }
+            Expr::SetField { root, path, value } => {
+                self.expression(value)?;
+                self.emit(Instruction::Dup);
+                self.emit(Instruction::SetField(root.clone(), path.clone()));
             }
             Expr::Unary { operator, right } => {
                 self.expression(right)?; self.emit(Instruction::Unary(operator.clone()));
