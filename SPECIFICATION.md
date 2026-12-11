@@ -131,11 +131,11 @@ Before a stable release, the project must define semantic versioning, language e
 
 The current `security <file>` CLI command is an early, dependency-free heuristic scanner for common source/config mistakes. The `trace <logfile>` command performs offline, read-only log triage for repeated authentication failures from a single IPv4 address and common path-traversal, SQL-injection, script-injection, and encoded PowerShell indicators. The source/config scanner checks for likely hard-coded secrets, disabled TLS verification, plain HTTP URLs, overly broad permissions, dynamic evaluation/shell use, private-key markers, services bound to every network interface, wildcard CORS policies, disabled authentication settings, debug mode, and MD5/SHA-1 usage. The `security-json <file>` and `trace-json <logfile>` variants emit dependency-free JSON reports for downstream automation, including stable finding fields and a summary count. JSON output is a reporting format, not a stronger detection engine. The scanners do not execute inspected files, perform network probing, prove a system is secure, or replace specialist security testing. Future defensive tooling should prioritize authorized asset inventory, safe configuration audits, log/trace analysis, incident timelines, detection rules, and human-reviewed response actions. Any future network or system-control features must have explicit scope and authorization safeguards.
 
-## 12. Initial milestone
+## 13. Initial milestone
 
 The first implementation milestone is a small, testable compiler foundation. The project should add one layer at a time and demonstrate each with automated tests. It must not claim support for AI, mobile, graphics, robotics, space, or operating-system development until the corresponding implementation and libraries exist.
 
-## 13. Open design decisions
+## 14. Open design decisions
 
 - Final type and memory model.
 - Parser and grammar strategy.
