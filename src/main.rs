@@ -9,7 +9,8 @@ mod target;
 mod ui;
 mod style;
 mod reactive;
-mod ui_dsl;\nmod ui_compile;
+mod ui_dsl;
+mod ui_compile;
 mod vm;
 
 use checker::Checker;
@@ -38,7 +39,9 @@ fn usage(program: &str) {
     eprintln!("  {program} security-json <file> Emit machine-readable JSON security findings");
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
-    eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");\n    eprintln!("  {program} ui-html <source.qvx>  Compile a component and render initial HTML");\n    eprintln!("  {program} targets           List planned compilation targets");
+    eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
+    eprintln!("  {program} ui-html <source.qvx>  Compile a component and render initial HTML");
+    eprintln!("  {program} targets           List planned compilation targets");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -142,7 +145,10 @@ fn run() -> Result<(), String> {
 
     let command = args[1].as_str();
     let path = args[2].as_str();
-    let source = read_source(path)?;\n\n    if command == "ui-check" || command == "ui-html" {\n        let component = ui_compile::compile_component_source(&source)\n            .map_err(|error| format!("{path}: component compilation error: {error}"))?;\n        if command == "ui-html" {\n            let html = component.render_html()\n                .map_err(|error| format!("{path}: component rendering error: {error}"))?;\n            println!("{html}");\n        } else {\n            println!("UI component check OK: {} ({path})", component.name());\n        }\n        return Ok(());\n    }
+    let source = read_source(path)?;
+
+    if command == "ui-check" || command == "ui-html" || command == "ui-css" {
+        let component = ui_compile::compile_component_source(&source)\n            .map_err(|error| format!("{path}: component compilation error: {error}"))?;\n        if command == "ui-html" {\n            let html = component.render_html()\n                .map_err(|error| format!("{path}: component rendering error: {error}"))?;\n            println!("{html}");\n        } else {\n            println!("UI component check OK: {} ({path})", component.name());\n        }\n        return Ok(());\n    }
 
     // Security scanners consume arbitrary source/log text; do not force it
     // through the Qorvexa lexer before scanning.
