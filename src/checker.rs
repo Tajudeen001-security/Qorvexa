@@ -60,7 +60,7 @@ impl Checker {
 
     fn check_statement(&mut self, statement: &Stmt) -> Result<(), CheckError> {
         match statement {
-            Stmt::Let { name, mutable, initializer } => {
+            Stmt::Let { name, mutable, initializer, .. } => {
                 self.check_expr(initializer)?;
                 let scope = self.scopes.last_mut().expect("checker always has a scope");
                 if scope.contains_key(name) {
