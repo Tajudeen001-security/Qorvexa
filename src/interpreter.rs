@@ -353,7 +353,7 @@ impl Interpreter {
     }
 }
 
-fn update_struct_field(value: Value, path: &[String], assigned: Value) -> Result<Value, RuntimeError> {
+pub(crate) fn update_struct_field(value: Value, path: &[String], assigned: Value) -> Result<Value, RuntimeError> {
     let Some((field_name, remaining)) = path.split_first() else {
         return Err(RuntimeError { message: "field assignment requires at least one field".into() });
     };
