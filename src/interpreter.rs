@@ -124,7 +124,7 @@ impl Interpreter {
                     }
                 }
             }
-            Stmt::Function { name, parameters, body } => {
+            Stmt::Function { name, parameters, body, .. } => {
                 if self.functions.contains_key(name) {
                     return Err(RuntimeError { message: format!("function '{name}' is already declared") });
                 }
