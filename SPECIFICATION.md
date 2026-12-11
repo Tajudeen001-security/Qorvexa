@@ -179,3 +179,8 @@ The parser accepts module-level unit enums and exhaustive match statements. Enum
 ## 11.1 Component compiler bridge (early executable slice)
 
 The isolated component parser is now connected to the reactive state store and semantic HTML renderer through `src/ui_compile.rs`. The bridge initializes typed state, translates declared event actions into the closed reactive action model, dispatches events by component element index, and renders current state through the existing escaping/accessibility validator. CLI entry points are `ui-check` and `ui-html`. This is an executable compiler slice, not a complete frontend framework: generated HTML has no browser event hydration or runtime event listener, and there is no CSS-to-native layout backend, Android/iOS widget adapter, or cross-platform package toolchain yet. The core-language commands remain separate until the grammars and type systems are unified.
+
+
+## 11.2 Responsive component stylesheet output
+
+The UI compiler exposes `ui-css` and `ui-css-dark` CLI commands. They validate the component source and emit a responsive stylesheet using the existing design-token and CSS validation layer. The generated rules include mobile-first layout, light/dark token palettes, keyboard focus indication, text wrapping, and medium/large viewport constraints. This is a starter HTML/CSS output path, not a complete styling DSL, browser runtime, or native styling backend.
