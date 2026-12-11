@@ -43,6 +43,7 @@ fn usage(program: &str) {
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
     eprintln!("  {program} framework           Inspect Qorvexa full-stack framework modules");
+    eprintln!("  {program} app-check <file.qvx> Parse and validate a Qorvexa Framework application");
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
@@ -170,6 +171,14 @@ fn run() -> Result<(), String> {
     let command = args[1].as_str();
     let path = args[2].as_str();
     let source = read_source(path)?;
+
+    if command == "app-check" {
+        let app = framework::parse_application_source(&source)
+            .map_err(|error| format!("{path}: framework application error: {error}"))?;
+        println!("{}", framework::describe_application(&app));
+        println!("Application check OK: {path}");
+        return Ok(());
+    }
 
     if command == "ui-check" || command == "ui-tree" || command == "ui-html" || command == "ui-css" || command == "ui-css-dark" {
         let component = ui_compile::compile_component_source(&source)
