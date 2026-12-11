@@ -188,3 +188,24 @@ The initial stylesheet includes mobile-first component layout, design-token vari
 The frontend's source of truth is Qorvexa's platform-neutral UI model in `src/qx_ui.rs`, not HTML, CSS, React Native, Swift, or Kotlin. The current `ui-tree` command lowers the initial component DSL into Qorvexa widgets, layout modes, typed values, state bindings, and event bindings. Platform backends are intended to consume this model directly and implement their own layout, rendering, input, accessibility, animation, and lifecycle behavior.
 
 `ui-html` and `ui-css` are retained as experimental compatibility/export paths only. They are not required by the Qorvexa language model and are not evidence of a completed browser or native runtime. Android and iOS still require real native renderers, SDK integration, packaging, and device-level conformance tests.
+
+## Qorvexa Framework (first-party full-stack framework)
+
+Qorvexa is being built as both a programming language and a first-party application framework. The framework is designed around Qorvexa-owned contracts and APIs rather than requiring developers to adopt another framework's component model.
+
+The initial framework core lives in `src/framework.rs` and defines:
+
+- Frontend domains: `qx.ui`, `qx.navigation`, and `qx.state`.
+- Backend domains: `qx.server` and `qx.api`.
+- Data and infrastructure: `qx.data`, `qx.net`, `qx.identity`, `qx.realtime`, and `qx.cloud`.
+- AI and quality: `qx.ai` and `qx.test`.
+- Application and route contracts with validation for identifiers, module names, route paths, duplicate routes, and empty handlers.
+
+Inspect the current first-party module catalog with:
+
+```sh
+qorvexa framework
+qorvexa ui-library
+```
+
+These are early framework contracts and module boundaries, not a claim that all listed services, native renderers, or deployment backends are already operational. The next stages are to connect these contracts to Qorvexa source syntax, implement the runtime services, and build verified browser, Android, iOS, desktop, and server targets. Existing platform SDKs may be used as host integration layers, but they do not define Qorvexa's language or framework APIs.
