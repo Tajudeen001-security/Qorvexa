@@ -16,7 +16,11 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 - Interoperability with existing platforms and libraries rather than rebuilding every ecosystem from scratch.
 - One consistent language core with domain-specific libraries and tooling.
 
-## Full-stack platform vision\n\nQorvexa is being designed as a full-stack language and ecosystem: world-class frontend websites and web apps; native Android and iOS apps; extensible targets for future operating systems and devices; backend services and cloud systems; and AI, data, and scientific workloads. Frontend quality is a core requirement, including responsive layouts, reusable design systems, accessibility, polished interactions, and performance—not merely the ability to render a page. Native mobile support requires real platform toolchains and APIs, not a WebView-only wrapper. These are roadmap goals, not current support claims. See [Platform Ecosystem](docs/PLATFORM_ECOSYSTEM.md) for the architecture principles, staged plan, and definition of done.\n\n## Planned development areas
+## Full-stack platform vision
+
+Qorvexa is being designed as a full-stack language and ecosystem: world-class frontend websites and web apps; native Android and iOS apps; extensible targets for future operating systems and devices; backend services and cloud systems; and AI, data, and scientific workloads. Frontend quality is a core requirement, including responsive layouts, reusable design systems, accessibility, polished interactions, and performance—not merely the ability to render a page. Native mobile support requires real platform toolchains and APIs, not a WebView-only wrapper. These are roadmap goals, not current support claims. See [Platform Ecosystem](docs/PLATFORM_ECOSYSTEM.md) for the architecture principles, staged plan, and definition of done.
+
+## Planned development areas
 
 - **Qorvexa Core:** syntax, types, functions, modules, errors, collections.
 - **Compiler:** lexer, parser, semantic analysis, intermediate representation, optimization, backends.
