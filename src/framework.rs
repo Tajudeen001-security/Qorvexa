@@ -257,6 +257,7 @@ pub struct RouteDefinition {
 pub struct ApplicationDefinition {
     pub name: String,
     pub modules: Vec<String>,
+    pub middleware: Vec<String>,
     pub routes: Vec<RouteDefinition>,
 }
 
@@ -291,6 +292,15 @@ impl ApplicationDefinition {
             if !modules.insert(name) { return Err(FrameworkError(format!("module '{name}' is included more than once"))); }
             if find_module(name).is_none() { return Err(FrameworkError(format!("unknown Qorvexa framework module '{name}'"))); }
         }
+        let mut middleware = HashSet::new();
+        for name in &self.middleware {
+            if !valid_identifier(name) {
+                return Err(FrameworkError(format!("middleware name '{name}' must be a function identifier")));
+            }
+            if !middleware.insert(name) {
+                return Err(FrameworkError(format!("middleware '{name}' is included more than once")));
+            }
+        }
         let mut routes = HashSet::new();
         for route in &self.routes {
             validate_http_path(&route.path)
@@ -318,6 +328,7 @@ mod tests {
         ApplicationDefinition {
             name: "JagXService".into(),
             modules: vec!["qx.server".into(), "qx.api".into(), "qx.identity".into()],
+            middleware: Vec::new(),
             routes: vec![RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() }],
         }
     }
@@ -378,7 +389,7 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
     let name = header.strip_suffix('{')
         .ok_or_else(|| FrameworkError(format!("line {line_no}: application declaration must open with '{{'")))?
         .trim().to_string();
-    let mut app = ApplicationDefinition { name, modules: Vec::new(), routes: Vec::new() };
+    let mut app = ApplicationDefinition { name, modules: Vec::new(), middleware: Vec::new(), routes: Vec::new() };
     let mut closed = false;
     while let Some((line_no, line)) = lines.next() {
         if line == "}" { closed = true; break; }
@@ -386,6 +397,14 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
             let module = module.trim();
             if module.is_empty() { return Err(FrameworkError(format!("line {line_no}: expected framework module name"))); }
             app.modules.push(module.to_string());
+            continue;
+        }
+        if let Some(middleware) = line.strip_prefix("middleware ") {
+            let middleware = middleware.trim();
+            if !valid_identifier(middleware) {
+                return Err(FrameworkError(format!("line {line_no}: middleware must name a function identifier")));
+            }
+            app.middleware.push(middleware.to_string());
             continue;
         }
         if let Some(route) = line.strip_prefix("route ") {
@@ -417,6 +436,8 @@ pub fn describe_application(app: &ApplicationDefinition) -> String {
     let mut output = format!("Application {}\n", app.name);
     output.push_str("Framework modules:\n");
     for module in &app.modules { output.push_str(&format!("  - {module}\n")); }
+    output.push_str("Middleware (execution order):\n");
+    for middleware in &app.middleware { output.push_str(&format!("  - {middleware}\n")); }
     output.push_str("Routes:\n");
     for route in &app.routes { output.push_str(&format!("  - {} {} => {}\n", route.method.as_str(), route.path, route.handler)); }
     output
@@ -499,6 +520,7 @@ mod handler_binding_tests {
         ApplicationDefinition {
             name: "JagXService".into(),
             modules: vec!["qx.server".into()],
+            middleware: Vec::new(),
             routes: vec![
                 RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
                 RouteDefinition { method: HttpMethod::Post, path: "/users".into(), handler: "create_user".into() },
