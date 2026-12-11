@@ -67,14 +67,32 @@ struct BindingType {
 
 pub struct TypeChecker {
     scopes: Vec<HashMap<String, BindingType>>,
+    functions: HashMap<String, Vec<Type>>,
 }
 
 impl TypeChecker {
     pub fn new() -> Self {
-        Self { scopes: vec![HashMap::new()] }
+        Self { scopes: vec![HashMap::new()], functions: HashMap::new() }
     }
 
     pub fn check(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
+        for statement in statements {
+            if let Stmt::Function { name, parameter_types, .. } = statement {
+                let mut types = Vec::with_capacity(parameter_types.len());
+                for annotation in parameter_types {
+                    types.push(match annotation.as_deref() {
+                        None => Type::Unknown,
+                        Some("integer") => Type::Integer,
+                        Some("decimal") => Type::Decimal,
+                        Some("string") => Type::String,
+                        Some("boolean") => Type::Boolean,
+                        Some("null") => Type::Null,
+                        Some(other) => return Err(TypeError { message: format!("unknown parameter type '{other}' in function '{name}'") }),
+                    });
+                }
+                self.functions.insert(name.clone(), types);
+            }
+        }
         for statement in statements {
             self.check_statement(statement)?;
         }
@@ -111,11 +129,20 @@ impl TypeChecker {
                 self.infer(condition)?;
                 self.check_statement(body)?;
             }
-            Stmt::Function { parameters, body, .. } => {
+            Stmt::Function { parameters, parameter_types, body, .. } => {
                 self.scopes.push(HashMap::new());
-                for parameter in parameters {
+                for (index, parameter) in parameters.iter().enumerate() {
+                    let ty = match parameter_types.get(index).and_then(|value| value.as_deref()) {
+                        None => Type::Unknown,
+                        Some("integer") => Type::Integer,
+                        Some("decimal") => Type::Decimal,
+                        Some("string") => Type::String,
+                        Some("boolean") => Type::Boolean,
+                        Some("null") => Type::Null,
+                        Some(_) => Type::Unknown,
+                    };
                     self.scopes.last_mut().unwrap().insert(parameter.clone(), BindingType {
-                        ty: Type::Unknown,
+                        ty,
                         mutable: false,
                     });
                 }
@@ -239,6 +266,18 @@ impl TypeChecker {
                             return Err(TypeError { message: format!("len expects a string or list, got {}", argument_type.name()) });
                         }
                         return Ok(Type::Integer);
+                    }
+                    if let Some(parameter_types) = self.functions.get(name) {
+                        if parameter_types.len() != arguments.len() {
+                            return Err(TypeError { message: format!("function '{name}' expects {} argument(s), received {}", parameter_types.len(), arguments.len()) });
+                        }
+                        for (index, (expected, argument)) in parameter_types.iter().zip(arguments).enumerate() {
+                            let actual = self.infer(argument)?;
+                            if !expected.compatible(&actual) {
+                                return Err(TypeError { message: format!("argument {} of function '{name}' expects {}, got {}", index + 1, expected.name(), actual.name()) });
+                            }
+                        }
+                        return Ok(Type::Unknown);
                     }
                 }
                 Ok(Type::Unknown)
