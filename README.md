@@ -24,6 +24,10 @@ Qorvexa is being designed as a full-stack language and ecosystem: world-class fr
 
 `src/ui.rs` introduces a typed semantic UI tree and a small HTML serializer foundation. It includes a controlled set of semantic elements, escaped text/attribute output, an attribute allowlist, URL-scheme checks, and baseline accessibility validation for images, buttons, and links. This is not yet a Qorvexa source-language UI DSL, CSS/layout engine, responsive design system, browser runtime, or native mobile renderer. Those remain separate implementation milestones; the goal is to grow this into reusable design systems, responsive layouts, state/events, animation, accessibility tooling, and platform-native UI adapters.
 
+## Responsive styling foundation (early internal module)
+
+`src/style.rs` adds reusable design-token defaults, a small allowlisted CSS declaration model, and mobile-first breakpoints (base, 640px, 768px, 1024px, and 1280px). It validates selectors, property names, token bounds and CSS values before generating a stylesheet. This is an early CSS foundation—not a complete CSS implementation, visual design system, layout engine, or native mobile styling backend.
+
 ## Planned development areas
 
 - **Qorvexa Core:** syntax, types, functions, modules, errors, collections.
