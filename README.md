@@ -208,7 +208,7 @@ qorvexa framework
 qorvexa ui-library
 ```
 
-These are early framework contracts and module boundaries, not a claim that all listed services, native renderers, or deployment backends are already operational. The next stages are to connect these contracts to Qorvexa source syntax, implement the runtime services, and build verified browser, Android, iOS, desktop, and server targets. Existing platform SDKs may be used as host integration layers, but they do not define Qorvexa's language or framework APIs.
+The runtime now includes an initial `ServiceRegistry` API for application-lifetime dependencies. Host/runtime code can register a named service with an explicit Qorvexa type tag, retrieve it only when the expected type matches, and detect missing or duplicate registrations. A duplicate registration never replaces the original value. This is currently a Rust runtime API; application-file service declarations, automatic construction, lifecycle hooks, and injection into `.qvx` handlers are not implemented yet. These are early framework contracts and module boundaries, not a claim that all listed services, native renderers, or deployment backends are already operational. The next stages are to connect these contracts to Qorvexa source syntax, implement the runtime services, and build verified browser, Android, iOS, desktop, and server targets. Existing platform SDKs may be used as host integration layers, but they do not define Qorvexa's language or framework APIs.
 
 ## Framework application declarations (experimental)
 
