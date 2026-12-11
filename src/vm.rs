@@ -1,5 +1,5 @@
 use crate::ir::{validate, Instruction};
-use crate::interpreter::Value;
+use crate::interpreter::{update_struct_field, Value};
 use crate::lexer::TokenKind;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -191,6 +191,13 @@ impl Vm {
                         .map(|(_, value)| value.clone())
                         .ok_or_else(|| self.error(pc, &format!("structure '{structure_name}' has no field '{name}'")))?;
                     stack.push(value);
+                }
+                Instruction::SetField(root, path) => {
+                    let assigned = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    let current = self.lookup(root).map_err(|m| self.error(pc, &m))?;
+                    let updated = update_struct_field(current, path, assigned)
+                        .map_err(|error| self.error(pc, &error.message))?;
+                    self.assign(root, updated).map_err(|m| self.error(pc, &m))?;
                 }
                 Instruction::Load(name) => stack.push(self.lookup(name).map_err(|m| self.error(pc, &m))?),
                 Instruction::Declare(name, mutable) => {
