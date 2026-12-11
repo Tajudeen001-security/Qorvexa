@@ -512,7 +512,7 @@ mod tests {
             Instruction::Print,
         ];
         let error = Vm::new().run(&code).unwrap_err();
-        assert!(error.message.contains("duplicate structure field"));
+        assert!(error.message.contains("MAKE_STRUCT contains duplicate field"));
     }
 
     #[test]
