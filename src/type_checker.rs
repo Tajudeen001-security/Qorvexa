@@ -284,6 +284,30 @@ impl TypeChecker {
                     other => Err(TypeError { message: format!("field access requires a structure, got {}", other.name()) }),
                 }
             }
+            Expr::SetField { root, path, value } => {
+                let value_type = self.infer(value)?;
+                let (mut target_type, mutable) = self.lookup(root)
+                    .map(|binding| (binding.ty.clone(), binding.mutable))
+                    .ok_or_else(|| TypeError { message: format!("cannot assign a field of undefined variable '{root}'") })?;
+                if !mutable {
+                    return Err(TypeError { message: format!("cannot modify fields through immutable variable '{root}'; declare it with 'mut'") });
+                }
+                for field in path {
+                    target_type = match target_type {
+                        Type::Struct(ref structure_name) => self.structures.get(structure_name)
+                            .and_then(|fields| fields.get(field))
+                            .cloned()
+                            .ok_or_else(|| TypeError { message: format!("structure '{}' has no field '{field}'", structure_name) })?,
+                        other => return Err(TypeError { message: format!("field assignment requires a structure before '{field}', got {}", other.name()) }),
+                    };
+                }
+                if !target_type.compatible(&value_type) {
+                    return Err(TypeError { message: format!(
+                        "field assignment expects {}, got {}", target_type.name(), value_type.name()
+                    ) });
+                }
+                Ok(value_type)
+            }
             Expr::StructInit { name, fields } => {
                 let expected_fields = self.structures.get(name).cloned()
                     .ok_or_else(|| TypeError { message: format!("unknown structure '{name}'") })?;
