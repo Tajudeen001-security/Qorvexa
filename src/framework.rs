@@ -921,13 +921,13 @@ mod parser_tests {
         let source = r#"application Api {
     use qx.server
     service database: DatabasePool
-    service cache: CacheClient
+    service cache: CacheClient depends database
     route GET "/health" => health
 }"#;
         let app = parse_application_source(source).unwrap();
         assert_eq!(app.services, vec![
             ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() },
-            ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: Vec::new() },
+            ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: vec!["database".into()] },
         ]);
         let mut registry = ServiceRegistry::new();
         registry.register("database", "DatabasePool", Value::Null).unwrap();
@@ -938,6 +938,38 @@ mod parser_tests {
         let mut wrong = ServiceRegistry::new();
         wrong.register("database", "CacheClient", Value::Null).unwrap();
         assert!(app.validate_services(&wrong).unwrap_err().0.contains("not expected type"));
+    }
+
+    #[test]
+    fn service_dependencies_are_validated_and_sorted_dependency_first() {
+        let mut app = sample();
+        app.services = vec![
+            ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: vec!["database".into()] },
+            ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() },
+            ServiceDefinition { name: "metrics".into(), type_name: "Metrics".into(), dependencies: Vec::new() },
+        ];
+        let order = app.service_start_order().unwrap();
+        assert_eq!(order.iter().map(|service| service.name.as_str()).collect::<Vec<_>>(),
+            vec!["database", "cache", "metrics"]);
+        assert!(app.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_missing_self_duplicate_and_cyclic_service_dependencies() {
+        let mut app = sample();
+        app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into(), dependencies: vec!["missing".into()] });
+        assert!(app.validate().unwrap_err().0.contains("undeclared service"));
+
+        app.services[0].dependencies = vec!["cache".into()];
+        assert!(app.validate().unwrap_err().0.contains("cannot depend on itself"));
+
+        app.services[0].dependencies = vec!["database".into(), "database".into()];
+        app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into(), dependencies: Vec::new() });
+        assert!(app.validate().unwrap_err().0.contains("more than once"));
+
+        app.services[0].dependencies = vec!["database".into()];
+        app.services[1].dependencies = vec!["cache".into()];
+        assert!(app.validate().unwrap_err().0.contains("cycle"));
     }
 
     #[test]
