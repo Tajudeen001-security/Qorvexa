@@ -148,6 +148,18 @@ impl Vm {
                     values.reverse();
                     stack.push(Value::List(Arc::new(values)));
                 }
+                Instruction::MakeStruct(name, field_names) => {
+                    if field_names.len() > self.max_operand_stack || field_names.len() > stack.len() {
+                        return Err(self.error(pc, "invalid structure construction operand count"));
+                    }
+                    let mut values = Vec::with_capacity(field_names.len());
+                    for _ in 0..field_names.len() {
+                        values.push(pop(&mut stack).map_err(|m| self.error(pc, &m))?);
+                    }
+                    values.reverse();
+                    let fields = field_names.iter().cloned().zip(values).collect();
+                    stack.push(Value::Struct { name: name.clone(), fields: Arc::new(fields) });
+                }
                 Instruction::Index => {
                     let index = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
                     let collection = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
@@ -161,6 +173,16 @@ impl Vm {
                         return Err(self.error(pc, &format!("list index {index} out of bounds for length {}", values.len())));
                     }
                     stack.push(values[index as usize].clone());
+                }
+                Instruction::GetField(name) => {
+                    let object = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
+                    let Value::Struct { name: structure_name, fields } = object else {
+                        return Err(self.error(pc, &format!("field access '{name}' requires a structure value")));
+                    };
+                    let value = fields.iter().find(|(field, _)| field == name)
+                        .map(|(_, value)| value.clone())
+                        .ok_or_else(|| self.error(pc, &format!("structure '{structure_name}' has no field '{name}'")))?;
+                    stack.push(value);
                 }
                 Instruction::Load(name) => stack.push(self.lookup(name).map_err(|m| self.error(pc, &m))?),
                 Instruction::Declare(name, mutable) => {
@@ -349,6 +371,7 @@ fn truthy(value: &Value) -> bool {
         Value::Decimal(v) => *v != 0.0,
         Value::String(v) => !v.is_empty(),
         Value::List(v) => !v.is_empty(),
+        Value::Struct { .. } => true,
     }
 }
 
