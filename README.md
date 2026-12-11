@@ -224,10 +224,16 @@ application JagXService {
 }
 ```
 
-Validate and inspect an application with:
+Validate and inspect an application declaration with:
 
 ```sh
 qorvexa app-check examples/framework_app.qvx
 ```
 
-The parser validates the application identifier, registered framework modules, supported route methods, route paths, handler names, and duplicate method/path pairs. This is a declaration parser and validator; route handlers are not yet executed, and no HTTP server is started by this command.
+Bind every declared route to a real top-level Qorvexa function in a separate source module:
+
+```sh
+qorvexa app-check examples/framework_app.qvx examples/framework_handlers.qvx
+```
+
+The two-file check parses the handler module with the core Qorvexa lexer/parser, rejects malformed modules and duplicate function declarations, and reports any route whose handler function is missing. This establishes a real source-level link between framework routes and language functions. Handler argument conventions, request/response values, execution, middleware, and the HTTP server runtime are not implemented yet; this command does not start a server.
