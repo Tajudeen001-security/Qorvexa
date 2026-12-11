@@ -489,6 +489,18 @@ mod tests {
     }
 
     #[test]
+    fn executes_nested_structure_construction_and_field_access() {
+        let source = "struct Profile { city: string } struct Student { name: string, profile: Profile, age: integer } let student = Student { age: 20, profile: Profile { city: \"Lagos\" }, name: \"Ada\" }; print(student.name); print(student.profile.city); print(student.age)";
+        assert_eq!(run_source(source).unwrap(), vec!["Ada", "Lagos", "20"]);
+        assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap());
+    }
+
+    #[test]
+    fn vm_rejects_structure_field_access_on_non_struct_values() {
+        assert!(run_source("let value = 1; print(value.name)").unwrap_err().contains("requires a structure value"));
+    }
+
+    #[test]
     fn executes_arithmetic_and_print() {
         assert_eq!(run_source("print(2 + 3 * 4)").unwrap(), vec!["14"]);
     }
