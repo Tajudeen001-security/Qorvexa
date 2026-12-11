@@ -39,6 +39,7 @@ Install the stable Rust toolchain, then run these commands from the repository r
 ```sh
 cargo test --all-targets
 cargo run -- --version
+cargo run -- targets
 cargo run -- lex examples/hello.qvx
 cargo run -- check examples/hello.qvx
 cargo run -- ir examples/hello.qvx
