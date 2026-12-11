@@ -66,6 +66,12 @@ struct BindingType {
 }
 
 fn parse_type(name: &str, context: &str) -> Result<Type, TypeError> {
+    if let Some(element_name) = name.strip_prefix("list<").and_then(|value| value.strip_suffix('>')) {
+        if element_name.is_empty() {
+            return Err(TypeError { message: format!("list type requires an element type {context}") });
+        }
+        return Ok(Type::List(Box::new(parse_type(element_name, context)?)));
+    }
     match name {
         "integer" => Ok(Type::Integer),
         "decimal" => Ok(Type::Decimal),
@@ -115,12 +121,7 @@ impl TypeChecker {
                 for annotation in parameter_types {
                     types.push(match annotation.as_deref() {
                         None => Type::Unknown,
-                        Some("integer") => Type::Integer,
-                        Some("decimal") => Type::Decimal,
-                        Some("string") => Type::String,
-                        Some("boolean") => Type::Boolean,
-                        Some("null") => Type::Null,
-                        Some(other) => return Err(TypeError { message: format!("unknown parameter type '{other}' in function '{name}'") }),
+                        Some(annotation) => parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
                     });
                 }
                 self.functions.insert(name.clone(), types);
@@ -189,12 +190,7 @@ impl TypeChecker {
                 for (index, parameter) in parameters.iter().enumerate() {
                     let ty = match parameter_types.get(index).and_then(|value| value.as_deref()) {
                         None => Type::Unknown,
-                        Some("integer") => Type::Integer,
-                        Some("decimal") => Type::Decimal,
-                        Some("string") => Type::String,
-                        Some("boolean") => Type::Boolean,
-                        Some("null") => Type::Null,
-                        Some(_) => Type::Unknown,
+                        Some(annotation) => parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
                     };
                     self.scopes.last_mut().unwrap().insert(parameter.clone(), BindingType {
                         ty,
