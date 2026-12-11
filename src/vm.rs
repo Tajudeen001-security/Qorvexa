@@ -694,4 +694,12 @@ mod tests {
     fn rejects_immutable_assignment() {
         assert!(run_source("let n = 1; n = 2").unwrap_err().contains("immutable variable"));
     }
+
+    #[test]
+    fn vm_mutates_nested_structure_fields_like_interpreter() {
+        let source = "struct Profile { city: string } struct Student { age: integer, profile: Profile } mut student = Student { age: 20, profile: Profile { city: \"Lagos\" } }; student.age = 21; student.profile.city = \"Abuja\"; print(student.age); print(student.profile.city)";
+        assert_eq!(run_source(source).unwrap(), vec!["21", "Abuja"]);
+        assert!(run_source("struct Student { age: integer } let student = Student { age: 20 }; student.age = 21").unwrap_err().contains("immutable variable"));
+    }
+
 }
