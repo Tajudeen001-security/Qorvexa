@@ -149,6 +149,14 @@ impl Vm {
                     stack.push(Value::List(Arc::new(values)));
                 }
                 Instruction::MakeStruct(name, field_names) => {
+                    if name.trim().is_empty() || field_names.iter().any(|field| field.trim().is_empty()) {
+                        return Err(self.error(pc, "structure and field names cannot be empty"));
+                    }
+                    for (index, field) in field_names.iter().enumerate() {
+                        if field_names[..index].contains(field) {
+                            return Err(self.error(pc, &format!("duplicate structure field '{field}'")));
+                        }
+                    }
                     if field_names.len() > self.max_operand_stack || field_names.len() > stack.len() {
                         return Err(self.error(pc, "invalid structure construction operand count"));
                     }
@@ -493,6 +501,18 @@ mod tests {
         let source = "struct Profile { city: string } struct Student { name: string, profile: Profile, age: integer } let student = Student { age: 20, profile: Profile { city: \"Lagos\" }, name: \"Ada\" }; print(student.name); print(student.profile.city); print(student.age)";
         assert_eq!(run_source(source).unwrap(), vec!["Ada", "Lagos", "20"]);
         assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap());
+    }
+
+    #[test]
+    fn vm_rejects_duplicate_fields_in_malformed_structure_ir() {
+        let code = [
+            Instruction::Int(1),
+            Instruction::Int(2),
+            Instruction::MakeStruct("Student".into(), vec!["age".into(), "age".into()]),
+            Instruction::Print,
+        ];
+        let error = Vm::new().run(&code).unwrap_err();
+        assert!(error.message.contains("duplicate structure field"));
     }
 
     #[test]
