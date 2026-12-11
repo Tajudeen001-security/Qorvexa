@@ -7,6 +7,9 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use crate::lexer::Lexer;
+use crate::parser::{Parser, Stmt};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameworkDomain {
     Frontend, Backend, Data, Networking, Identity, Realtime, Ai, Cloud, Testing,
@@ -87,7 +90,7 @@ impl ApplicationDefinition {
             if !route.path.starts_with('/') || route.path.starts_with("//") || route.path.contains('?') || route.path.contains('#') || route.path.chars().any(char::is_control) {
                 return Err(FrameworkError(format!("route path '{}' must be an absolute clean path", route.path)));
             }
-            if route.handler.trim().is_empty() { return Err(FrameworkError("route handler cannot be empty".into())); }
+            if !valid_identifier(&route.handler) { return Err(FrameworkError(format!("route handler '{}' must be a function identifier", route.handler))); }
             if !routes.insert((route.method, route.path.as_str())) {
                 return Err(FrameworkError(format!("duplicate route {} {}", route.method.as_str(), route.path)));
             }
@@ -235,5 +238,98 @@ mod parser_tests {
         assert!(parse_application_source("application Bad {\n use qx.server\n route TRACE \"/x\" => handler\n}").unwrap_err().0.contains("unsupported HTTP method"));
         let duplicate = "application Dup {\n use qx.server\n route GET \"/x\" => one\n route GET \"/x\" => two\n}";
         assert!(parse_application_source(duplicate).unwrap_err().0.contains("duplicate route"));
+    }
+}
+
+
+/// Parse a Qorvexa module and ensure every application route names a declared
+/// top-level function. This binds route metadata to real language declarations;
+/// it does not yet invoke handlers or start a network listener.
+pub fn validate_application_handlers(
+    app: &ApplicationDefinition,
+    handler_source: &str,
+) -> Result<(), FrameworkError> {
+    app.validate()?;
+    let tokens = Lexer::new(handler_source)
+        .scan_tokens()
+        .map_err(|error| FrameworkError(format!(
+            "handler module lexical error at {}:{}: {}",
+            error.line, error.column, error.message
+        )))?;
+    let statements = Parser::new(tokens)
+        .parse()
+        .map_err(|error| FrameworkError(format!(
+            "handler module syntax error at {}:{}: {}",
+            error.line, error.column, error.message
+        )))?;
+
+    let mut functions = HashSet::new();
+    for statement in &statements {
+        if let Stmt::Function { name, .. } = statement {
+            if !functions.insert(name.as_str()) {
+                return Err(FrameworkError(format!(
+                    "handler module declares function '{}' more than once",
+                    name
+                )));
+            }
+        }
+    }
+
+    for route in &app.routes {
+        if !functions.contains(route.handler.as_str()) {
+            return Err(FrameworkError(format!(
+                "route {} {} references missing function '{}'",
+                route.method.as_str(), route.path, route.handler
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod handler_binding_tests {
+    use super::*;
+
+    fn app() -> ApplicationDefinition {
+        ApplicationDefinition {
+            name: "JagXService".into(),
+            modules: vec!["qx.server".into()],
+            routes: vec![
+                RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
+                RouteDefinition { method: HttpMethod::Post, path: "/users".into(), handler: "create_user".into() },
+            ],
+        }
+    }
+
+    #[test]
+    fn binds_routes_to_declared_qorvexa_functions() {
+        let module = r#"
+            fn list_users() { return null }
+            fn create_user() { return null }
+        "#;
+        assert!(validate_application_handlers(&app(), module).is_ok());
+    }
+
+    #[test]
+    fn rejects_missing_or_duplicate_route_handler_functions() {
+        let missing = "fn list_users() { return null }";
+        assert!(validate_application_handlers(&app(), missing).unwrap_err().0.contains("missing function 'create_user'"));
+
+        let duplicate = r#"
+            fn list_users() {}
+            fn list_users() {}
+            fn create_user() {}
+        "#;
+        assert!(validate_application_handlers(&app(), duplicate).unwrap_err().0.contains("more than once"));
+    }
+
+    #[test]
+    fn rejects_invalid_handler_names_and_malformed_handler_modules() {
+        let mut invalid = app();
+        invalid.routes[0].handler = "list-users".into();
+        assert!(invalid.validate().unwrap_err().0.contains("function identifier"));
+
+        let malformed = "fn list_users( {";
+        assert!(validate_application_handlers(&app(), malformed).unwrap_err().0.contains("handler module"));
     }
 }
