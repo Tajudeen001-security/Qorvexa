@@ -161,8 +161,20 @@ fn run_playground_stdin() -> Result<(), String> {
         return Err("playground input limit exceeded".into());
     }
 
-    let source = String::from_utf8(source)
-        .map_err(|error| format!("playground source must be valid UTF-8: {error}"))?;
+    let source = match String::from_utf8(source) {
+        Ok(source) => source,
+        Err(_) => {
+            let result = playground::PlaygroundResult {
+                success: false,
+                phase: "input",
+                output: Vec::new(),
+                error: Some("playground source must be valid UTF-8".into()),
+                steps_used: 0,
+            };
+            println!("{}", result.to_json());
+            return Err("invalid UTF-8 playground source".into());
+        }
+    };
     let limits = interpreter::ExecutionLimits {
         max_steps: 50_000,
         max_call_depth: 32,
