@@ -191,3 +191,13 @@ The UI compiler exposes `ui-css` and `ui-css-dark` CLI commands. They validate t
 The frontend architecture is now explicitly platform-neutral. `src/qx_ui.rs` defines Qorvexa widgets, layout modes, typed values and bindings, and semantic event bindings. The initial `ui-tree` command lowers the current component AST into this representation. This model is the intended source of truth for all frontend targets.
 
 HTML and CSS generation are optional experimental adapters, not language primitives and not required runtime dependencies. A future browser backend may choose a browser-specific output strategy; Android and iOS backends must map the Qorvexa UI model to actual native platform views and event/lifecycle APIs. Native backends, browser runtime, full layout engine, accessibility adapters, animation engine, and target packaging are not implemented yet. No native or browser target should be marked supported until those paths are built and tested independently.
+
+## Qorvexa Framework architecture (experimental)
+
+Qorvexa is intended to ship with a first-party full-stack framework as part of the language ecosystem. Framework APIs and contracts are Qorvexa-owned; browser, operating-system, database, network, and cloud SDKs may be integrated as host capabilities but do not define the developer-facing framework model.
+
+The initial framework core (`src/framework.rs`) defines platform-neutral module domains and application route contracts. The module catalog includes `qx.ui`, `qx.navigation`, `qx.state`, `qx.server`, `qx.api`, `qx.data`, `qx.net`, `qx.identity`, `qx.realtime`, `qx.ai`, `qx.cloud`, and `qx.test`. Application validation rejects invalid names, unknown or duplicate modules, malformed route paths, duplicate method/path pairs, and empty route handlers.
+
+This stage is a framework architecture foundation only. It does not yet parse framework application declarations from `.qvx`, execute server routes, provide a production dependency container, connect databases, implement authentication providers, or render native/browser interfaces. Such capabilities must be implemented and tested before being described as supported.
+
+CLI inspection command: `qorvexa framework`.
