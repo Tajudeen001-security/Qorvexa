@@ -27,6 +27,7 @@ use type_checker::TypeChecker;
 use vm::Vm;
 use std::env;
 use std::fs;
+use std::io::{self, Read};
 use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -41,6 +42,7 @@ fn usage(program: &str) {
     eprintln!("  {program} vm <source.qvx>    Execute lowered IR in the bytecode VM");
     eprintln!("  {program} run <source.qvx>   Execute supported language subset");
     eprintln!("  {program} playground-run <source.qvx> Run through the real language pipeline and emit JSON");
+    eprintln!("  {program} playground-stdin       Read one bounded UTF-8 program from stdin and emit JSON");
     eprintln!("  {program} security <file>    Scan source/config for common security risks");
     eprintln!("  {program} security-json <file> Emit machine-readable JSON security findings");
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
@@ -137,8 +139,45 @@ mod json_tests {
     }
 }
 
+fn run_playground_stdin() -> Result<(), String> {
+    let mut source = Vec::new();
+    io::stdin()
+        .take((playground::MAX_PLAYGROUND_SOURCE_BYTES + 1) as u64)
+        .read_to_end(&mut source)
+        .map_err(|error| format!("cannot read playground source from stdin: {error}"))?;
+
+    if source.len() > playground::MAX_PLAYGROUND_SOURCE_BYTES {
+        let result = playground::PlaygroundResult {
+            success: false,
+            phase: "input",
+            output: Vec::new(),
+            error: Some(format!(
+                "source exceeds the {} byte playground limit",
+                playground::MAX_PLAYGROUND_SOURCE_BYTES
+            )),
+            steps_used: 0,
+        };
+        println!("{}", result.to_json());
+        return Err("playground input limit exceeded".into());
+    }
+
+    let source = String::from_utf8(source)
+        .map_err(|error| format!("playground source must be valid UTF-8: {error}"))?;
+    let limits = interpreter::ExecutionLimits {
+        max_steps: 50_000,
+        max_call_depth: 32,
+        max_output_bytes: 64 * 1024,
+    };
+    let result = playground::run_source(&source, limits);
+    println!("{}", result.to_json());
+    if result.success { Ok(()) } else { Err("playground execution failed; see JSON diagnostic on stdout".into()) }
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 2 && args[1] == "playground-stdin" {
+        return run_playground_stdin();
+    }
 
     if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") {
         println!("Qorvexa {VERSION}");
