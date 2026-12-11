@@ -169,7 +169,7 @@ pub fn execute_application_request(
     for middleware in &app.middleware {
         let result = interpreter.call_function(middleware, vec![request_value.clone()])
             .map_err(|error| FrameworkError(format!("middleware '{middleware}': {}", error.message)))?;
-        if !matches!(result, Value::Null) {
+        if !matches!(&result, Value::Null) {
             return response_from_handler_value(result)
                 .map_err(|error| FrameworkError(format!("middleware '{middleware}' returned an invalid response: {error}")));
         }
