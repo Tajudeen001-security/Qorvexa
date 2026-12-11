@@ -209,3 +209,25 @@ qorvexa ui-library
 ```
 
 These are early framework contracts and module boundaries, not a claim that all listed services, native renderers, or deployment backends are already operational. The next stages are to connect these contracts to Qorvexa source syntax, implement the runtime services, and build verified browser, Android, iOS, desktop, and server targets. Existing platform SDKs may be used as host integration layers, but they do not define Qorvexa's language or framework APIs.
+
+## Framework application declarations (experimental)
+
+The framework can now parse a small first-party application declaration format:
+
+```qvx
+application JagXService {
+    use qx.server
+    use qx.api
+    use qx.data
+    route GET "/users" => list_users
+    route POST "/users" => create_user
+}
+```
+
+Validate and inspect an application with:
+
+```sh
+qorvexa app-check examples/framework_app.qvx
+```
+
+The parser validates the application identifier, registered framework modules, supported route methods, route paths, handler names, and duplicate method/path pairs. This is a declaration parser and validator; route handlers are not yet executed, and no HTTP server is started by this command.
