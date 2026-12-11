@@ -392,6 +392,15 @@ impl ApplicationDefinition {
         }
     }
 
+    /// Ensure every declared dependency is registered with its declared type.
+    pub fn validate_services(&self, registry: &ServiceRegistry) -> Result<(), FrameworkError> {
+        self.validate()?;
+        for service in &self.services {
+            registry.get(&service.name, &service.type_name)?;
+        }
+        Ok(())
+    }
+
     /// Validate the application boundary before a backend builds or launches it.
     pub fn validate(&self) -> Result<(), FrameworkError> {
         if !valid_identifier(&self.name) {
@@ -401,6 +410,12 @@ impl ApplicationDefinition {
         for name in &self.modules {
             if !modules.insert(name) { return Err(FrameworkError(format!("module '{name}' is included more than once"))); }
             if find_module(name).is_none() { return Err(FrameworkError(format!("unknown Qorvexa framework module '{name}'"))); }
+        }
+        let mut services = HashSet::new();
+        for service in &self.services {
+            if !valid_identifier(&service.name) { return Err(FrameworkError(format!("service name '{}' must be an identifier", service.name))); }
+            if !valid_identifier(&service.type_name) { return Err(FrameworkError(format!("service type '{}' must be an identifier", service.type_name))); }
+            if !services.insert(service.name.as_str()) { return Err(FrameworkError(format!("service '{}' is declared more than once", service.name))); }
         }
         let mut middleware = HashSet::new();
         for name in &self.middleware {
@@ -531,6 +546,16 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
             app.modules.push(module.to_string());
             continue;
         }
+        if let Some(service) = line.strip_prefix("service ") {
+            let (name, type_name) = service.split_once(':')
+                .ok_or_else(|| FrameworkError(format!("line {line_no}: service requires 'name: Type'")))?;
+            let definition = ServiceDefinition { name: name.trim().to_string(), type_name: type_name.trim().to_string() };
+            if !valid_identifier(&definition.name) || !valid_identifier(&definition.type_name) {
+                return Err(FrameworkError(format!("line {line_no}: service name and type must be identifiers")));
+            }
+            app.services.push(definition);
+            continue;
+        }
         if let Some(middleware) = line.strip_prefix("middleware ") {
             let middleware = middleware.trim();
             if !valid_identifier(middleware) {
@@ -568,6 +593,8 @@ pub fn describe_application(app: &ApplicationDefinition) -> String {
     let mut output = format!("Application {}\n", app.name);
     output.push_str("Framework modules:\n");
     for module in &app.modules { output.push_str(&format!("  - {module}\n")); }
+    output.push_str("Services (explicit registrations required):\n");
+    for service in &app.services { output.push_str(&format!("  - {}: {}\n", service.name, service.type_name)); }
     output.push_str("Middleware (execution order):\n");
     for middleware in &app.middleware { output.push_str(&format!("  - {middleware}\n")); }
     output.push_str("Routes:\n");
@@ -588,6 +615,38 @@ mod parser_tests {
         assert_eq!(app.routes.len(), 2);
         assert_eq!(app.routes[0].method, HttpMethod::Get);
         assert!(describe_application(&app).contains("GET /users => list_users"));
+    }
+
+    #[test]
+    fn parses_service_declarations_and_validates_registry_bindings() {
+        let source = r#"application Api {
+    use qx.server
+    service database: DatabasePool
+    service cache: CacheClient
+    route GET "/health" => health
+}"#;
+        let app = parse_application_source(source).unwrap();
+        assert_eq!(app.services, vec![
+            ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into() },
+            ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into() },
+        ]);
+        let mut registry = ServiceRegistry::new();
+        registry.register("database", "DatabasePool", Value::Null).unwrap();
+        registry.register("cache", "CacheClient", Value::Null).unwrap();
+        assert!(app.validate_services(&registry).is_ok());
+        let empty = ServiceRegistry::new();
+        assert!(app.validate_services(&empty).unwrap_err().0.contains("not registered"));
+        let mut wrong = ServiceRegistry::new();
+        wrong.register("database", "CacheClient", Value::Null).unwrap();
+        assert!(app.validate_services(&wrong).unwrap_err().0.contains("not expected type"));
+    }
+
+    #[test]
+    fn rejects_duplicate_and_malformed_service_declarations() {
+        let duplicate = "application Api {\n service db: DatabasePool\n service db: CacheClient\n}";
+        assert!(parse_application_source(duplicate).unwrap_err().0.contains("more than once"));
+        assert!(parse_application_source("application Api {\n service db DatabasePool\n}").unwrap_err().0.contains("requires"));
+        assert!(parse_application_source("application Api {\n service bad-name: DatabasePool\n}").unwrap_err().0.contains("identifiers"));
     }
 
     #[test]
