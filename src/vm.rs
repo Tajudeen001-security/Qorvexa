@@ -702,4 +702,15 @@ mod tests {
         assert!(run_source("struct Student { age: integer } let student = Student { age: 20 }; student.age = 21").unwrap_err().contains("immutable variable"));
     }
 
+
+    #[test]
+    fn vm_matches_interpreter_for_enum_match_and_wildcard() {
+        let programs = [
+            "enum State { Offline, Connecting, Online } let current = State.Online; match current { State.Offline => print(\"offline\"), State.Connecting => print(\"connecting\"), State.Online => print(\"online\") }",
+            "enum State { Offline, Online } match State.Offline { State.Online => print(1), _ => print(0) }",
+        ];
+        for source in programs {
+            assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap(), "enum VM mismatch: {source}");
+        }
+    }
 }
