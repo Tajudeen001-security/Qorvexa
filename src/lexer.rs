@@ -1,7 +1,8 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     Identifier(String), Integer(String), Decimal(String), StringLiteral(String),
-    Fn, Struct, Enum, Match, Let, Mut, Return, If, Else, While, True, False, Null, Print,\n    Component, State, On, Click, Input, Change, Submit, Button, Text,
+    Fn, Struct, Enum, Match, Let, Mut, Return, If, Else, While, True, False, Null, Print,
+    Component, State, On, Click, Input, Change, Submit, Button, Text,
     LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Dot, Arrow, FatArrow,
     Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
     Greater, GreaterEqual, Eof,
@@ -109,7 +110,11 @@ impl Lexer {
             "fn" => TokenKind::Fn, "struct" => TokenKind::Struct, "enum" => TokenKind::Enum, "match" => TokenKind::Match, "let" => TokenKind::Let, "mut" => TokenKind::Mut,
             "return" => TokenKind::Return, "if" => TokenKind::If, "else" => TokenKind::Else,
             "while" => TokenKind::While, "true" => TokenKind::True, "false" => TokenKind::False,
-            "null" => TokenKind::Null, "print" => TokenKind::Print,\n            "component" => TokenKind::Component, "state" => TokenKind::State, "on" => TokenKind::On,\n            "click" => TokenKind::Click, "input" => TokenKind::Input, "change" => TokenKind::Change,\n            "submit" => TokenKind::Submit, "button" => TokenKind::Button, "text" => TokenKind::Text,\n            _ => TokenKind::Identifier(text),
+            "null" => TokenKind::Null, "print" => TokenKind::Print,
+            "component" => TokenKind::Component, "state" => TokenKind::State, "on" => TokenKind::On,
+            "click" => TokenKind::Click, "input" => TokenKind::Input, "change" => TokenKind::Change,
+            "submit" => TokenKind::Submit, "button" => TokenKind::Button, "text" => TokenKind::Text,
+            _ => TokenKind::Identifier(text),
         };
         self.token(kind)
     }
