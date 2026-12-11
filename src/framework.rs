@@ -799,7 +799,14 @@ pub fn describe_application(app: &ApplicationDefinition) -> String {
     output.push_str("Framework modules:\n");
     for module in &app.modules { output.push_str(&format!("  - {module}\n")); }
     output.push_str("Services (explicit registrations required):\n");
-    for service in &app.services { output.push_str(&format!("  - {}: {}\n", service.name, service.type_name)); }
+    for service in &app.services {
+        let dependencies = if service.dependencies.is_empty() {
+            String::new()
+        } else {
+            format!(" depends {}", service.dependencies.join(", "))
+        };
+        output.push_str(&format!("  - {}: {}{}\n", service.name, service.type_name, dependencies));
+    }
     output.push_str("Middleware (execution order):\n");
     for middleware in &app.middleware { output.push_str(&format!("  - {middleware}\n")); }
     output.push_str("Routes:\n");
