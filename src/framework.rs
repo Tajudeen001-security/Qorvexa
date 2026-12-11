@@ -184,15 +184,27 @@ impl ServiceLifecycle for ConfiguredLifecycleAdapter<'_> {
         self.lifecycle.stop(service, value)
     }
 }
-/// A started application service scope. Services are started in declaration
-/// order and released in reverse order. Call shutdown explicitly; this API is
-/// synchronous and does not imply an async runtime or automatic Drop cleanup.
+/// Observable lifecycle state for a Qorvexa application runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeState {
+    Created,
+    Starting,
+    Running,
+    Stopping,
+    Stopped,
+    Failed,
+}
+
+/// A started application service scope. Services are started in dependency
+/// order and released in reverse order. Shutdown is explicit and idempotent.
 #[derive(Debug)]
 pub struct ApplicationRuntime {
     application: String,
     services: ServiceRegistry,
     started: Vec<ServiceDefinition>,
     configured_snapshot: Option<ResolvedConfig>,
+    state: RuntimeState,
+    terminal_errors: Vec<String>,
 }
 
 impl ApplicationRuntime {
@@ -237,6 +249,8 @@ impl ApplicationRuntime {
             services: ServiceRegistry::new(),
             started: Vec::new(),
             configured_snapshot: None,
+            state: RuntimeState::Starting,
+            terminal_errors: Vec::new(),
         };
 
         let startup_order = app.service_start_order()?;
@@ -245,6 +259,8 @@ impl ApplicationRuntime {
                 Ok(value) => value,
                 Err(error) => {
                     let rollback_errors = runtime.release_started(lifecycle);
+                    runtime.state = RuntimeState::Failed;
+                    runtime.terminal_errors = rollback_errors.clone();
                     if rollback_errors.is_empty() {
                         return Err(FrameworkError(format!(
                             "application '{}' failed to start service '{}': {}",
@@ -265,6 +281,8 @@ impl ApplicationRuntime {
             ) {
                 let stop_error = lifecycle.stop(definition, value).err().map(|e| e.to_string());
                 let rollback_errors = runtime.release_started(lifecycle);
+                runtime.state = RuntimeState::Failed;
+                runtime.terminal_errors = rollback_errors.clone();
                 let mut details = Vec::new();
                 if let Some(error) = stop_error { details.push(error); }
                 details.extend(rollback_errors);
@@ -278,11 +296,13 @@ impl ApplicationRuntime {
             runtime.started.push(definition.clone());
         }
 
+        runtime.state = RuntimeState::Running;
         Ok(runtime)
     }
 
     pub fn application(&self) -> &str { &self.application }
     pub fn services(&self) -> &ServiceRegistry { &self.services }
+    pub fn state(&self) -> RuntimeState { self.state }
 
     /// Inspect every started service without mutating runtime state.
     /// Probes are ordered by actual startup order; all probes run even if one fails.
@@ -315,20 +335,40 @@ impl ApplicationRuntime {
     }
 
     /// Shut down a runtime started with configuration-aware lifecycle callbacks.
-    pub fn shutdown_configured(self, lifecycle: &mut dyn ConfiguredServiceLifecycle) -> Result<(), FrameworkError> {
+    pub fn shutdown_configured(&mut self, lifecycle: &mut dyn ConfiguredServiceLifecycle) -> Result<(), FrameworkError> {
         let config = self.configured_snapshot.clone()
             .ok_or_else(|| FrameworkError("application runtime was not started with configuration".into()))?;
         let mut adapter = ConfiguredLifecycleAdapter { lifecycle, config: &config };
         self.shutdown(&mut adapter)
     }
 
-    /// Stop all started services in reverse declaration order. Every stop is
-    /// attempted even when an earlier stop fails; all failures are returned.
-    pub fn shutdown(mut self, lifecycle: &mut dyn ServiceLifecycle) -> Result<(), FrameworkError> {
+    /// Stop all started services in reverse order. Repeated calls are safe:
+    /// stopped runtimes return success, while failed shutdowns return the
+    /// original collected errors without attempting to stop resources twice.
+    pub fn shutdown(&mut self, lifecycle: &mut dyn ServiceLifecycle) -> Result<(), FrameworkError> {
+        match self.state {
+            RuntimeState::Stopped => return Ok(()),
+            RuntimeState::Failed => {
+                return Err(FrameworkError(format!(
+                    "application '{}' runtime failed: {}",
+                    self.application, self.terminal_errors.join("; ")
+                )));
+            }
+            RuntimeState::Running => {}
+            state => return Err(FrameworkError(format!(
+                "application '{}' cannot shut down from state {:?}",
+                self.application, state
+            ))),
+        }
+
+        self.state = RuntimeState::Stopping;
         let errors = self.release_started(lifecycle);
+        self.terminal_errors = errors.clone();
         if errors.is_empty() {
+            self.state = RuntimeState::Stopped;
             Ok(())
         } else {
+            self.state = RuntimeState::Failed;
             Err(FrameworkError(format!(
                 "application '{}' shutdown had errors: {}",
                 self.application, errors.join("; ")
@@ -1161,7 +1201,7 @@ mod lifecycle_tests {
     fn application_services_start_in_dependency_order_and_stop_in_reverse() {
         let app = app_with_services();
         let mut lifecycle = RecordingLifecycle::default();
-        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        let mut runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
         assert_eq!(runtime.application(), "LifecycleApp");
         assert_eq!(runtime.services().get("database", "DatabasePool").unwrap(),
             &Value::String("database-ready".into()));
@@ -1196,7 +1236,7 @@ mod lifecycle_tests {
             fail_stop: Some("cache".into()),
             ..RecordingLifecycle::default()
         };
-        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        let mut runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
         let error = runtime.shutdown(&mut lifecycle).unwrap_err();
         assert!(error.0.contains("service 'cache'"));
         assert_eq!(lifecycle.events, vec![
@@ -1691,7 +1731,7 @@ mod runtime_health_tests {
         };
         app.validate().unwrap();
         let mut lifecycle = Lifecycle;
-        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        let mut runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
         let mut probe = Probe { failing: HashSet::from(["cache".to_string()]), visited: Vec::new() };
         let report = runtime.health_report(&mut probe);
         assert_eq!(probe.visited, vec!["database", "cache"]);
