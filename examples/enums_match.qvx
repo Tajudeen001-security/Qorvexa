@@ -1,0 +1,15 @@
+enum ConnectionState {
+    Offline,
+    Connecting,
+    Online,
+    Failed
+}
+
+let state = ConnectionState.Online
+
+match state {
+    ConnectionState.Offline => print("Connection is offline"),
+    ConnectionState.Connecting => print("Connection is being established"),
+    ConnectionState.Online => print("Connection is online"),
+    ConnectionState.Failed => print("Connection failed")
+}
