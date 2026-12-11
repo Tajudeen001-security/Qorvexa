@@ -270,3 +270,18 @@ application JagXService {
 ```
 
 The parser validates service identifiers and rejects duplicate names. Runtime code registers the actual values through `ServiceRegistry`; call `app.validate_services(&registry)` to verify that every declared service exists and its registered type tag matches. Missing or mismatched dependencies fail validation. Declarations do not construct services, open connections, manage asynchronous startup/shutdown, or inject values into `.qvx` handlers yet. The example declarations are contracts, not live database/cache connections.
+
+
+### Accessing registered services from handlers
+
+Host integrations can pass a populated `ServiceRegistry` to `execute_application_request_with_services`. The framework validates every declared service before invoking middleware or a route, then exposes the registered values under the request context:
+
+```qvx
+fn health_check(request) {
+    return request.context.services.database
+}
+```
+
+The handler can access a service using `request.context.services.<name>`. The service's declared type tag is checked against the host registration before execution. Values are passed as Qorvexa runtime values; the framework does not create network connections or infer constructors from type names.
+
+The original `execute_application_request` remains available for applications with no declared services. If an application declares services, use the `_with_services` entry point and register them first. The CLI's simple `app-exec` command does not yet offer host-service configuration, so the main [framework app example](examples/framework_app.qvx) remains service-free and runnable through that command. See [framework_services.qvx](examples/framework_services.qvx) for the declaration-only example.
