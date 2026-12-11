@@ -208,7 +208,7 @@ qorvexa framework
 qorvexa ui-library
 ```
 
-The runtime now includes an initial `ServiceRegistry` API for application-lifetime dependencies. Host/runtime code can register a named service with an explicit Qorvexa type tag, retrieve it only when the expected type matches, and detect missing or duplicate registrations. A duplicate registration never replaces the original value. This is currently a Rust runtime API; application-file service declarations, automatic construction, lifecycle hooks, and injection into `.qvx` handlers are not implemented yet. These are early framework contracts and module boundaries, not a claim that all listed services, native renderers, or deployment backends are already operational. The next stages are to connect these contracts to Qorvexa source syntax, implement the runtime services, and build verified browser, Android, iOS, desktop, and server targets. Existing platform SDKs may be used as host integration layers, but they do not define Qorvexa's language or framework APIs.
+The runtime now includes an initial `ServiceRegistry` API for application-lifetime dependencies. Host/runtime code can register a named service with an explicit Qorvexa type tag, retrieve it only when the expected type matches, and detect missing or duplicate registrations. A duplicate registration never replaces the original value. This is currently a Rust runtime API; application-file declarations do not themselves construct services. Host lifecycle callbacks can construct and release registered service values through `ApplicationRuntime`. These are early framework contracts and module boundaries, not a claim that all listed services, native renderers, or deployment backends are already operational. The next stages are to connect these contracts to Qorvexa source syntax, implement the runtime services, and build verified browser, Android, iOS, desktop, and server targets. Existing platform SDKs may be used as host integration layers, but they do not define Qorvexa's language or framework APIs.
 
 ## Framework application declarations (experimental)
 
@@ -283,5 +283,23 @@ fn health_check(request) {
 ```
 
 The handler can access a service using `request.context.services.<name>`. The service's declared type tag is checked against the host registration before execution. Values are passed as Qorvexa runtime values; the framework does not create network connections or infer constructors from type names.
+
+
+### Application startup and graceful shutdown
+
+The host runtime can manage declared service lifetimes through a synchronous lifecycle adapter:
+
+```rust
+let mut runtime = ApplicationRuntime::start(&app, &mut host_services)?;
+
+// Serve requests using runtime.services() and
+// execute_application_request_with_services(...).
+
+runtime.shutdown(&mut host_services)?;
+```
+
+Implement `ServiceLifecycle` in the host. Its `start` callback receives each `ServiceDefinition` in declaration order and returns the corresponding Qorvexa `Value`; its `stop` callback receives that service and value during cleanup. Startup stops at the first failure and rolls back already-started services in reverse order. Explicit shutdown also proceeds in reverse order, attempts every cleanup even if one stop fails, and reports collected errors. The runtime exposes the populated `ServiceRegistry` for request injection.
+
+This is a synchronous, in-process lifecycle contract. The host remains responsible for real resource construction, configuration, network clients, and calling `shutdown` during its own termination path. There is no async lifecycle executor, automatic process signal handling, or implicit cleanup on `Drop` yet.
 
 The original `execute_application_request` remains available for applications with no declared services. If an application declares services, use the `_with_services` entry point and register them first. The CLI's simple `app-exec` command does not yet offer host-service configuration, so the main [framework app example](examples/framework_app.qvx) remains service-free and runnable through that command. See [framework_services.qvx](examples/framework_services.qvx) for the declaration-only example.
