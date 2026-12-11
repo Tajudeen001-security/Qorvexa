@@ -213,3 +213,27 @@ pub fn describe_application(app: &ApplicationDefinition) -> String {
     for route in &app.routes { output.push_str(&format!("  - {} {} => {}\\n", route.method.as_str(), route.path, route.handler)); }
     output
 }
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+
+    #[test]
+    fn parses_qorvexa_application_modules_and_routes() {
+        let source = "application JagXService {\n    use qx.server\n    use qx.api\n    route GET \"/users\" => list_users\n    route POST \"/users\" => create_user\n}";
+        let app = parse_application_source(source).unwrap();
+        assert_eq!(app.name, "JagXService");
+        assert_eq!(app.modules, vec!["qx.server", "qx.api"]);
+        assert_eq!(app.routes.len(), 2);
+        assert_eq!(app.routes[0].method, HttpMethod::Get);
+        assert!(describe_application(&app).contains("GET /users => list_users"));
+    }
+
+    #[test]
+    fn rejects_invalid_application_syntax_and_duplicate_routes() {
+        assert!(parse_application_source("application Broken {\n use qx.server").unwrap_err().0.contains("closing"));
+        assert!(parse_application_source("application Bad {\n use qx.server\n route TRACE \"/x\" => handler\n}").unwrap_err().0.contains("unsupported HTTP method"));
+        let duplicate = "application Dup {\n use qx.server\n route GET \"/x\" => one\n route GET \"/x\" => two\n}";
+        assert!(parse_application_source(duplicate).unwrap_err().0.contains("duplicate route"));
+    }
+}
