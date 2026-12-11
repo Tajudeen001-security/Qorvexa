@@ -140,6 +140,15 @@ impl TypeChecker {
 
     fn check_statement(&mut self, statement: &Stmt) -> Result<(), TypeError> {
         match statement {
+            Stmt::Struct { name, fields } => {
+                let mut seen = std::collections::HashSet::new();
+                for (field, annotation) in fields {
+                    if !seen.insert(field) {
+                        return Err(TypeError { message: format!("field '{field}' is declared more than once in structure '{name}'") });
+                    }
+                    parse_type(annotation, &format!("as field '{field}' of structure '{name}'"))?;
+                }
+            }
             Stmt::Let { name, mutable, type_annotation, initializer } => {
                 let inferred = self.infer(initializer)?;
                 let ty = if let Some(annotation) = type_annotation {
