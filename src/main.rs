@@ -7,6 +7,7 @@ mod security;
 mod type_checker;
 mod target;
 mod ui;
+mod style;
 mod vm;
 
 use checker::Checker;
