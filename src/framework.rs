@@ -7,8 +7,10 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use crate::interpreter::{Interpreter, Value};
 use crate::lexer::Lexer;
 use crate::parser::{Parser, Stmt};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameworkDomain {
@@ -122,6 +124,89 @@ impl HttpResponse {
             validate_header(name, value)?;
         }
         Ok(())
+    }
+}
+
+/// Execute the selected route using the Qorvexa interpreter.
+///
+/// Handler contract:
+/// - exactly one argument: a QxRequest structure with method, path, headers, body
+/// - return either a string (HTTP 200 text/plain) or QxResponse { status, body, headers? }
+/// - headers, when present, are a list of QxHeader { name, value } structures
+///
+/// This is an in-process bridge; it does not open a socket or parse wire-level HTTP.
+pub fn execute_application_request(
+    app: &ApplicationDefinition,
+    handler_source: &str,
+    request: &HttpRequest,
+) -> Result<HttpResponse, FrameworkError> {
+    app.validate()?;
+    request.validate()?;
+    let route = app.resolve_route(request.method, &request.path)
+        .map_err(|error| FrameworkError(error.to_string()))?;
+
+    let mut interpreter = Interpreter::new();
+    interpreter.load_function_module(handler_source)
+        .map_err(|error| FrameworkError(format!("handler module: {}", error.message)))?;
+
+    let header_values = request.headers.iter().map(|(name, value)| Value::Struct {
+        name: "QxHeader".into(),
+        fields: Arc::new(vec![
+            ("name".into(), Value::String(name.clone())),
+            ("value".into(), Value::String(value.clone())),
+        ]),
+    }).collect::<Vec<_>>();
+    let request_value = Value::Struct {
+        name: "QxRequest".into(),
+        fields: Arc::new(vec![
+            ("method".into(), Value::String(request.method.as_str().into())),
+            ("path".into(), Value::String(request.path.clone())),
+            ("headers".into(), Value::List(Arc::new(header_values))),
+            ("body".into(), Value::String(request.body.clone())),
+        ]),
+    };
+
+    let result = interpreter.call_function(&route.handler, vec![request_value])
+        .map_err(|error| FrameworkError(format!("handler '{}': {}", route.handler, error.message)))?;
+
+    match result {
+        Value::String(body) => HttpResponse::new(200, body)?
+            .with_header("Content-Type", "text/plain; charset=utf-8"),
+        Value::Struct { name, fields } if name == "QxResponse" => {
+            let status = fields.iter().find(|(key, _)| key == "status").map(|(_, value)| value);
+            let body = fields.iter().find(|(key, _)| key == "body").map(|(_, value)| value);
+            let status = match status {
+                Some(Value::Integer(value)) if (100..=599).contains(value) => *value as u16,
+                Some(Value::Integer(value)) => return Err(FrameworkError(format!("QxResponse status {value} is outside 100..599"))),
+                _ => return Err(FrameworkError("QxResponse requires an integer 'status' field".into())),
+            };
+            let body = match body {
+                Some(Value::String(value)) => value.clone(),
+                _ => return Err(FrameworkError("QxResponse requires a string 'body' field".into())),
+            };
+            let mut response = HttpResponse::new(status, body)?;
+            if let Some((_, Value::List(headers))) = fields.iter().find(|(key, _)| key == "headers") {
+                for header in headers.iter() {
+                    let Value::Struct { name: header_type, fields } = header else {
+                        return Err(FrameworkError("QxResponse headers must contain QxHeader values".into()));
+                    };
+                    if header_type != "QxHeader" {
+                        return Err(FrameworkError("QxResponse headers must contain QxHeader values".into()));
+                    }
+                    let header_name = fields.iter().find(|(key, _)| key == "name").map(|(_, value)| value);
+                    let header_value = fields.iter().find(|(key, _)| key == "value").map(|(_, value)| value);
+                    let (Some(Value::String(header_name)), Some(Value::String(header_value))) = (header_name, header_value) else {
+                        return Err(FrameworkError("QxHeader requires string 'name' and 'value' fields".into()));
+                    };
+                    response = response.with_header(header_name.clone(), header_value.clone())?;
+                }
+            } else if fields.iter().any(|(key, _)| key == "headers") {
+                return Err(FrameworkError("QxResponse 'headers' must be a list".into()));
+            }
+            response.validate()?;
+            Ok(response)
+        }
+        _ => Err(FrameworkError("route handler must return a string or QxResponse structure".into())),
     }
 }
 
@@ -468,6 +553,46 @@ mod http_contract_tests {
                 RouteDefinition { method: HttpMethod::Post, path: "/users".into(), handler: "create_user".into() },
             ],
         }
+    }
+
+    #[test]
+    fn executes_route_handlers_and_converts_qorvexa_request_response_values() {
+        let source = r#"
+            struct QxHeader { name: string, value: string }
+            struct QxResponse { status: integer, body: string, headers: list<QxHeader> }
+            fn list_users(request) {
+                return QxResponse {
+                    status: 200,
+                    body: "users at " + request.path,
+                    headers: [QxHeader { name: "Content-Type", value: "text/plain" }]
+                }
+            }
+        "#;
+        let mut request = HttpRequest::new(HttpMethod::Get, "/users");
+        request.headers.push(("X-Client".into(), "JagX".into()));
+        let response = execute_application_request(&app(), source, &request).unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "users at /users");
+        assert_eq!(response.headers, vec![("Content-Type".into(), "text/plain".into())]);
+    }
+
+    #[test]
+    fn route_handler_string_return_uses_plain_text_default() {
+        let source = r#"fn list_users(request) { return "ok" }"#;
+        let request = HttpRequest::new(HttpMethod::Get, "/users");
+        let response = execute_application_request(&app(), source, &request).unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "ok");
+        assert_eq!(response.headers[0].0, "Content-Type");
+    }
+
+    #[test]
+    fn rejects_invalid_handler_response_values_and_unmatched_routes() {
+        let request = HttpRequest::new(HttpMethod::Get, "/users");
+        let invalid = r#"fn list_users(request) { return 42 }"#;
+        assert!(execute_application_request(&app(), invalid, &request).unwrap_err().0.contains("must return"));
+        let missing = HttpRequest::new(HttpMethod::Get, "/missing");
+        assert!(execute_application_request(&app(), "fn list_users(request) { return null }", &missing).unwrap_err().0.contains("no route"));
     }
 
     #[test]
