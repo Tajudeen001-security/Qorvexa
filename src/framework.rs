@@ -250,10 +250,9 @@ pub fn execute_application_request_with_services(
     }).collect::<Vec<_>>();
     let request_context = RequestContext::new(app.name.clone());
     let service_values = app.services.iter().map(|service| {
-        let value = services.get(&service.name, &service.type_name)
-            .expect("application services were validated before request execution").clone();
-        (service.name.clone(), value)
-    }).collect::<Vec<_>>();
+        let value = services.get(&service.name, &service.type_name)?.clone();
+        Ok((service.name.clone(), value))
+    }).collect::<Result<Vec<_>, FrameworkError>>()?;
     let services_value = Value::Struct {
         name: "QxServices".into(),
         fields: Arc::new(service_values),
