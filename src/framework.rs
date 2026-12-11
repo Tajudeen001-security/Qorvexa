@@ -1212,11 +1212,13 @@ mod parser_tests {
         let mut shared = ConfigInput::new();
         shared.set("server.port", ConfigValue::Integer(9090)).unwrap();
         shared.set("database.url", ConfigValue::Secret("external-secret".into())).unwrap();
+        let development_defaults = app.resolve_config(ConfigProfile::Development, &ConfigInput::new(), &ConfigInput::new()).unwrap();
+        assert_eq!(development_defaults.get_integer("server.port").unwrap(), 3000);
+        let production_defaults = app.resolve_config(ConfigProfile::Production, &ConfigInput::new(), &ConfigInput::new()).unwrap();
+        assert_eq!(production_defaults.get_integer("server.port").unwrap(), 443);
+        assert!(production_defaults.get_boolean("server.debug").unwrap());
         let development = app.resolve_config(ConfigProfile::Development, &shared, &ConfigInput::new()).unwrap();
         assert_eq!(development.get_integer("server.port").unwrap(), 9090);
-        let production = app.resolve_config(ConfigProfile::Production, &shared, &ConfigInput::new()).unwrap();
-        assert_eq!(production.get_integer("server.port").unwrap(), 9090);
-        assert!(production.get_boolean("server.debug").unwrap());
         let mut explicit_profile = ConfigInput::new();
         explicit_profile.set("server.port", ConfigValue::Integer(9443)).unwrap();
         let overridden = app.resolve_config(ConfigProfile::Production, &shared, &explicit_profile).unwrap();
