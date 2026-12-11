@@ -25,7 +25,7 @@ pub enum Stmt {
     Block(Vec<Stmt>),
     If { condition: Expr, then_branch: Box<Stmt>, else_branch: Option<Box<Stmt>> },
     While { condition: Expr, body: Box<Stmt> },
-    Function { name: String, parameters: Vec<String>, parameter_types: Vec<Option<String>>, body: Vec<Stmt> },
+    Function { name: String, parameters: Vec<String>, parameter_types: Vec<Option<String>>, return_type: Option<String>, body: Vec<Stmt> },
     Return(Option<Expr>),
 }
 
@@ -85,9 +85,14 @@ impl Parser {
             }
         }
         self.consume(&TokenKind::RightParen, "expected ')' after parameters")?;
+        let return_type = if self.matches(&[TokenKind::Arrow]) {
+            Some(self.consume_identifier("expected return type after '->'")?)
+        } else {
+            None
+        };
         self.consume(&TokenKind::LeftBrace, "expected '{' before function body")?;
         let body = self.block_contents()?;
-        Ok(Stmt::Function { name, parameters, parameter_types, body })
+        Ok(Stmt::Function { name, parameters, parameter_types, return_type, body })
     }
 
     fn let_declaration(&mut self, mutable: bool) -> Result<Stmt, ParseError> {
@@ -391,6 +396,13 @@ mod tests {
         let statements = parse("fn sum(a: integer, b: decimal) { return a + b }").unwrap();
         assert!(matches!(&statements[0], Stmt::Function { parameter_types, .. }
             if parameter_types == &vec![Some("integer".into()), Some("decimal".into())]));
+    }
+
+    #[test]
+    fn parses_function_return_type() {
+        let statements = parse("fn sum(a: integer, b: integer) -> integer { return a + b }").unwrap();
+        assert!(matches!(&statements[0], Stmt::Function { return_type, .. }
+            if return_type.as_deref() == Some("integer")));
     }
 
     #[test]
