@@ -194,7 +194,7 @@ impl Parser {
     fn action(&mut self) -> Result<UiAction, UiDslError> {
         let name = self.identifier("expected state name in event action")?;
         self.consume(&TokenKind::Equal, "expected '=' in event action")?;
-        if matches!(self.peek().kind, TokenKind::Identifier(_)) {
+        if matches!(&self.peek().kind, TokenKind::Identifier(_)) {
             let source = self.identifier("expected source state")?;
             self.consume(&TokenKind::Plus, "expected '+' in increment action")?;
             let amount = self.integer("expected integer increment")?;
