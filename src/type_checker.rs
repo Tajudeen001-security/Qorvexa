@@ -213,8 +213,8 @@ impl TypeChecker {
                         return Err(error);
                     }
                 }
-                if let Some(expected) = &self.current_return_type {
-                    if *expected != Type::Null && *expected != Type::Unknown && !statements_guarantee_return(body) {
+                if let Some(expected) = self.current_return_type.clone() {
+                    if expected != Type::Null && expected != Type::Unknown && !statements_guarantee_return(body) {
                         self.scopes.pop();
                         self.current_return_type = previous_return_type;
                         return Err(TypeError { message: format!(
@@ -241,7 +241,7 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn infer(&self, expr: &Expr) -> Result<Type, TypeError> {
+    fn infer(&mut self, expr: &Expr) -> Result<Type, TypeError> {
         match expr {
             Expr::Integer(_) => Ok(Type::Integer),
             Expr::Decimal(_) => Ok(Type::Decimal),
@@ -284,13 +284,18 @@ impl TypeChecker {
             Expr::Grouping(inner) => self.infer(inner),
             Expr::Assign { name, value } => {
                 let value_type = self.infer(value)?;
-                let binding = self.lookup(name).ok_or_else(|| TypeError {
-                    message: format!("cannot infer assignment to undefined variable '{name}'"),
-                })?;
+                let binding = self.scopes.iter_mut().rev()
+                    .find_map(|scope| scope.get_mut(name))
+                    .ok_or_else(|| TypeError {
+                        message: format!("cannot infer assignment to undefined variable '{name}'"),
+                    })?;
                 if !binding.mutable {
                     return Ok(value_type);
                 }
-                if !binding.ty.compatible(&value_type) {
+                if binding.ty == Type::Integer && value_type == Type::Decimal {
+                    // A mutable integer binding widens permanently when assigned a decimal.
+                    binding.ty = Type::Decimal;
+                } else if !binding.ty.compatible(&value_type) {
                     return Err(TypeError { message: format!(
                         "type mismatch assigning {} to variable '{name}' of type {}",
                         value_type.name(), binding.ty.name()
@@ -358,7 +363,7 @@ impl TypeChecker {
                         }
                         return Ok(Type::Integer);
                     }
-                    if let Some(parameter_types) = self.functions.get(name) {
+                    if let Some(parameter_types) = self.functions.get(name).cloned() {
                         if parameter_types.len() != arguments.len() {
                             return Err(TypeError { message: format!("function '{name}' expects {} argument(s), received {}", parameter_types.len(), arguments.len()) });
                         }
@@ -413,18 +418,18 @@ mod tests {
     #[test]
     fn infers_indexed_element_type_for_mutable_bindings() {
         assert!(check_source("let scores = [75, 82, 91]; mut first = scores[0]; first = 95").is_ok());
-        assert!(check_source("let scores = [75, 82, 91]; mut first = scores[0]; first = \\"high\\"").unwrap_err().contains("type mismatch"));
+        assert!(check_source("let scores = [75, 82, 91]; mut first = scores[0]; first = \"high\"").unwrap_err().contains("type mismatch"));
     }
 
     #[test]
     fn supports_nested_collection_types() {
         assert!(check_source("let matrix = [[1, 2], [3, 4]]; mut cell = matrix[0][1]; cell = 9").is_ok());
-        assert!(check_source("let matrix = [[1, 2], [3, 4]]; mut cell = matrix[0][1]; cell = \\"bad\\"").unwrap_err().contains("type mismatch"));
+        assert!(check_source("let matrix = [[1, 2], [3, 4]]; mut cell = matrix[0][1]; cell = \"bad\"").unwrap_err().contains("type mismatch"));
     }
 
     #[test]
     fn rejects_incompatible_collection_elements() {
-        assert!(check_source("let values = [1, \\"two\\", 3]").unwrap_err().contains("list elements must have compatible types"));
+        assert!(check_source("let values = [1, \"two\", 3]").unwrap_err().contains("list elements must have compatible types"));
     }
 
     #[test]
@@ -441,11 +446,11 @@ mod tests {
     fn validates_typed_list_declarations_and_functions() {
         assert!(check_source("let scores: list<integer> = [70, 80, 90]").is_ok());
         assert!(check_source("let matrix: list<list<integer>> = [[1, 2], [3, 4]]").is_ok());
-        assert!(check_source("let names: list<string> = [\\"Ada\\", \\"Turing\\"]").is_ok());
-        assert!(check_source("let scores: list<integer> = [1, \\"two\\"]").unwrap_err().contains("list elements"));
-        assert!(check_source("let scores: list<integer> = [\\"wrong\\"]").unwrap_err().contains("initializer has type list<string>"));
+        assert!(check_source("let names: list<string> = [\"Ada\", \"Turing\"]").is_ok());
+        assert!(check_source("let scores: list<integer> = [1, \"two\"]").unwrap_err().contains("list elements"));
+        assert!(check_source("let scores: list<integer> = [\"wrong\"]").unwrap_err().contains("initializer has type list<string>"));
         assert!(check_source("fn total(values: list<integer>) -> integer { return len(values) } let answer = total([1, 2, 3])").is_ok());
-        assert!(check_source("fn total(values: list<integer>) -> integer { return len(values) } total([\\"bad\\"])").unwrap_err().contains("expects list<integer>"));
+        assert!(check_source("fn total(values: list<integer>) -> integer { return len(values) } total([\"bad\"])").unwrap_err().contains("expects list<integer>"));
         assert!(check_source("let values: list<unknown> = []").unwrap_err().contains("unknown type"));
     }
 
@@ -456,7 +461,7 @@ mod tests {
 
     #[test]
     fn infers_len_as_integer_and_rejects_non_string_arguments() {
-        assert!(check_source("let count = len(\\"Qorvexa\\"); mut total = 0; total = count").is_ok());
+        assert!(check_source("let count = len(\"Qorvexa\"); mut total = 0; total = count").is_ok());
         assert!(check_source("print(len(true))").unwrap_err().contains("len expects a string"));
     }
 
@@ -486,22 +491,25 @@ mod tests {
 
     #[test]
     fn rejects_string_subtraction() {
-        assert!(check_source("print(\\"hello\\" - \\"world\\")").unwrap_err().contains("numeric operands"));
+        assert!(check_source("print(\"hello\" - \"world\")").unwrap_err().contains("numeric operands"));
     }
 
     #[test]
     fn rejects_assigning_string_to_numeric_binding() {
-        assert!(check_source("mut count = 1; count = \\"many\\"").unwrap_err().contains("type mismatch"));
+        assert!(check_source("mut count = 1; count = \"many\"").unwrap_err().contains("type mismatch"));
     }
 
     #[test]
     fn accepts_integer_to_decimal_assignment() {
-        assert!(check_source("mut amount = 1; amount = 2.5").is_ok());
+        assert!(check_source("mut amount = 1; amount = 2.5; amount = 3").is_ok());
+        assert!(check_source(
+            "fn integer_only(value: integer) {} mut amount = 1; amount = 2.5; integer_only(amount)"
+        ).unwrap_err().contains("expects integer"));
     }
 
     #[test]
     fn infers_string_concatenation() {
-        assert!(check_source("let label = \\"Qorvexa\\" + \\" language\\"; print(label)").is_ok());
+        assert!(check_source("let label = \"Qorvexa\" + \" language\"; print(label)").is_ok());
     }
 
     #[test]
@@ -511,6 +519,6 @@ mod tests {
 
     #[test]
     fn rejects_comparing_string_with_boolean() {
-        assert!(check_source("print(\\"hello\\" < true)").unwrap_err().contains("comparison requires"));
+        assert!(check_source("print(\"hello\" < true)").unwrap_err().contains("comparison requires"));
     }
 }
