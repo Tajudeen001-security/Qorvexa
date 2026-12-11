@@ -255,6 +255,7 @@ impl TypeChecker {
                 }
                 Ok(Type::List(Box::new(element_type)))
             }
+            Expr::Get { object, .. } => { self.infer(object)?; Ok(Type::Unknown) }
             Expr::Index { collection, index } => {
                 let collection_type = self.infer(collection)?;
                 let index_type = self.infer(index)?;
