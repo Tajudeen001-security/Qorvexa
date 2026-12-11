@@ -2,8 +2,10 @@
   "private": true,
   "name": "qorvexa-academy",
   "version": "1.0.0",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
-    "@vercel/sandbox": "^1.4.0"
+    "@vercel/sandbox": "5.2.0"
   }
 }
