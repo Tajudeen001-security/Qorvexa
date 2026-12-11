@@ -20,6 +20,10 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 
 Qorvexa is being designed as a full-stack language and ecosystem: world-class frontend websites and web apps; native Android and iOS apps; extensible targets for future operating systems and devices; backend services and cloud systems; and AI, data, and scientific workloads. Frontend quality is a core requirement, including responsive layouts, reusable design systems, accessibility, polished interactions, and performance—not merely the ability to render a page. Native mobile support requires real platform toolchains and APIs, not a WebView-only wrapper. These are roadmap goals, not current support claims. See [Platform Ecosystem](docs/PLATFORM_ECOSYSTEM.md) for the architecture principles, staged plan, and definition of done.
 
+## Frontend foundation (early internal module)
+
+`src/ui.rs` introduces a typed semantic UI tree and a small HTML serializer foundation. It includes a controlled set of semantic elements, escaped text/attribute output, an attribute allowlist, URL-scheme checks, and baseline accessibility validation for images, buttons, and links. This is not yet a Qorvexa source-language UI DSL, CSS/layout engine, responsive design system, browser runtime, or native mobile renderer. Those remain separate implementation milestones; the goal is to grow this into reusable design systems, responsive layouts, state/events, animation, accessibility tooling, and platform-native UI adapters.
+
 ## Planned development areas
 
 - **Qorvexa Core:** syntax, types, functions, modules, errors, collections.
