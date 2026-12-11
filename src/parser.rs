@@ -423,14 +423,16 @@ mod tests {
         let statements = parse("let values = [10, 20, 30,]; print(values[1])").unwrap();
         assert_eq!(statements.len(), 2);
         assert!(matches!(&statements[0], Stmt::Let { initializer: Expr::List(items), .. } if items.len() == 3));
-        assert!(matches!(&statements[1], Stmt::Print(Expr::Index { .. })));
+        assert!(matches!(&statements[1], Stmt::Print(Expr::Grouping(inner))
+            if matches!(inner.as_ref(), Expr::Index { .. })));
     }
 
     #[test]
     fn parses_chained_structure_field_access() {
         let statements = parse("print(student.profile.name)").unwrap();
-        assert!(matches!(&statements[0], Stmt::Print(Expr::Get { name, object })
-            if name == "name" && matches!(object.as_ref(), Expr::Get { name, .. } if name == "profile")));
+        assert!(matches!(&statements[0], Stmt::Print(Expr::Grouping(inner))
+            if matches!(inner.as_ref(), Expr::Get { name, object }
+                if name == "name" && matches!(object.as_ref(), Expr::Get { name, .. } if name == "profile"))));
     }
 
     #[test]
