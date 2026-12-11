@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090d18"><title>Learn Qorvexa — Academy</title><link rel="stylesheet" href="/styles.css"><style>
+.lesson-wrap{max-width:1050px;margin:auto;padding:70px 7vw}.lesson-hero{padding:65px 0 45px}.lesson-hero h1{font-size:clamp(42px,6vw,68px);letter-spacing:-3px}.lesson-hero p{color:var(--muted);line-height:1.9;max-width:680px}.lesson{padding:32px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:190px 1fr;gap:35px}.lesson-index{font:10px var(--mono);color:var(--cyan);letter-spacing:1px}.lesson h2{font-size:24px;margin:0 0 12px}.lesson p,.lesson li{color:#a2b0c4;font-size:13px;line-height:1.9}.lesson pre{white-space:pre-wrap;background:#080f1b;border:1px solid #26354d;border-radius:9px;padding:20px;color:#c8d8ea;font:12px/1.9 var(--mono);overflow:auto}.lesson .note{border-left:2px solid var(--violet);padding:12px 16px;background:#a99aff0b;color:#aeb9cb;font-size:11px;line-height:1.8}.lesson-nav{display:flex;gap:12px;flex-wrap:wrap;margin:25px 0}.lesson-nav a{font:10px var(--mono);color:var(--cyan);border:1px solid #2a3b52;padding:9px 12px;border-radius:6px}.lesson-cta{margin-top:50px;padding:30px;border:1px solid #31545a;border-radius:12px;background:#10232b}.lesson-cta h2{margin:0 0 12px}.lesson-cta p{color:var(--muted);font-size:13px;line-height:1.8}@media(max-width:650px){.lesson{grid-template-columns:1fr;gap:12px}.lesson-wrap{padding:45px 6vw}}
+</style></head><body><header class="topbar"><a class="brand" href="/"><span class="brand-mark">Q</span><span>QORVEXA<small>ACADEMY</small></span></a><nav><a href="/">Home</a><a href="#language">Language</a><a href="#framework">Framework</a><a href="/#playground">Playground</a></nav><a class="top-cta" href="/#playground">Try it <span>↗</span></a><button class="menu" id="menu" aria-label="Open menu">☰</button></header>
+<main class="lesson-wrap"><div class="lesson-hero"><div class="eyebrow"><i></i> QORVEXA ACADEMY · LEARNING PATH</div><h1>Learn the language.<br><em>Build the whole stack.</em></h1><p>This guide follows the Qorvexa language and framework as they exist today. Start with the core language, then learn how application declarations, services and configuration fit together. Features still under development are labelled honestly.</p><div class="lesson-nav"><a href="#language">01 CORE LANGUAGE</a><a href="#functions">02 FUNCTIONS</a><a href="#applications">03 APPLICATIONS</a><a href="#services">04 SERVICES</a><a href="#config">05 CONFIGURATION</a><a href="#ui">06 UI MODEL</a></div></div>
+<section class="lesson" id="language"><div class="lesson-index">LESSON 01<br>CORE LANGUAGE</div><div><h2>Write your first Qorvexa statements</h2><p>Qorvexa source files use the <code>.qvx</code> extension. The current language core includes typed values, variables, expressions, conditional logic and loops. Qorvexa is not a syntax skin for JavaScript or HTML.</p><pre>let language = "Qorvexa"
+let release_year = 2026
+print(language)
+print(release_year)</pre><p>Use the repository's command-line tool to check or run programs supported by the current interpreter. Exact syntax evolves with the compiler, so treat the examples in the repository as the executable reference.</p></div></section>
+<section class="lesson" id="functions"><div class="lesson-index">LESSON 02<br>FUNCTIONS & TYPES</div><div><h2>Organise logic into functions</h2><p>Functions define reusable behaviour. The language supports function declarations, parameters, return types, structures and nested member access in its current core implementation.</p><pre>fn greet(name: string) -> string {
+    return "Hello, " + name
+}
+
+print(greet("Qorvexa"))</pre><div class="note">This is an introductory illustration of the function model. For syntax accepted by the current parser, use the examples committed in the Qorvexa repository and run the checker.</div></div></section>
+<section class="lesson" id="applications"><div class="lesson-index">LESSON 03<br>APP FRAMEWORK</div><div><h2>Declare an application</h2><p>The first-party framework describes an application, its modules, middleware and routes. Routes connect HTTP methods and paths to named Qorvexa handler functions.</p><pre>application JagXService {
+    use qx.server
+    use qx.api
+    use qx.data
+
+    middleware request_audit
+    route GET "/users" => list_users
+    route POST "/users" => create_user
+}</pre><p>Use <code>qorvexa app-check</code> to validate an application declaration. The in-process request bridge can invoke a route handler, but it is not yet a production network server.</p></div></section>
+<section class="lesson" id="services"><div class="lesson-index">LESSON 04<br>SERVICE LIFECYCLE</div><div><h2>Connect application services</h2><p>Declare named services and dependencies. The runtime calculates a stable dependency-first startup order and releases services in reverse order.</p><pre>application JagXService {
+    use qx.server
+
+    service cache: CacheClient depends database
+    service database: DatabasePool
+
+    route GET "/health" => health_check
+}</pre><p>Host code implements the lifecycle callbacks that actually create database pools, caches or other resources. Qorvexa does not invent a constructor from a type name.</p></div></section>
+<section class="lesson" id="config"><div class="lesson-index">LESSON 05<br>TYPED CONFIGURATION</div><div><h2>Separate settings from source code</h2><p>Declare typed configuration in the application file. Secret values must come from the host and cannot be hard-coded as defaults.</p><pre>application JagXService {
+    use qx.server
+    config server.port: integer = 8080
+    config server.debug: boolean = false
+    config database.url: secret required
+
+    profile development server.port = 3000
+    profile production server.port = 443
+}</pre><p>Host-supplied profile values override shared values; shared values override profile defaults; profile defaults override schema defaults. Environment preflight validates the app and configuration before startup.</p></div></section>
+<section class="lesson" id="ui"><div class="lesson-index">LESSON 06<br>QORVEXA UI</div><div><h2>Describe interfaces in Qorvexa</h2><p>The frontend source of truth is Qorvexa's platform-neutral UI model. The early component DSL includes typed state, buttons, event declarations and text bindings.</p><pre>component Counter {
+    state count: integer = 0
+
+    button("Increase") {
+        on click { count = count + 1 }
+    }
+
+    text(count)
+}</pre><p>Native Android and iOS renderers, full browser event execution and the integrated compiler pipeline are not complete yet. The website Playground currently previews only this narrow component pattern.</p></div></section>
+<div class="lesson-cta"><h2>Ready to experiment?</h2><p>Open the playground to edit the Counter example and preview its supported component behaviour. For the full compiler and framework source, follow the repository.</p><a class="primary" href="/#playground">Open Qorvexa Playground →</a> <a class="secondary" href="https://github.com/Tajudeen001-security/Qorvexa">View source repository ↗</a></div>
+</main><footer><a class="brand" href="/"><span class="brand-mark">Q</span><span>QORVEXA<small>BY JAGX & JRILICENSE</small></span></a><span>Academy · Language · Framework</span><a href="https://github.com/Tajudeen001-security/Qorvexa">Source repository ↗</a></footer><script>document.querySelector("#menu").addEventListener("click",()=>document.querySelector(".topbar nav").classList.toggle("open"));</script></body></html>
