@@ -315,6 +315,9 @@ mod tests {
         let mut slots = BTreeMap::new();
         slots.insert("footer".into(), vec![]);
         assert!(definition.instantiate(props, slots).is_err());
+        let mut wrong_type = BTreeMap::new();
+        wrong_type.insert("title".into(), UiValue::Boolean(true));
+        assert!(definition.instantiate(wrong_type, BTreeMap::new()).is_err());
     }
 
     #[test]
