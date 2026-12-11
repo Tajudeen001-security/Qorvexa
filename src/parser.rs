@@ -376,6 +376,17 @@ mod tests {
     }
 
     #[test]
+    fn parses_structure_declarations_and_typed_fields() {
+        let statements = parse("struct Student { name: string, age: integer, scores: list<integer> }").unwrap();
+        assert!(matches!(&statements[0], Stmt::Struct { name, fields }
+            if name == "Student" && fields == &vec![
+                ("name".into(), "string".into()),
+                ("age".into(), "integer".into()),
+                ("scores".into(), "list<integer>".into())
+            ]));
+    }
+
+    #[test]
     fn parses_lists_and_chained_indexing() {
         let statements = parse("let values = [10, 20, 30,]; print(values[1])").unwrap();
         assert_eq!(statements.len(), 2);
