@@ -167,3 +167,8 @@ component Counter {
 ```
 
 This parser currently handles one component declaration per input and a deliberately small action grammar. It is not yet integrated with the main `qorvexa check/run` pipeline, reactive state store, semantic HTML renderer, or a browser/native renderer. Its unit tests are committed but have not been executed on this revision.
+
+
+## Component compilation (early executable slice)
+
+The component DSL now has an initial compiler bridge. Run `qorvexa ui-check examples/counter.qvx` to parse and validate a component, or `qorvexa ui-html examples/counter.qvx` to render its initial state as escaped, accessibility-validated HTML. The compiled component also dispatches its closed set of declared events into the bounded reactive state store and re-renders from updated state in library-level tests. This is not yet browser hydration, a browser event loop, client-side event wiring, CSS compilation, or a native mobile renderer. The general-purpose `check`, `run`, `ir`, and `vm` commands still use the separate core-language grammar.
