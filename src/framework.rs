@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use crate::config::ResolvedConfig;
 use crate::interpreter::{Interpreter, Value};
 use crate::lexer::Lexer;
 use crate::parser::{Parser, Stmt};
@@ -164,6 +165,26 @@ pub trait ServiceLifecycle {
     fn stop(&mut self, service: &ServiceDefinition, value: Value) -> Result<(), FrameworkError>;
 }
 
+/// A lifecycle adapter that receives validated application configuration
+/// during service construction. Shutdown remains explicit and reverse-ordered.
+pub trait ConfiguredServiceLifecycle {
+    fn start_with_config(&mut self, service: &ServiceDefinition, config: &ResolvedConfig) -> Result<Value, FrameworkError>;
+    fn stop(&mut self, service: &ServiceDefinition, value: Value) -> Result<(), FrameworkError>;
+}
+
+struct ConfiguredLifecycleAdapter<'a> {
+    lifecycle: &'a mut dyn ConfiguredServiceLifecycle,
+    config: &'a ResolvedConfig,
+}
+
+impl ServiceLifecycle for ConfiguredLifecycleAdapter<'_> {
+    fn start(&mut self, service: &ServiceDefinition) -> Result<Value, FrameworkError> {
+        self.lifecycle.start_with_config(service, self.config)
+    }
+    fn stop(&mut self, service: &ServiceDefinition, value: Value) -> Result<(), FrameworkError> {
+        self.lifecycle.stop(service, value)
+    }
+}
 /// A started application service scope. Services are started in declaration
 /// order and released in reverse order. Call shutdown explicitly; this API is
 /// synchronous and does not imply an async runtime or automatic Drop cleanup.
@@ -176,6 +197,23 @@ pub struct ApplicationRuntime {
 
 impl ApplicationRuntime {
     pub fn start(
+        app: &ApplicationDefinition,
+        lifecycle: &mut dyn ServiceLifecycle,
+    ) -> Result<Self, FrameworkError> {
+        Self::start_internal(app, lifecycle)
+    }
+
+    /// Start services with an already-resolved, typed configuration snapshot.
+    pub fn start_with_config(
+        app: &ApplicationDefinition,
+        lifecycle: &mut dyn ConfiguredServiceLifecycle,
+        config: &ResolvedConfig,
+    ) -> Result<Self, FrameworkError> {
+        let mut adapter = ConfiguredLifecycleAdapter { lifecycle, config };
+        Self::start_internal(app, &mut adapter)
+    }
+
+    fn start_internal(
         app: &ApplicationDefinition,
         lifecycle: &mut dyn ServiceLifecycle,
     ) -> Result<Self, FrameworkError> {
@@ -860,6 +898,40 @@ mod lifecycle_tests {
         app
     }
 
+    #[derive(Default)]
+    struct ConfigRecordingLifecycle { events: Vec<String>, observed_port: Option<i64>, observed_secret: Option<String> }
+
+    impl ConfiguredServiceLifecycle for ConfigRecordingLifecycle {
+        fn start_with_config(&mut self, service: &ServiceDefinition, config: &ResolvedConfig) -> Result<Value, FrameworkError> {
+            self.events.push(format!("start:{}", service.name));
+            self.observed_port = Some(config.get_integer("server.port").map_err(|error| FrameworkError(error.to_string()))?);
+            self.observed_secret = Some(config.get_secret("database.url").map_err(|error| FrameworkError(error.to_string()))?.to_string());
+            Ok(Value::String(format!("{}-configured", service.name)))
+        }
+        fn stop(&mut self, service: &ServiceDefinition, _value: Value) -> Result<(), FrameworkError> {
+            self.events.push(format!("stop:{}", service.name));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn configured_startup_injects_typed_settings_into_every_service() {
+        use crate::config::{ConfigInput, ConfigProfile, ConfigSchema, ConfigType, ConfigValue};
+        let mut schema = ConfigSchema::new();
+        schema.define("server.port", ConfigType::Integer, false, Some(ConfigValue::Integer(8080))).unwrap();
+        schema.define("database.url", ConfigType::Secret, true, None).unwrap();
+        let mut shared = ConfigInput::new();
+        shared.set("database.url", ConfigValue::Secret("postgres://private".into())).unwrap();
+        let resolved = schema.resolve(ConfigProfile::Production, &shared, &ConfigInput::new()).unwrap();
+        let mut lifecycle = ConfigRecordingLifecycle::default();
+        let runtime = ApplicationRuntime::start_with_config(&app_with_services(), &mut lifecycle, &resolved).unwrap();
+        assert_eq!(lifecycle.observed_port, Some(8080));
+        assert_eq!(lifecycle.observed_secret.as_deref(), Some("postgres://private"));
+        assert_eq!(lifecycle.events, vec!["start:database", "start:cache"]);
+        assert_eq!(runtime.services().get("cache", "CacheClient").unwrap(), &Value::String("cache-configured".into()));
+        runtime.shutdown(&mut lifecycle).unwrap();
+        assert_eq!(lifecycle.events, vec!["start:database", "start:cache", "stop:cache", "stop:database"]);
+    }
     #[test]
     fn application_services_start_in_dependency_order_and_stop_in_reverse() {
         let app = app_with_services();
