@@ -172,7 +172,7 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
         .trim().to_string();
     let mut app = ApplicationDefinition { name, modules: Vec::new(), routes: Vec::new() };
     let mut closed = false;
-    for (line_no, line) in lines {
+    while let Some((line_no, line)) = lines.next() {
         if line == "}" { closed = true; break; }
         if let Some(module) = line.strip_prefix("use ") {
             let module = module.trim();
