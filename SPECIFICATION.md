@@ -145,3 +145,8 @@ List literals use square brackets: `[expression, ...]`. Empty lists and a traili
 ## Enum and pattern-matching design
 
 The next planned language feature is defined in [docs/ENUMS_AND_MATCH.md](docs/ENUMS_AND_MATCH.md). The design specifies unit enum variants, qualified construction, exhaustive match statements, wildcard coverage, compile-time diagnostics, and equivalent interpreter/VM behavior. This remains planned syntax until implementation and independent validation are complete.
+
+
+## Initial enum and match support
+
+The parser accepts module-level unit enums and exhaustive match statements. Enum declarations are currently lowered into immutable structure namespaces whose variant fields contain qualified string tags; match subjects are evaluated once into a generated temporary and arms become conditional branches. This keeps interpreter and VM execution aligned with existing structure/string/equality/jump support. The current representation is transitional: dedicated nominal enum runtime values, enum-specific static types, payload variants, and guards remain future work.
