@@ -48,15 +48,30 @@ struct Function {
     body: Vec<Stmt>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ExecutionLimits {
+    pub max_steps: usize,
+    pub max_call_depth: usize,
+    pub max_output_bytes: usize,
+}
+
+impl Default for ExecutionLimits {
+    fn default() -> Self {
+        Self { max_steps: 1_000_000, max_call_depth: 128, max_output_bytes: 1024 * 1024 }
+    }
+}
+
 pub struct Interpreter {
     scopes: Vec<HashMap<String, Binding>>,
     functions: HashMap<String, Function>,
     structures: HashMap<String, Vec<String>>,
     output: Vec<String>,
+    output_bytes: usize,
     steps: usize,
     max_steps: usize,
     call_depth: usize,
     max_call_depth: usize,
+    max_output_bytes: usize,
 }
 
 enum Flow {
@@ -66,20 +81,51 @@ enum Flow {
 
 impl Interpreter {
     pub fn new() -> Self {
+        Self::with_limits(ExecutionLimits::default())
+    }
+
+    /// Create an interpreter with explicit per-instance execution and output budgets.
+    /// Hosts that execute untrusted source should choose conservative limits and
+    /// isolate each run in a separate process or sandbox.
+    pub fn with_limits(limits: ExecutionLimits) -> Self {
         Self {
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
             structures: HashMap::new(),
             output: Vec::new(),
+            output_bytes: 0,
             steps: 0,
-            max_steps: 1_000_000,
+            max_steps: limits.max_steps,
             call_depth: 0,
-            max_call_depth: 128,
+            max_call_depth: limits.max_call_depth,
+            max_output_bytes: limits.max_output_bytes,
         }
+    }
+
+    /// Number of statement and loop-iteration steps consumed by this interpreter.
+    pub fn steps_used(&self) -> usize {
+        self.steps
+    }
+
+    fn emit_output(&mut self, value: Value) -> Result<(), RuntimeError> {
+        let line = value.to_string();
+        let next_bytes = self.output_bytes.checked_add(line.len())
+            .ok_or_else(|| RuntimeError { message: "output byte limit exceeded".into() })?;
+        if next_bytes > self.max_output_bytes {
+            return Err(RuntimeError { message: format!(
+                "output byte limit exceeded (maximum {} bytes)", self.max_output_bytes
+            ) });
+        }
+        self.output_bytes = next_bytes;
+        self.output.push(line);
+        Ok(())
     }
 
     pub fn run(&mut self, statements: &[Stmt]) -> Result<Vec<String>, RuntimeError> {
         self.output.clear();
+        self.output_bytes = 0;
+        self.steps = 0;
+        self.call_depth = 0;
         self.structures.clear();
         for statement in statements {
             if let Stmt::Struct { name, fields } = statement {
@@ -179,7 +225,7 @@ impl Interpreter {
             }
             Stmt::Print(expr) => {
                 let value = self.evaluate(expr)?;
-                self.output.push(value.to_string());
+                self.emit_output(value)?;
             }
             Stmt::Expression(expr) => { self.evaluate(expr)?; }
             Stmt::Block(statements) => {
@@ -324,7 +370,7 @@ impl Interpreter {
                         return Err(RuntimeError { message: "print expects exactly one argument".into() });
                     }
                     let value = self.evaluate(&arguments[0])?;
-                    self.output.push(value.to_string());
+                    self.emit_output(value)?;
                     return Ok(Value::Null);
                 }
                 if name == "to_string" {
@@ -569,6 +615,44 @@ mod tests {
         interpreter.load_function_module("fn one() { return 1 }").unwrap();
         assert!(interpreter.load_function_module("fn one() { return 2 }").unwrap_err().message.contains("already registered"));
         assert!(interpreter.call_function("one", vec![Value::Null]).unwrap_err().message.contains("expects 0 arguments"));
+    }
+
+
+    #[test]
+    fn execution_limits_bound_steps_and_output() {
+        let tokens = Lexer::new("while (true) { print(\"x\") }").scan_tokens().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        let mut bounded = Interpreter::with_limits(ExecutionLimits {
+            max_steps: 12,
+            max_call_depth: 8,
+            max_output_bytes: 4,
+        });
+        let error = bounded.run(&statements).unwrap_err();
+        assert!(error.message.contains("output byte limit exceeded") || error.message.contains("execution step limit exceeded"));
+        assert!(bounded.steps_used() <= 13);
+
+        let tokens = Lexer::new("print(\"12345\")").scan_tokens().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        let mut output_bounded = Interpreter::with_limits(ExecutionLimits {
+            max_steps: 100,
+            max_call_depth: 8,
+            max_output_bytes: 4,
+        });
+        assert!(output_bounded.run(&statements).unwrap_err().message.contains("output byte limit exceeded"));
+    }
+
+    #[test]
+    fn execution_limits_can_be_configured_for_step_budget() {
+        let tokens = Lexer::new("while (true) {}").scan_tokens().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        let mut interpreter = Interpreter::with_limits(ExecutionLimits {
+            max_steps: 5,
+            max_call_depth: 4,
+            max_output_bytes: 64,
+        });
+        let error = interpreter.run(&statements).unwrap_err();
+        assert!(error.message.contains("execution step limit exceeded"));
+        assert!(interpreter.steps_used() <= 6);
     }
 
     #[test]
