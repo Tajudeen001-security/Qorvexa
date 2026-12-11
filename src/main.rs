@@ -45,6 +45,7 @@ fn usage(program: &str) {
     eprintln!("  {program} framework           Inspect Qorvexa full-stack framework modules");
     eprintln!("  {program} app-check <app.qvx> [handlers.qvx] Parse app declarations and optionally bind routes to Qorvexa functions");
     eprintln!("  {program} app-route <app.qvx> <METHOD> <PATH> Resolve an exact framework route");
+    eprintln!("  {program} app-exec <app.qvx> <handlers.qvx> <METHOD> <PATH> [BODY] Execute one in-process route handler");
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
@@ -161,6 +162,27 @@ fn run() -> Result<(), String> {
         for target in target::TARGETS {
             println!("  {:<10} {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
         }
+        return Ok(());
+    }
+
+    if (args.len() == 6 || args.len() == 7) && args[1] == "app-exec" {
+        let app_path = args[2].as_str();
+        let handlers_path = args[3].as_str();
+        let method = framework::HttpMethod::parse(&args[4])
+            .map_err(|error| error.to_string())?;
+        let route_path = args[5].as_str();
+        let app_source = read_source(app_path)?;
+        let handlers_source = read_source(handlers_path)?;
+        let app = framework::parse_application_source(&app_source)
+            .map_err(|error| format!("{app_path}: framework application error: {error}"))?;
+        let mut request = framework::HttpRequest::new(method, route_path);
+        if let Some(body) = args.get(6) { request.body = body.clone(); }
+        let response = framework::execute_application_request(&app, &handlers_source, &request)
+            .map_err(|error| format!("framework request execution failed: {error}"))?;
+        println!("HTTP/1.1 {}", response.status);
+        for (name, value) in response.headers { println!("{name}: {value}"); }
+        println!();
+        print!("{}", response.body);
         return Ok(());
     }
 
