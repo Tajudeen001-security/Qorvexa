@@ -76,7 +76,7 @@ impl Parser {
             loop {
                 parameters.push(self.consume_identifier("expected parameter name")?);
                 let parameter_type = if self.matches(&[TokenKind::Colon]) {
-                    Some(self.consume_identifier("expected parameter type after ':'")?)
+                    Some(self.type_annotation()?)
                 } else {
                     None
                 };
@@ -86,7 +86,7 @@ impl Parser {
         }
         self.consume(&TokenKind::RightParen, "expected ')' after parameters")?;
         let return_type = if self.matches(&[TokenKind::Arrow]) {
-            Some(self.consume_identifier("expected return type after '->'")?)
+            Some(self.type_annotation()?)
         } else {
             None
         };
@@ -98,7 +98,7 @@ impl Parser {
     fn let_declaration(&mut self, mutable: bool) -> Result<Stmt, ParseError> {
         let name = self.consume_identifier("expected variable name")?;
         let type_annotation = if self.matches(&[TokenKind::Colon]) {
-            Some(self.consume_identifier("expected type name after ':'")?)
+            Some(self.type_annotation()?)
         } else {
             None
         };
@@ -290,6 +290,17 @@ impl Parser {
         }
     }
 
+    fn type_annotation(&mut self) -> Result<String, ParseError> {
+        let name = self.consume_identifier("expected type name")?;
+        if name == "list" && self.matches(&[TokenKind::Less]) {
+            let element = self.type_annotation()?;
+            self.consume(&TokenKind::Greater, "expected '>' after list element type")?;
+            Ok(format!("list<{element}>"))
+        } else {
+            Ok(name)
+        }
+    }
+
     fn consume_identifier(&mut self, message: &str) -> Result<String, ParseError> {
         let token = self.advance().clone();
         if let TokenKind::Identifier(name) = token.kind {
@@ -415,6 +426,14 @@ mod tests {
         let statements = parse("let age: integer = 20; mut name: string = \"JagX\"").unwrap();
         assert!(matches!(&statements[0], Stmt::Let { type_annotation, .. } if type_annotation.as_deref() == Some("integer")));
         assert!(matches!(&statements[1], Stmt::Let { type_annotation, .. } if type_annotation.as_deref() == Some("string")));
+    }
+
+    #[test]
+    fn parses_generic_list_annotations() {
+        let statements = parse("let scores: list<integer> = [1, 2]; fn names(items: list<string>) -> list<integer> { return [1] }").unwrap();
+        assert!(matches!(&statements[0], Stmt::Let { type_annotation, .. } if type_annotation.as_deref() == Some("list<integer>")));
+        assert!(matches!(&statements[1], Stmt::Function { parameter_types, return_type, .. }
+            if parameter_types[0].as_deref() == Some("list<string>") && return_type.as_deref() == Some("list<integer>")));
     }
 
     #[test]
