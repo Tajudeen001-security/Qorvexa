@@ -749,6 +749,100 @@ pub fn describe_application(app: &ApplicationDefinition) -> String {
 }
 
 #[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct RecordingLifecycle {
+        events: Vec<String>,
+        fail_start: Option<String>,
+        fail_stop: Option<String>,
+    }
+
+    impl ServiceLifecycle for RecordingLifecycle {
+        fn start(&mut self, service: &ServiceDefinition) -> Result<Value, FrameworkError> {
+            self.events.push(format!("start:{}", service.name));
+            if self.fail_start.as_deref() == Some(service.name.as_str()) {
+                return Err(FrameworkError("simulated startup failure".into()));
+            }
+            Ok(Value::String(format!("{}-ready", service.name)))
+        }
+
+        fn stop(&mut self, service: &ServiceDefinition, _value: Value) -> Result<(), FrameworkError> {
+            self.events.push(format!("stop:{}", service.name));
+            if self.fail_stop.as_deref() == Some(service.name.as_str()) {
+                return Err(FrameworkError("simulated shutdown failure".into()));
+            }
+            Ok(())
+        }
+    }
+
+    fn app_with_services() -> ApplicationDefinition {
+        let mut app = ApplicationDefinition {
+            name: "LifecycleApp".into(),
+            modules: vec!["qx.server".into()],
+            services: Vec::new(),
+            middleware: Vec::new(),
+            routes: vec![RouteDefinition {
+                method: HttpMethod::Get,
+                path: "/health".into(),
+                handler: "health".into(),
+            }],
+        };
+        app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into() });
+        app.services.push(ServiceDefinition { name: "cache".into(), type_name: "CacheClient".into() });
+        app
+    }
+
+    #[test]
+    fn application_services_start_in_declaration_order_and_stop_in_reverse() {
+        let app = app_with_services();
+        let mut lifecycle = RecordingLifecycle::default();
+        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        assert_eq!(runtime.application(), "LifecycleApp");
+        assert_eq!(runtime.services().get("database", "DatabasePool").unwrap(),
+            &Value::String("database-ready".into()));
+        assert_eq!(runtime.services().get("cache", "CacheClient").unwrap(),
+            &Value::String("cache-ready".into()));
+        assert_eq!(lifecycle.events, vec!["start:database", "start:cache"]);
+
+        runtime.shutdown(&mut lifecycle).unwrap();
+        assert_eq!(lifecycle.events, vec![
+            "start:database", "start:cache", "stop:cache", "stop:database"
+        ]);
+    }
+
+    #[test]
+    fn startup_failure_rolls_back_previously_started_services_in_reverse() {
+        let app = app_with_services();
+        let mut lifecycle = RecordingLifecycle {
+            fail_start: Some("cache".into()),
+            ..RecordingLifecycle::default()
+        };
+        let error = ApplicationRuntime::start(&app, &mut lifecycle).unwrap_err();
+        assert!(error.0.contains("failed to start service 'cache'"));
+        assert_eq!(lifecycle.events, vec![
+            "start:database", "start:cache", "stop:database"
+        ]);
+    }
+
+    #[test]
+    fn shutdown_attempts_remaining_services_after_a_stop_failure() {
+        let app = app_with_services();
+        let mut lifecycle = RecordingLifecycle {
+            fail_stop: Some("cache".into()),
+            ..RecordingLifecycle::default()
+        };
+        let runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
+        let error = runtime.shutdown(&mut lifecycle).unwrap_err();
+        assert!(error.0.contains("service 'cache'"));
+        assert_eq!(lifecycle.events, vec![
+            "start:database", "start:cache", "stop:cache", "stop:database"
+        ]);
+    }
+}
+
+#[cfg(test)]
 mod parser_tests {
     use super::*;
 
