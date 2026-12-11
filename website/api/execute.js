@@ -81,13 +81,13 @@ export default async function handler(req, res) {
     });
 
     await sandbox.writeFiles([
-      { path: "playground-request.qvx", content: Buffer.from(body.source, "utf8") }
+      { path: "Qorvexa/playground-request.qvx", content: Buffer.from(body.source, "utf8") }
     ]);
 
     const version = await sandbox.runCommand({
       cmd: "bash",
       args: ["-lc", "command -v cargo >/dev/null 2>&1 && cargo --version && rustc --version"],
-      cwd: "/vercel/sandbox"
+      cwd: "/vercel/sandbox/Qorvexa"
     });
     if (version.exitCode !== 0) {
       return reply(res, 503, {
