@@ -412,3 +412,18 @@ let output = interpreter.run(&statements)?;
 `Interpreter::new()` uses conservative defaults of one million statement/loop steps, 128 nested function calls, and 1 MiB of output. A new `run` clears prior output and resets its statement-step counter. Hosts should create a fresh interpreter for each untrusted playground request and set smaller limits appropriate to the product.
 
 These budgets are defence-in-depth, not a complete sandbox: the current interpreter has no wall-clock timeout, process isolation, memory quota, filesystem/network permission model, or cancellation mechanism. The Academy's browser preview is still a small illustrative subset and is not connected to this Rust interpreter yet. A public execution endpoint must not be exposed until it runs in a separately constrained worker with request limits, hard timeouts, memory limits, and no ambient host capabilities.
+
+
+### Real Qorvexa playground execution pipeline
+
+The Rust runtime now exposes a reusable, capability-free playground pipeline and a machine-readable local command:
+
+```bash
+qorvexa playground-run examples/hello.qvx
+```
+
+The command runs source through the actual lexer, parser, semantic checker, type checker, and interpreter, then emits one JSON result with `success`, `phase`, `output`, `error`, and `steps_used`. Failed runs identify the stage (`input`, `lex`, `parse`, `check`, `type`, or `runtime`) and include a diagnostic. The playground pipeline rejects source larger than 256 KiB before parsing.
+
+The local playground command applies tighter defaults than the general interpreter: 50,000 statement/loop steps, 32 nested function calls, and 64 KiB of emitted output. Hosts can call `playground::run_source` with explicit `ExecutionLimits` and receive the same structured result.
+
+This is an execution core and local CLI interface, not yet a public hosted execution API. The Vercel Academy site is a static frontend and cannot directly invoke this Rust module. Do not connect arbitrary browser source to a public endpoint until the runtime is hosted in a separate constrained worker with hard wall-clock and memory limits, per-request process isolation, rate limiting, and no filesystem, network, or process capabilities. The existing browser preview remains labelled as a limited component preview until that secure bridge is deployed.
