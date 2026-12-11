@@ -130,6 +130,10 @@ impl Checker {
             Expr::List(elements) => { for element in elements { self.check_expr(element)?; } Ok(()) }
             Expr::Index { collection, index } => { self.check_expr(collection)?; self.check_expr(index) }
             Expr::Get { object, .. } => self.check_expr(object),
+            Expr::StructInit { fields, .. } => {
+                for (_, value) in fields { self.check_expr(value)?; }
+                Ok(())
+            }
             Expr::Variable(name) => {
                 if self.lookup(name).is_some() {
                     Ok(())
