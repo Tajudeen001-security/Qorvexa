@@ -9,6 +9,17 @@ struct QxResponse {
     headers: list<QxHeader>
 }
 
+
+fn request_audit(request) {
+    // Return null to allow the next middleware or route handler to run.
+    return null
+}
+
+fn access_policy(request) {
+    // This example policy permits the request; applications can return QxResponse to stop it.
+    return null
+}
+
 fn list_users(request) {
     return QxResponse {
         status: 200,
