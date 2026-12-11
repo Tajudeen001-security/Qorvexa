@@ -67,23 +67,6 @@ struct BindingType {
     mutable: bool,
 }
 
-fn parse_type(name: &str, context: &str) -> Result<Type, TypeError> {
-    if let Some(element_name) = name.strip_prefix("list<").and_then(|value| value.strip_suffix('>')) {
-        if element_name.is_empty() {
-            return Err(TypeError { message: format!("list type requires an element type {context}") });
-        }
-        return Ok(Type::List(Box::new(parse_type(element_name, context)?)));
-    }
-    match name {
-        "integer" => Ok(Type::Integer),
-        "decimal" => Ok(Type::Decimal),
-        "string" => Ok(Type::String),
-        "boolean" => Ok(Type::Boolean),
-        "null" => Ok(Type::Null),
-        other => Err(TypeError { message: format!("unknown type '{other}' {context}") }),
-    }
-}
-
 fn statements_guarantee_return(statements: &[Stmt]) -> bool {
     statements.iter().any(statement_guarantees_return)
 }
@@ -210,7 +193,7 @@ impl TypeChecker {
             Stmt::Function { name, parameters, parameter_types, return_type, body } => {
                 let previous_return_type = self.current_return_type.clone();
                 self.current_return_type = match return_type.as_deref() {
-                    Some(annotation) => Some(parse_type(annotation, &format!("as return type of function '{name}'"))?),
+                    Some(annotation) => Some(self.parse_type(annotation, &format!("as return type of function '{name}'"))?),
                     None => None,
                 };
                 self.scopes.push(HashMap::new());
@@ -566,6 +549,22 @@ mod tests {
         assert!(check_source(
             "fn integer_only(value: integer) {} mut amount = 1; amount = 2.5; integer_only(amount)"
         ).unwrap_err().contains("expects integer"));
+    }
+
+    #[test]
+    fn validates_structure_construction_and_field_types() {
+        let valid = "struct Profile { city: string } struct Student { name: string, profile: Profile, age: integer } let student: Student = Student { age: 20, profile: Profile { city: \"Lagos\" }, name: \"Ada\" }; print(student.profile.city)";
+        assert!(check_source(valid).is_ok());
+        assert!(check_source("struct Student { age: integer } let s = Student { age: \"old\" }").unwrap_err().contains("expects integer"));
+        assert!(check_source("struct Student { age: integer } let s = Student { }").unwrap_err().contains("missing field"));
+        assert!(check_source("struct Student { age: integer } let s = Student { age: 2, extra: 3 }").unwrap_err().contains("no field 'extra'"));
+        assert!(check_source("let s = Missing { age: 2 }").unwrap_err().contains("unknown structure"));
+    }
+
+    #[test]
+    fn infers_structure_field_access_type() {
+        assert!(check_source("struct Student { age: integer } let s = Student { age: 20 }; mut age = 0; age = s.age").is_ok());
+        assert!(check_source("struct Student { age: integer } let s = Student { age: 20 }; print(s.missing)").unwrap_err().contains("no field 'missing'"));
     }
 
     #[test]
