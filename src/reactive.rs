@@ -162,9 +162,30 @@ fn validate_value(value: &UiValue) -> Result<(), ReactiveError> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueType {
+    Boolean,
+    Integer,
+    Decimal,
+    String,
+}
+
+impl ValueType {
+    fn accepts(self, value: &UiValue) -> bool {
+        matches!(
+            (self, value),
+            (Self::Boolean, UiValue::Boolean(_))
+                | (Self::Integer, UiValue::Integer(_))
+                | (Self::Decimal, UiValue::Decimal(_))
+                | (Self::String, UiValue::String(_))
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentProp {
     pub name: String,
+    pub value_type: ValueType,
     pub default: Option<UiValue>,
     pub required: bool,
 }
@@ -202,10 +223,8 @@ impl ComponentDefinition {
         for prop in &self.props {
             match supplied_props.get(&prop.name).or(prop.default.as_ref()) {
                 Some(value) => {
-                    if let Some(default) = &prop.default {
-                        if !default.same_type(value) {
-                            return Err(ReactiveError(format!("prop '{}' has the wrong value type", prop.name)));
-                        }
+                    if !prop.value_type.accepts(value) {
+                        return Err(ReactiveError(format!("prop '{}' has the wrong value type", prop.name)));
                     }
                     validate_value(value)?;
                     resolved.insert(prop.name.clone(), value.clone());
@@ -269,8 +288,8 @@ mod tests {
         let definition = ComponentDefinition {
             name: "PrimaryButton".into(),
             props: vec![
-                ComponentProp { name: "label".into(), default: None, required: true },
-                ComponentProp { name: "disabled".into(), default: Some(UiValue::Boolean(false)), required: false },
+                ComponentProp { name: "label".into(), value_type: ValueType::String, default: None, required: true },
+                ComponentProp { name: "disabled".into(), value_type: ValueType::Boolean, default: Some(UiValue::Boolean(false)), required: false },
             ],
             slots: vec!["icon".into()],
         };
@@ -287,7 +306,7 @@ mod tests {
     fn component_contract_rejects_missing_props_and_unknown_slots() {
         let definition = ComponentDefinition {
             name: "Card".into(),
-            props: vec![ComponentProp { name: "title".into(), default: None, required: true }],
+            props: vec![ComponentProp { name: "title".into(), value_type: ValueType::String, default: None, required: true }],
             slots: vec!["body".into()],
         };
         assert!(definition.instantiate(BTreeMap::new(), BTreeMap::new()).is_err());
