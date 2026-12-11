@@ -228,6 +228,7 @@ impl Lowerer {
                 self.emit(Instruction::MakeList(elements.len()));
             }
             Expr::Get { .. } => return Err(LowerError { message: "structure field access is not yet supported by the bytecode backend".into() }),
+            Expr::StructInit { .. } => return Err(LowerError { message: "structure construction is not yet supported by the bytecode backend".into() }),
             Expr::Index { collection, index } => {
                 self.expression(collection)?;
                 self.expression(index)?;
