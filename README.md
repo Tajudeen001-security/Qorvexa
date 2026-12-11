@@ -312,3 +312,10 @@ Qorvexa's first-party configuration core is implemented in \`src/config.rs\`. Ho
 Profile values take precedence over shared values; shared values take precedence over schema defaults. Unknown keys, missing required keys, duplicate schema definitions, invalid key names, type mismatches, and non-finite decimals are rejected. Secret values have redacted \`Debug\` output and are retrieved only through the explicit \`get_secret\` accessor.
 
 The host supplies configuration explicitly through \`ConfigInput\`; Qorvexa does not silently read process environment variables, local files, or cloud secret stores. This keeps tests deterministic and lets deployment adapters decide how secrets are loaded. The resolved configuration is currently a Rust framework API and is not yet parsed from \`.qvx\` application declarations or automatically injected into service constructors.
+
+
+### Injecting resolved configuration during service startup
+
+After resolving a ConfigSchema for a deployment profile, hosts can call `ApplicationRuntime::start_with_config(&app, &mut lifecycle, &resolved)`. Implement `ConfiguredServiceLifecycle` and read typed values from the immutable `ResolvedConfig` passed to each `start_with_config` callback. The same validated snapshot is shared across dependency-ordered service startup; service shutdown and startup rollback retain the existing reverse-order guarantees.
+
+Secrets are intentionally accessible to trusted host constructors through `get_secret`, but remain redacted in debug output. This API does not log configuration values or automatically expose them to request handlers. The original `ServiceLifecycle` and `ApplicationRuntime::start` APIs remain supported for applications that do not need configuration injection.
