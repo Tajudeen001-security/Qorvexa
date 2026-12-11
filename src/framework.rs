@@ -473,6 +473,13 @@ mod parser_tests {
     }
 
     #[test]
+    fn parses_ordered_middleware_declarations() {
+        let source = "application Api {\n    use qx.server\n    middleware request_id\n    middleware access_guard\n    route GET \\"/health\\" => health\n}";
+        let app = parse_application_source(source).unwrap();
+        assert_eq!(app.middleware, vec!["request_id", "access_guard"]);
+    }
+
+    #[test]
     fn rejects_invalid_application_syntax_and_duplicate_routes() {
         assert!(parse_application_source("application Broken {\n use qx.server").unwrap_err().0.contains("closing"));
         assert!(parse_application_source("application Bad {\n use qx.server\n route TRACE \"/x\" => handler\n}").unwrap_err().0.contains("unsupported HTTP method"));
@@ -590,6 +597,7 @@ mod http_contract_tests {
         ApplicationDefinition {
             name: "HttpDemo".into(),
             modules: vec!["qx.server".into()],
+            middleware: Vec::new(),
             routes: vec![
                 RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
                 RouteDefinition { method: HttpMethod::Post, path: "/users".into(), handler: "create_user".into() },
