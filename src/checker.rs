@@ -144,6 +144,17 @@ impl Checker {
                     Err(CheckError { message: format!("undefined variable '{name}'") })
                 }
             }
+            Expr::SetField { root, path, value } => {
+                self.check_expr(value)?;
+                match self.lookup(root) {
+                    None => Err(CheckError { message: format!("field assignment through undefined variable '{root}'") }),
+                    Some(binding) if !binding.mutable => Err(CheckError {
+                        message: format!("cannot modify fields through immutable variable '{root}'; declare it with 'mut'")
+                    }),
+                    Some(_) if path.is_empty() => Err(CheckError { message: "field assignment requires at least one field".into() }),
+                    Some(_) => Ok(()),
+                }
+            }
             Expr::Assign { name, value } => {
                 self.check_expr(value)?;
                 match self.lookup(name) {
