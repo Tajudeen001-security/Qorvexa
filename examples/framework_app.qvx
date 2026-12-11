@@ -4,6 +4,9 @@ application JagXService {
     use qx.data
     use qx.identity
 
+    service database: DatabasePool
+    service cache: CacheClient
+
     middleware request_audit
     middleware access_policy
 
