@@ -561,6 +561,7 @@ pub struct ApplicationDefinition {
     pub middleware: Vec<String>,
     pub routes: Vec<RouteDefinition>,
     pub config_schema: ConfigSchema,
+    pub profile_defaults: HashMap<ConfigProfile, ConfigInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -574,7 +575,10 @@ impl std::error::Error for FrameworkError {}
 impl ApplicationDefinition {
     /// Resolve declared application settings using shared values and profile overrides.
     pub fn resolve_config(&self, profile: ConfigProfile, shared: &ConfigInput, profile_values: &ConfigInput) -> Result<ResolvedConfig, FrameworkError> {
-        self.config_schema.resolve(profile, shared, profile_values).map_err(config_framework_error)
+        self.config_schema.resolve_with_profile_defaults(
+            profile, shared, profile_values,
+            self.profile_defaults.get(&profile).unwrap_or(&ConfigInput::new())
+        ).map_err(config_framework_error)
     }
 
     /// Resolve an exact method/path pair without performing network I/O.
@@ -699,7 +703,7 @@ mod tests {
             services: Vec::new(),
             middleware: Vec::new(),
             routes: vec![RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() }],
-            config_schema: ConfigSchema::new(),
+            config_schema: ConfigSchema::new(), profile_defaults: HashMap::new(),
         }
     }
 
@@ -778,6 +782,54 @@ fn list_users(request) {
         invalid_name.name = "JagX Service".into();
         assert!(invalid_name.validate().is_err());
     }
+}
+
+fn parse_application_profile(
+    source: &str,
+    line_no: usize,
+    schema: &ConfigSchema,
+    profiles: &mut HashMap<ConfigProfile, ConfigInput>,
+) -> Result<(), FrameworkError> {
+    let (profile_name, assignment) = source.split_once(char::is_whitespace)
+        .ok_or_else(|| FrameworkError(format!("line {line_no}: profile requires '<environment> key = value'")))?;
+    let profile = match profile_name {
+        "development" => ConfigProfile::Development,
+        "testing" => ConfigProfile::Testing,
+        "production" => ConfigProfile::Production,
+        _ => return Err(FrameworkError(format!("line {line_no}: unsupported deployment profile '{profile_name}'"))),
+    };
+    let (name, raw) = assignment.trim().split_once('=')
+        .ok_or_else(|| FrameworkError(format!("line {line_no}: profile setting requires 'key = value'")))?;
+    let name = name.trim();
+    let raw = raw.trim();
+    let field = schema.field(name)
+        .ok_or_else(|| FrameworkError(format!("line {line_no}: profile setting '{name}' must follow its config declaration")))?;
+    let value = match field.value_type {
+        ConfigType::String => {
+            if raw.len() < 2 || !raw.starts_with('"') || !raw.ends_with('"') {
+                return Err(FrameworkError(format!("line {line_no}: profile string values must be quoted")));
+            }
+            ConfigValue::String(raw[1..raw.len()-1].to_string())
+        }
+        ConfigType::Integer => ConfigValue::Integer(raw.parse::<i64>()
+            .map_err(|_| FrameworkError(format!("line {line_no}: invalid profile integer '{raw}'")))?),
+        ConfigType::Decimal => {
+            let number = raw.parse::<f64>().map_err(|_| FrameworkError(format!("line {line_no}: invalid profile decimal '{raw}'")))?;
+            if !number.is_finite() { return Err(FrameworkError(format!("line {line_no}: profile decimal must be finite"))); }
+            ConfigValue::Decimal(number)
+        }
+        ConfigType::Boolean => match raw {
+            "true" => ConfigValue::Boolean(true),
+            "false" => ConfigValue::Boolean(false),
+            _ => return Err(FrameworkError(format!("line {line_no}: profile boolean must be true or false"))),
+        },
+        ConfigType::Secret => return Err(FrameworkError(format!("line {line_no}: secrets must be supplied by the host, never declared in profile source"))),
+    };
+    let values = profiles.entry(profile).or_insert_with(ConfigInput::new);
+    if values.contains(name) {
+        return Err(FrameworkError(format!("line {line_no}: profile '{profile_name}' defines '{name}' more than once")));
+    }
+    values.set(name, value).map_err(config_framework_error)
 }
 
 fn config_framework_error(error: ConfigError) -> FrameworkError { FrameworkError(error.to_string()) }
@@ -863,6 +915,10 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
             app.modules.push(module.to_string());
             continue;
         }
+        if let Some(profile) = line.strip_prefix("profile ") {
+            parse_application_profile(profile, line_no, &app.config_schema, &mut app.profile_defaults)?;
+            continue;
+        }
         if let Some(config) = line.strip_prefix("config ") {
             parse_application_config(config, line_no, &mut app.config_schema)?;
             continue;
@@ -929,6 +985,12 @@ pub fn describe_application(app: &ApplicationDefinition) -> String {
         let requirement = if field.required { " required" } else { " optional" };
         let default = field.default.as_ref().map(|value| format!(" default={value:?}")).unwrap_or_default();
         output.push_str(&format!("  - {}: {:?}{}{}\n", field.name, field.value_type, requirement, default));
+    }
+    output.push_str("Deployment profile defaults (host values override these):\n");
+    for profile in [ConfigProfile::Development, ConfigProfile::Testing, ConfigProfile::Production] {
+        if let Some(values) = app.profile_defaults.get(&profile) {
+            output.push_str(&format!("  {}: {} setting(s)\n", profile.as_str(), values.len()));
+        }
     }
     output.push_str("Services (explicit registrations required):\n");
     for service in &app.services {
