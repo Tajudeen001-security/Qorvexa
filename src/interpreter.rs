@@ -1,5 +1,5 @@
-use crate::lexer::TokenKind;
-use crate::parser::{Expr, Stmt};
+use crate::lexer::{Lexer, TokenKind};
+use crate::parser::{Expr, Parser, Stmt};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -90,6 +90,73 @@ impl Interpreter {
             self.execute(statement)?;
         }
         Ok(self.output.clone())
+    }
+
+    /// Parse and register a function-only module without executing top-level code.
+    /// Structure declarations are registered first so functions can construct them.
+    pub fn load_function_module(&mut self, source: &str) -> Result<(), RuntimeError> {
+        let tokens = Lexer::new(source).scan_tokens().map_err(|error| RuntimeError {
+            message: format!("module lexical error at {}:{}: {}", error.line, error.column, error.message),
+        })?;
+        let statements = Parser::new(tokens).parse().map_err(|error| RuntimeError {
+            message: format!("module syntax error at {}:{}: {}", error.line, error.column, error.message),
+        })?;
+
+        let mut new_structures: Vec<(String, Vec<String>)> = Vec::new();
+        let mut new_functions: Vec<(String, Vec<String>, Vec<Stmt>)> = Vec::new();
+        for statement in statements {
+            match statement {
+                Stmt::Struct { name, fields } => {
+                    if self.structures.contains_key(&name) || new_structures.iter().any(|(existing, _)| existing == &name) {
+                        return Err(RuntimeError { message: format!("structure '{name}' is already registered") });
+                    }
+                    new_structures.push((name, fields.into_iter().map(|(field, _)| field).collect()));
+                }
+                Stmt::Function { name, parameters, body, .. } => {
+                    if self.functions.contains_key(&name) || new_functions.iter().any(|(existing, _, _)| existing == &name) {
+                        return Err(RuntimeError { message: format!("function '{name}' is already registered") });
+                    }
+                    new_functions.push((name, parameters, body));
+                }
+                _ => return Err(RuntimeError {
+                    message: "function modules may contain only top-level function and structure declarations".into(),
+                }),
+            }
+        }
+
+        for (name, fields) in new_structures { self.structures.insert(name, fields); }
+        for (name, parameters, body) in new_functions {
+            self.functions.insert(name, Function { parameters, body });
+        }
+        Ok(())
+    }
+
+    /// Invoke a previously registered Qorvexa function with runtime values.
+    pub fn call_function(&mut self, name: &str, arguments: Vec<Value>) -> Result<Value, RuntimeError> {
+        let function = self.functions.get(name).cloned()
+            .ok_or_else(|| RuntimeError { message: format!("undefined function '{name}'") })?;
+        if function.parameters.len() != arguments.len() {
+            return Err(RuntimeError { message: format!(
+                "function '{name}' expects {} arguments but got {}",
+                function.parameters.len(), arguments.len()
+            ) });
+        }
+        if self.call_depth >= self.max_call_depth {
+            return Err(RuntimeError { message: "maximum function call depth exceeded".into() });
+        }
+        self.call_depth += 1;
+        self.scopes.push(HashMap::new());
+        for (parameter, value) in function.parameters.iter().zip(arguments) {
+            self.scopes.last_mut().expect("function scope exists")
+                .insert(parameter.clone(), Binding { value, mutable: false });
+        }
+        let result = self.execute_statements(&function.body);
+        self.scopes.pop();
+        self.call_depth -= 1;
+        match result? {
+            Flow::Continue => Ok(Value::Null),
+            Flow::Return(value) => Ok(value),
+        }
     }
 
     fn execute(&mut self, stmt: &Stmt) -> Result<Flow, RuntimeError> {
@@ -467,6 +534,41 @@ mod tests {
         let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Interpreter::new().run(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn loads_function_modules_without_running_top_level_statements() {
+        let mut interpreter = Interpreter::new();
+        let source = r#"
+            struct User { name: string }
+            fn greet(user) { return "Hello " + user.name }
+        "#;
+        interpreter.load_function_module(source).unwrap();
+        let value = Value::Struct {
+            name: "User".into(),
+            fields: Arc::new(vec![("name".into(), Value::String("JagX".into()))]),
+        };
+        assert_eq!(
+            interpreter.call_function("greet", vec![value]).unwrap(),
+            Value::String("Hello JagX".into())
+        );
+    }
+
+    #[test]
+    fn rejects_executable_top_level_module_statements_atomically() {
+        let mut interpreter = Interpreter::new();
+        let source = r#"fn safe() { return 1 } print("must not execute")"#;
+        let error = interpreter.load_function_module(source).unwrap_err();
+        assert!(error.message.contains("only top-level function and structure"));
+        assert!(interpreter.call_function("safe", vec![]).unwrap_err().message.contains("undefined function"));
+    }
+
+    #[test]
+    fn rejects_duplicate_module_symbols_and_bad_call_arity() {
+        let mut interpreter = Interpreter::new();
+        interpreter.load_function_module("fn one() { return 1 }").unwrap();
+        assert!(interpreter.load_function_module("fn one() { return 2 }").unwrap_err().message.contains("already registered"));
+        assert!(interpreter.call_function("one", vec![Value::Null]).unwrap_err().message.contains("expects 0 arguments"));
     }
 
     #[test]
