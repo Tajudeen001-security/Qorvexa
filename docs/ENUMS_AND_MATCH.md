@@ -37,6 +37,7 @@ match state {
 
 - Enum declarations must be at module scope and contain at least one unique variant.
 - Variants are referenced with qualified names such as `ConnectionState.Online`.
+- Enum namespaces can be used as type annotations (for example, `let state: ConnectionState = ConnectionState.Online`); assigning a variant from another enum is rejected by the type checker.
 - A declaration is lowered to an immutable structure namespace. Each variant field contains a qualified string tag, for example `"ConnectionState.Online"`.
 - Match subjects are evaluated once into a generated temporary variable.
 - Match arms are lowered to equality tests and conditional branches, preserving execution in both the tree-walk interpreter and IR VM.
