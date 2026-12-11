@@ -10,6 +10,7 @@ enum Type {
     Boolean,
     Null,
     List(Box<Type>),
+    Struct(String),
     Unknown,
 }
 
@@ -22,6 +23,7 @@ impl Type {
             Type::Boolean => "boolean".into(),
             Type::Null => "null".into(),
             Type::List(element) => format!("list<{}>", element.name()),
+            Type::Struct(name) => name.clone(),
             Type::Unknown => "unknown".into(),
         }
     }
@@ -101,6 +103,7 @@ pub struct TypeChecker {
     scopes: Vec<HashMap<String, BindingType>>,
     functions: HashMap<String, Vec<Type>>,
     return_types: HashMap<String, Type>,
+    structures: HashMap<String, HashMap<String, Type>>,
     current_return_type: Option<Type>,
 }
 
@@ -110,23 +113,46 @@ impl TypeChecker {
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
             return_types: HashMap::new(),
+            structures: HashMap::new(),
             current_return_type: None,
         }
     }
 
     pub fn check(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
+        // Register all structure names before resolving fields so declarations can
+        // refer to structures declared later in the same module.
+        for statement in statements {
+            if let Stmt::Struct { name, .. } = statement {
+                if self.structures.insert(name.clone(), HashMap::new()).is_some() {
+                    return Err(TypeError { message: format!("structure '{name}' is declared more than once") });
+                }
+            }
+        }
+        for statement in statements {
+            if let Stmt::Struct { name, fields } = statement {
+                let mut resolved = HashMap::new();
+                for (field, annotation) in fields {
+                    if resolved.contains_key(field) {
+                        return Err(TypeError { message: format!("field '{field}' is declared more than once in structure '{name}'") });
+                    }
+                    let ty = self.parse_type(annotation, &format!("as field '{field}' of structure '{name}'"))?;
+                    resolved.insert(field.clone(), ty);
+                }
+                self.structures.insert(name.clone(), resolved);
+            }
+        }
         for statement in statements {
             if let Stmt::Function { name, parameter_types, return_type, .. } = statement {
                 let mut types = Vec::with_capacity(parameter_types.len());
                 for annotation in parameter_types {
                     types.push(match annotation.as_deref() {
                         None => Type::Unknown,
-                        Some(annotation) => parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
+                        Some(annotation) => self.parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
                     });
                 }
                 self.functions.insert(name.clone(), types);
                 let return_type = match return_type.as_deref() {
-                    Some(annotation) => parse_type(annotation, &format!("as return type of function '{name}'"))?,
+                    Some(annotation) => self.parse_type(annotation, &format!("as return type of function '{name}'"))?,
                     None => Type::Unknown,
                 };
                 self.return_types.insert(name.clone(), return_type);
@@ -140,19 +166,11 @@ impl TypeChecker {
 
     fn check_statement(&mut self, statement: &Stmt) -> Result<(), TypeError> {
         match statement {
-            Stmt::Struct { name, fields } => {
-                let mut seen = std::collections::HashSet::new();
-                for (field, annotation) in fields {
-                    if !seen.insert(field) {
-                        return Err(TypeError { message: format!("field '{field}' is declared more than once in structure '{name}'") });
-                    }
-                    parse_type(annotation, &format!("as field '{field}' of structure '{name}'"))?;
-                }
-            }
+            Stmt::Struct { .. } => {},
             Stmt::Let { name, mutable, type_annotation, initializer } => {
                 let inferred = self.infer(initializer)?;
                 let ty = if let Some(annotation) = type_annotation {
-                    let expected = parse_type(annotation, &format!("as the type of variable '{name}'"))?;
+                    let expected = self.parse_type(annotation, &format!("as the type of variable '{name}'"))?;
                     if !expected.compatible(&inferred) {
                         return Err(TypeError { message: format!(
                             "type mismatch: variable '{name}' is declared as {}, but its initializer has type {}",
@@ -199,7 +217,7 @@ impl TypeChecker {
                 for (index, parameter) in parameters.iter().enumerate() {
                     let ty = match parameter_types.get(index).and_then(|value| value.as_deref()) {
                         None => Type::Unknown,
-                        Some(annotation) => parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
+                        Some(annotation) => self.parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
                     };
                     self.scopes.last_mut().unwrap().insert(parameter.clone(), BindingType {
                         ty,
@@ -241,6 +259,24 @@ impl TypeChecker {
         Ok(())
     }
 
+    fn parse_type(&self, name: &str, context: &str) -> Result<Type, TypeError> {
+        if let Some(element_name) = name.strip_prefix("list<").and_then(|value| value.strip_suffix('>')) {
+            if element_name.is_empty() {
+                return Err(TypeError { message: format!("list type requires an element type {context}") });
+            }
+            return Ok(Type::List(Box::new(self.parse_type(element_name, context)?)));
+        }
+        match name {
+            "integer" => Ok(Type::Integer),
+            "decimal" => Ok(Type::Decimal),
+            "string" => Ok(Type::String),
+            "boolean" => Ok(Type::Boolean),
+            "null" => Ok(Type::Null),
+            structure if self.structures.contains_key(structure) => Ok(Type::Struct(structure.to_string())),
+            other => Err(TypeError { message: format!("unknown type '{other}' {context}") }),
+        }
+    }
+
     fn infer(&mut self, expr: &Expr) -> Result<Type, TypeError> {
         match expr {
             Expr::Integer(_) => Ok(Type::Integer),
@@ -255,16 +291,41 @@ impl TypeChecker {
                 }
                 Ok(Type::List(Box::new(element_type)))
             }
-            Expr::Get { object, .. } => { self.infer(object)?; Ok(Type::Unknown) }
-            Expr::StructInit { fields, .. } => {
-                let mut seen = std::collections::HashSet::new();
-                for (name, value) in fields {
-                    if !seen.insert(name) {
-                        return Err(TypeError { message: format!("structure initializer field '{name}' is provided more than once") });
-                    }
-                    self.infer(value)?;
+            Expr::Get { object, name } => {
+                match self.infer(object)? {
+                    Type::Struct(struct_name) => self.structures.get(&struct_name)
+                        .and_then(|fields| fields.get(name))
+                        .cloned()
+                        .ok_or_else(|| TypeError { message: format!("structure '{struct_name}' has no field '{name}'") }),
+                    Type::Unknown => Ok(Type::Unknown),
+                    other => Err(TypeError { message: format!("field access requires a structure, got {}", other.name()) }),
                 }
-                Ok(Type::Unknown)
+            }
+            Expr::StructInit { name, fields } => {
+                let expected_fields = self.structures.get(name).cloned()
+                    .ok_or_else(|| TypeError { message: format!("unknown structure '{name}'") })?;
+                let mut seen = std::collections::HashSet::new();
+                for (field_name, value) in fields {
+                    if !seen.insert(field_name) {
+                        return Err(TypeError { message: format!("structure initializer field '{field_name}' is provided more than once") });
+                    }
+                    let actual = self.infer(value)?;
+                    let expected = expected_fields.get(field_name).ok_or_else(|| TypeError {
+                        message: format!("structure '{name}' has no field '{field_name}'"),
+                    })?;
+                    if !expected.compatible(&actual) {
+                        return Err(TypeError { message: format!(
+                            "field '{field_name}' of structure '{name}' expects {}, got {}",
+                            expected.name(), actual.name()
+                        ) });
+                    }
+                }
+                for field_name in expected_fields.keys() {
+                    if !seen.contains(field_name) {
+                        return Err(TypeError { message: format!("missing field '{field_name}' in initializer for structure '{name}'") });
+                    }
+                }
+                Ok(Type::Struct(name.clone()))
             }
             Expr::Index { collection, index } => {
                 let collection_type = self.infer(collection)?;
