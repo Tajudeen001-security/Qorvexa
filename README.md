@@ -336,3 +336,24 @@ application JagXService {
 ```
 
 The application parser rejects duplicate keys, unsupported types, malformed literals, and secret defaults. `describe_application` lists names, types, required/optional status, and non-secret defaults; it never prints runtime secret values. Hosts populate `ConfigInput` and call `app.resolve_config(profile, shared, profile_overrides)`, or use `ApplicationRuntime::start_for_profile` to resolve the schema and construct services in one operation. The profile override wins over shared input, which wins over a declared default. Configuration-aware services receive the same immutable resolved snapshot during startup and can be released with `runtime.shutdown_configured(&mut lifecycle)`; secret values are available only through the explicit `get_secret` accessor. Configuration is not automatically exposed to request handlers.
+
+
+### Deployment profiles in application files
+
+An application may provide safe, non-secret defaults for each deployment profile using one setting per line:
+
+```qvx
+application JagXService {
+    config server.port: integer = 8080
+    config server.debug: boolean = false
+    config database.url: secret required
+
+    profile development server.port = 3000
+    profile development server.debug = true
+    profile testing server.port = 18080
+    profile production server.port = 443
+    profile production server.debug = false
+}
+```
+
+The supported profile names are `development`, `testing`, and `production`. A profile setting must follow its `config` declaration, match its declared type, and may not contain secret material. Resolution precedence is: explicit host profile values, explicit shared host values, application-declared defaults for the selected profile, then the schema's base default. Missing required settings still fail resolution. Use `app.resolve_config(ConfigProfile::Production, &shared, &production_values)` or `ApplicationRuntime::start_for_profile` to select a profile. Profile declarations are defaults, not a deployment system: Qorvexa does not yet load environment variables, secret managers, files, or cloud deployment metadata automatically.
