@@ -4,6 +4,9 @@ application JagXService {
     use qx.data
     use qx.identity
 
+    middleware request_audit
+    middleware access_policy
+
     route GET "/users" => list_users
     route POST "/users" => create_user
     route GET "/health" => health_check
