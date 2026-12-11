@@ -37,3 +37,17 @@ The default Vercel Sandbox image is not assumed to contain Rust. Toolchain avail
 ## Design
 
 Responsive dark interface, no external frontend framework. Google Fonts are optional; system fallbacks remain available.
+
+## Building the Rust Sandbox image
+
+The runner image definition is in `sandbox-runner/Dockerfile`. Build and push it to Vercel Container Registry (VCR) from the `website/` directory using a Vercel-linked local checkout:
+
+```bash
+cd website
+vercel vcr login docker
+vercel vcr build docker sandbox-runner qorvexa-runner:stable --push
+```
+
+Set the Vercel project environment variable `QORVEXA_SANDBOX_IMAGE` to the exact image reference printed by VCR. The image is built with the Rust toolchain in advance; user programs execute later with sandbox egress denied. For production reproducibility, record and use the immutable image digest rather than a rolling tag.
+
+The gateway remains disabled until the sandbox image exists, the team has Sandbox entitlement, the repository can be checked out (public source or a narrowly scoped read-only `GITHUB_TOKEN`), and shared rate limiting plus Vercel Firewall rules are operational. The current endpoint does not claim those account-level prerequisites have been provisioned.
