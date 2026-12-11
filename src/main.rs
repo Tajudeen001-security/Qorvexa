@@ -44,6 +44,7 @@ fn usage(program: &str) {
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
     eprintln!("  {program} framework           Inspect Qorvexa full-stack framework modules");
     eprintln!("  {program} app-check <app.qvx> [handlers.qvx] Parse app declarations and optionally bind routes to Qorvexa functions");
+    eprintln!("  {program} app-route <app.qvx> <METHOD> <PATH> Resolve an exact framework route");
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
@@ -160,6 +161,24 @@ fn run() -> Result<(), String> {
         for target in target::TARGETS {
             println!("  {:<10} {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
         }
+        return Ok(());
+    }
+
+    if args.len() == 5 && args[1] == "app-route" {
+        let path = args[2].as_str();
+        let method = framework::HttpMethod::parse(&args[3])
+            .map_err(|error| error.to_string())?;
+        let route_path = args[4].as_str();
+        let source = read_source(path)?;
+        let app = framework::parse_application_source(&source)
+            .map_err(|error| format!("{path}: framework application error: {error}"))?;
+        match app.resolve_route(method, route_path) {
+            Ok(route) => {
+                println!("{} {} => {}", route.method.as_str(), route.path, route.handler);
+                Ok(())
+            }
+            Err(error) => Err(format!("{} {}: {}", method.as_str(), route_path, error)),
+        }?;
         return Ok(());
     }
 
