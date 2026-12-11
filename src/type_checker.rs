@@ -65,19 +65,37 @@ struct BindingType {
     mutable: bool,
 }
 
+fn parse_type(name: &str, context: &str) -> Result<Type, TypeError> {
+    match name {
+        "integer" => Ok(Type::Integer),
+        "decimal" => Ok(Type::Decimal),
+        "string" => Ok(Type::String),
+        "boolean" => Ok(Type::Boolean),
+        "null" => Ok(Type::Null),
+        other => Err(TypeError { message: format!("unknown type '{other}' {context}") }),
+    }
+}
+
 pub struct TypeChecker {
     scopes: Vec<HashMap<String, BindingType>>,
     functions: HashMap<String, Vec<Type>>,
+    return_types: HashMap<String, Type>,
+    current_return_type: Option<Type>,
 }
 
 impl TypeChecker {
     pub fn new() -> Self {
-        Self { scopes: vec![HashMap::new()], functions: HashMap::new() }
+        Self {
+            scopes: vec![HashMap::new()],
+            functions: HashMap::new(),
+            return_types: HashMap::new(),
+            current_return_type: None,
+        }
     }
 
     pub fn check(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
         for statement in statements {
-            if let Stmt::Function { name, parameter_types, .. } = statement {
+            if let Stmt::Function { name, parameter_types, return_type, .. } = statement {
                 let mut types = Vec::with_capacity(parameter_types.len());
                 for annotation in parameter_types {
                     types.push(match annotation.as_deref() {
@@ -91,6 +109,11 @@ impl TypeChecker {
                     });
                 }
                 self.functions.insert(name.clone(), types);
+                let return_type = match return_type.as_deref() {
+                    Some(annotation) => parse_type(annotation, &format!("as return type of function '{name}'"))?,
+                    None => Type::Unknown,
+                };
+                self.return_types.insert(name.clone(), return_type);
             }
         }
         for statement in statements {
@@ -129,7 +152,12 @@ impl TypeChecker {
                 self.infer(condition)?;
                 self.check_statement(body)?;
             }
-            Stmt::Function { parameters, parameter_types, body, .. } => {
+            Stmt::Function { name, parameters, parameter_types, return_type, body } => {
+                let previous_return_type = self.current_return_type.clone();
+                self.current_return_type = match return_type.as_deref() {
+                    Some(annotation) => Some(parse_type(annotation, &format!("as return type of function '{name}'"))?),
+                    None => None,
+                };
                 self.scopes.push(HashMap::new());
                 for (index, parameter) in parameters.iter().enumerate() {
                     let ty = match parameter_types.get(index).and_then(|value| value.as_deref()) {
@@ -153,9 +181,18 @@ impl TypeChecker {
                     }
                 }
                 self.scopes.pop();
+                self.current_return_type = previous_return_type;
             }
             Stmt::Return(value) => {
-                if let Some(expr) = value { self.infer(expr)?; }
+                let actual = if let Some(expr) = value { self.infer(expr)? } else { Type::Null };
+                if let Some(expected) = &self.current_return_type {
+                    if !expected.compatible(&actual) {
+                        return Err(TypeError { message: format!(
+                            "return type mismatch: function expects {}, got {}",
+                            expected.name(), actual.name()
+                        ) });
+                    }
+                }
             }
         }
         Ok(())
@@ -277,7 +314,7 @@ impl TypeChecker {
                                 return Err(TypeError { message: format!("argument {} of function '{name}' expects {}, got {}", index + 1, expected.name(), actual.name()) });
                             }
                         }
-                        return Ok(Type::Unknown);
+                        return Ok(self.return_types.get(name).cloned().unwrap_or(Type::Unknown));
                     }
                 }
                 Ok(Type::Unknown)
@@ -354,6 +391,15 @@ mod tests {
     fn infers_to_string_as_string() {
         assert!(check_source("let label = to_string(42) + \" points\"; print(label)").is_ok());
         assert!(check_source("print(to_string())").unwrap_err().contains("to_string expects 1 argument"));
+    }
+
+    #[test]
+    fn validates_typed_function_returns_and_infers_call_type() {
+        assert!(check_source("fn add(a: integer, b: integer) -> integer { return a + b } let total = add(2, 3); mut count = 0; count = total").is_ok());
+        assert!(check_source("fn bad() -> integer { return \"wrong\" }").unwrap_err().contains("return type mismatch"));
+        assert!(check_source("fn bad() -> string { return 12 }").unwrap_err().contains("return type mismatch"));
+        assert!(check_source("fn bad() -> integer { return }").unwrap_err().contains("return type mismatch"));
+        assert!(check_source("fn bad() -> unknown { return 1 }").unwrap_err().contains("unknown type"));
     }
 
     #[test]
