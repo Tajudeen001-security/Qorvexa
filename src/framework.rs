@@ -220,7 +220,19 @@ pub fn execute_application_request(
     handler_source: &str,
     request: &HttpRequest,
 ) -> Result<HttpResponse, FrameworkError> {
-    app.validate()?;
+    execute_application_request_with_services(app, handler_source, request, &ServiceRegistry::new())
+}
+
+/// Execute an application request with its explicitly registered application services.
+/// Declared services are validated before route code is invoked and are exposed to
+/// handlers at request.context.services.<service_name>.
+pub fn execute_application_request_with_services(
+    app: &ApplicationDefinition,
+    handler_source: &str,
+    request: &HttpRequest,
+    services: &ServiceRegistry,
+) -> Result<HttpResponse, FrameworkError> {
+    app.validate_services(services)?;
     request.validate()?;
     let route = app.resolve_route(request.method, &request.path)
         .map_err(|error| FrameworkError(error.to_string()))?;
@@ -237,11 +249,21 @@ pub fn execute_application_request(
         ]),
     }).collect::<Vec<_>>();
     let request_context = RequestContext::new(app.name.clone());
+    let service_values = app.services.iter().map(|service| {
+        let value = services.get(&service.name, &service.type_name)
+            .expect("application services were validated before request execution").clone();
+        (service.name.clone(), value)
+    }).collect::<Vec<_>>();
+    let services_value = Value::Struct {
+        name: "QxServices".into(),
+        fields: Arc::new(service_values),
+    };
     let context_value = Value::Struct {
         name: "QxContext".into(),
         fields: Arc::new(vec![
             ("application".into(), Value::String(request_context.application)),
             ("request_id".into(), Value::String(request_context.request_id)),
+            ("services".into(), services_value),
         ]),
     };
     let request_value = Value::Struct {
@@ -457,6 +479,26 @@ mod tests {
             middleware: Vec::new(),
             routes: vec![RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() }],
         }
+    }
+
+    #[test]
+    fn application_services_are_injected_into_request_context() {
+        let mut app = sample();
+        app.services.push(ServiceDefinition { name: "database".into(), type_name: "DatabasePool".into() });
+        let mut services = ServiceRegistry::new();
+        services.register("database", "DatabasePool", Value::String("db-ready".into())).unwrap();
+        let handlers = r#"
+fn list_users(request) {
+    return request.context.services.database
+}
+"#;
+        let response = execute_application_request_with_services(
+            &app, handlers, &HttpRequest::new(HttpMethod::Get, "/users"), &services
+        ).unwrap();
+        assert_eq!(response.body, "db-ready");
+        assert!(execute_application_request(
+            &app, handlers, &HttpRequest::new(HttpMethod::Get, "/users")
+        ).unwrap_err().0.contains("not registered"));
     }
 
     #[test]
