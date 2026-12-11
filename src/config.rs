@@ -128,14 +128,27 @@ impl ConfigSchema {
 
     pub fn fields(&self) -> &[ConfigField] { &self.fields }
 
+    pub fn field(&self, name: &str) -> Option<&ConfigField> { self.fields.iter().find(|field| field.name == name) }
+
     pub fn resolve(
         &self,
         profile: ConfigProfile,
         shared: &ConfigInput,
         profile_values: &ConfigInput,
     ) -> Result<ResolvedConfig, ConfigError> {
+        self.resolve_with_profile_defaults(profile, shared, profile_values, &ConfigInput::new())
+    }
+
+    /// Resolve with application-declared profile defaults beneath explicit host values.
+    pub fn resolve_with_profile_defaults(
+        &self,
+        profile: ConfigProfile,
+        shared: &ConfigInput,
+        profile_values: &ConfigInput,
+        profile_defaults: &ConfigInput,
+    ) -> Result<ResolvedConfig, ConfigError> {
         let known = self.fields.iter().map(|field| field.name.as_str()).collect::<HashSet<_>>();
-        for key in shared.values.keys().chain(profile_values.values.keys()) {
+        for key in shared.values.keys().chain(profile_values.values.keys()).chain(profile_defaults.values.keys()) {
             if !known.contains(key.as_str()) {
                 return Err(ConfigError(format!("unknown configuration key '{key}'")));
             }
@@ -145,6 +158,7 @@ impl ConfigSchema {
         for field in &self.fields {
             let selected = profile_values.values.get(&field.name)
                 .or_else(|| shared.values.get(&field.name))
+                .or_else(|| profile_defaults.values.get(&field.name))
                 .or(field.default.as_ref());
             match selected {
                 Some(value) => {
