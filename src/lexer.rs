@@ -2,7 +2,7 @@
 pub enum TokenKind {
     Identifier(String), Integer(String), Decimal(String), StringLiteral(String),
     Fn, Struct, Let, Mut, Return, If, Else, While, True, False, Null, Print,
-    LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Arrow,
+    LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Dot, Arrow,
     Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
     Greater, GreaterEqual, Eof,
 }
@@ -49,6 +49,7 @@ impl Lexer {
                 ',' => tokens.push(self.token(TokenKind::Comma)),
                 ';' => tokens.push(self.token(TokenKind::Semicolon)),
                 ':' => tokens.push(self.token(TokenKind::Colon)),
+                '.' => tokens.push(self.token(TokenKind::Dot)),
                 '+' => tokens.push(self.token(TokenKind::Plus)),
                 '*' => tokens.push(self.token(TokenKind::Star)),
                 '/' if self.matches('/') => { while self.peek() != '\n' && !self.is_at_end() { self.advance(); } }
@@ -141,6 +142,12 @@ mod tests {
         assert!(Lexer::new("let nothing = null").scan_tokens().unwrap().iter().any(|t| t.kind == TokenKind::Null));
         assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
     }
+    #[test]
+    fn tokenizes_field_access_dot() {
+        let tokens = Lexer::new("student.name").scan_tokens().unwrap();
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::Dot));
+    }
+
     #[test]
     fn reports_unterminated_string() {
         let error = Lexer::new("\"unfinished").scan_tokens().unwrap_err();
