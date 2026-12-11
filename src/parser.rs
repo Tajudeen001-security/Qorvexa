@@ -19,7 +19,7 @@ pub enum Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
-    Let { name: String, mutable: bool, initializer: Expr },
+    Let { name: String, mutable: bool, type_annotation: Option<String>, initializer: Expr },
     Print(Expr),
     Expression(Expr),
     Block(Vec<Stmt>),
@@ -97,10 +97,15 @@ impl Parser {
 
     fn let_declaration(&mut self, mutable: bool) -> Result<Stmt, ParseError> {
         let name = self.consume_identifier("expected variable name")?;
-        self.consume(&TokenKind::Equal, "expected '=' after variable name")?;
+        let type_annotation = if self.matches(&[TokenKind::Colon]) {
+            Some(self.consume_identifier("expected type name after ':'")?)
+        } else {
+            None
+        };
+        self.consume(&TokenKind::Equal, "expected '=' after variable name or type")?;
         let initializer = self.expression()?;
         self.matches(&[TokenKind::Semicolon]);
-        Ok(Stmt::Let { name, mutable, initializer })
+        Ok(Stmt::Let { name, mutable, type_annotation, initializer })
     }
 
     fn statement(&mut self) -> Result<Stmt, ParseError> {
@@ -403,6 +408,13 @@ mod tests {
         let statements = parse("fn sum(a: integer, b: integer) -> integer { return a + b }").unwrap();
         assert!(matches!(&statements[0], Stmt::Function { return_type, .. }
             if return_type.as_deref() == Some("integer")));
+    }
+
+    #[test]
+    fn parses_typed_variable_declarations() {
+        let statements = parse("let age: integer = 20; mut name: string = \"JagX\"").unwrap();
+        assert!(matches!(&statements[0], Stmt::Let { type_annotation, .. } if type_annotation.as_deref() == Some("integer")));
+        assert!(matches!(&statements[1], Stmt::Let { type_annotation, .. } if type_annotation.as_deref() == Some("string")));
     }
 
     #[test]
