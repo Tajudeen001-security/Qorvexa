@@ -184,3 +184,10 @@ The isolated component parser is now connected to the reactive state store and s
 ## 11.2 Responsive component stylesheet output
 
 The UI compiler exposes `ui-css` and `ui-css-dark` CLI commands. They validate the component source and emit a responsive stylesheet using the existing design-token and CSS validation layer. The generated rules include mobile-first layout, light/dark token palettes, keyboard focus indication, text wrapping, and medium/large viewport constraints. This is a starter HTML/CSS output path, not a complete styling DSL, browser runtime, or native styling backend.
+
+
+## Qorvexa-owned frontend intermediate representation
+
+The frontend architecture is now explicitly platform-neutral. `src/qx_ui.rs` defines Qorvexa widgets, layout modes, typed values and bindings, and semantic event bindings. The initial `ui-tree` command lowers the current component AST into this representation. This model is the intended source of truth for all frontend targets.
+
+HTML and CSS generation are optional experimental adapters, not language primitives and not required runtime dependencies. A future browser backend may choose a browser-specific output strategy; Android and iOS backends must map the Qorvexa UI model to actual native platform views and event/lifecycle APIs. Native backends, browser runtime, full layout engine, accessibility adapters, animation engine, and target packaging are not implemented yet. No native or browser target should be marked supported until those paths are built and tested independently.
