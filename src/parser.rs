@@ -1,4 +1,5 @@
 use crate::lexer::{Token, TokenKind};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
@@ -43,22 +44,32 @@ pub struct ParseError {
 pub struct Parser {
     tokens: Vec<Token>,
     current: usize,
+    enum_variants: HashMap<String, Vec<String>>,
+    match_temp_counter: usize,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, current: 0 }
+        Self { tokens, current: 0, enum_variants: HashMap::new(), match_temp_counter: 0 }
     }
 
     pub fn parse(&mut self) -> Result<Vec<Stmt>, ParseError> {
         let mut statements = Vec::new();
         while !self.is_at_end() {
-            statements.push(self.declaration()?);
+            if self.matches(&[TokenKind::Enum]) {
+                statements.extend(self.enum_declaration()?);
+            } else {
+                statements.push(self.declaration()?);
+            }
         }
         Ok(statements)
     }
 
     fn declaration(&mut self) -> Result<Stmt, ParseError> {
+        if self.check(&TokenKind::Enum) {
+            let token = self.peek();
+            return Err(ParseError { message: "enum declarations are only allowed at module scope".into(), line: token.line, column: token.column });
+        }
         if self.matches(&[TokenKind::Fn]) {
             return self.function();
         }
@@ -88,6 +99,131 @@ impl Parser {
         }
         self.consume(&TokenKind::RightBrace, "expected '}' after structure fields")?;
         Ok(Stmt::Struct { name, fields })
+    }
+
+
+    fn enum_declaration(&mut self) -> Result<Vec<Stmt>, ParseError> {
+        let name = self.consume_identifier("expected enum name")?;
+        if self.enum_variants.contains_key(&name) {
+            let token = self.previous();
+            return Err(ParseError { message: format!("enum '{name}' is declared more than once"), line: token.line, column: token.column });
+        }
+        self.consume(&TokenKind::LeftBrace, "expected '{' after enum name")?;
+        let mut variants = Vec::new();
+        let mut seen = HashSet::new();
+        while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
+            let variant = self.consume_identifier("expected enum variant name")?;
+            if !seen.insert(variant.clone()) {
+                let token = self.previous();
+                return Err(ParseError { message: format!("enum variant '{variant}' is declared more than once"), line: token.line, column: token.column });
+            }
+            variants.push(variant);
+            if !self.matches(&[TokenKind::Comma]) { break; }
+            if self.check(&TokenKind::RightBrace) { break; }
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after enum variants")?;
+        if variants.is_empty() {
+            let token = self.previous();
+            return Err(ParseError { message: format!("enum '{name}' must declare at least one variant"), line: token.line, column: token.column });
+        }
+        self.enum_variants.insert(name.clone(), variants.clone());
+        let fields = variants.iter().map(|variant| (variant.clone(), "string".to_string())).collect::<Vec<_>>();
+        let values = variants.iter().map(|variant| (variant.clone(), Expr::String(format!("{name}.{variant}")))).collect::<Vec<_>>();
+        Ok(vec![
+            Stmt::Struct { name: name.clone(), fields },
+            Stmt::Let {
+                name: name.clone(),
+                mutable: false,
+                type_annotation: None,
+                initializer: Expr::StructInit { name, fields: values },
+            },
+        ])
+    }
+
+    fn match_statement(&mut self) -> Result<Stmt, ParseError> {
+        let subject = self.expression()?;
+        self.consume(&TokenKind::LeftBrace, "expected '{' after match subject")?;
+        let mut arms: Vec<(Option<String>, Stmt)> = Vec::new();
+        let mut enum_name: Option<String> = None;
+        let mut covered = HashSet::new();
+        let mut wildcard_seen = false;
+        while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
+            let first = self.consume_identifier("expected enum variant or '_' in match arm")?;
+            let pattern = if first == "_" {
+                if wildcard_seen { return Err(self.error_here("match may contain only one wildcard arm")); }
+                wildcard_seen = true;
+                None
+            } else {
+                if wildcard_seen { return Err(self.error_here("wildcard arm must be the final match arm")); }
+                self.consume(&TokenKind::Dot, "expected '.' in qualified enum match pattern")?;
+                let variant = self.consume_identifier("expected enum variant after '.'")?;
+                let known = self.enum_variants.get(&first)
+                    .ok_or_else(|| self.error_here(&format!("unknown enum '{first}' in match pattern")))?;
+                if !known.contains(&variant) {
+                    return Err(self.error_here(&format!("enum '{first}' has no variant '{variant}'")));
+                }
+                if let Some(expected) = &enum_name {
+                    if expected != &first {
+                        return Err(self.error_here("all match arms must use variants from the same enum"));
+                    }
+                } else {
+                    enum_name = Some(first.clone());
+                }
+                if !covered.insert(variant.clone()) {
+                    return Err(self.error_here(&format!("duplicate match arm '{first}.{variant}'")));
+                }
+                Some(format!("{first}.{variant}"))
+            };
+            self.consume(&TokenKind::FatArrow, "expected '=>' after match pattern")?;
+            let body = self.statement_or_block()?;
+            arms.push((pattern, body));
+            if self.matches(&[TokenKind::Comma]) { continue; }
+            if !self.check(&TokenKind::RightBrace) {
+                return Err(self.error_here("expected ',' between match arms"));
+            }
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after match arms")?;
+        if arms.is_empty() { return Err(self.error_here("match requires at least one arm")); }
+        if !wildcard_seen {
+            let name = enum_name.as_ref().ok_or_else(|| self.error_here("match requires enum variant arms or a wildcard"))?;
+            let variants = self.enum_variants.get(name).expect("enum name was validated");
+            let missing = variants.iter().filter(|variant| !covered.contains(*variant)).cloned().collect::<Vec<_>>();
+            if !missing.is_empty() {
+                return Err(self.error_here(&format!("non-exhaustive match for '{name}'; missing: {}", missing.join(", "))));
+            }
+        }
+        let mut temp = format!("__qvx_match_{}", self.match_temp_counter);
+        self.match_temp_counter += 1;
+        while self.tokens.iter().any(|token| matches!(&token.kind, TokenKind::Identifier(name) if name == &temp)) {
+            temp = format!("__qvx_match_{}", self.match_temp_counter);
+            self.match_temp_counter += 1;
+        }
+        let mut fallback: Option<Box<Stmt>> = None;
+        for (pattern, body) in arms.into_iter().rev() {
+            if let Some(pattern) = pattern {
+                let condition = Expr::Binary {
+                    left: Box::new(Expr::Variable(temp.clone())),
+                    operator: TokenKind::EqualEqual,
+                    right: Box::new(Expr::String(pattern)),
+                };
+                fallback = Some(Box::new(Stmt::If {
+                    condition,
+                    then_branch: Box::new(body),
+                    else_branch: fallback,
+                }));
+            } else {
+                fallback = Some(Box::new(body));
+            }
+        }
+        Ok(Stmt::Block(vec![
+            Stmt::Let { name: temp, mutable: false, type_annotation: None, initializer: subject },
+            *fallback.expect("non-empty match has a body"),
+        ]))
+    }
+
+    fn error_here(&self, message: &str) -> ParseError {
+        let token = self.peek();
+        ParseError { message: message.into(), line: token.line, column: token.column }
     }
 
     fn function(&mut self) -> Result<Stmt, ParseError> {
@@ -132,6 +268,7 @@ impl Parser {
     }
 
     fn statement(&mut self) -> Result<Stmt, ParseError> {
+        if self.matches(&[TokenKind::Match]) { return self.match_statement(); }
         if self.matches(&[TokenKind::Print]) {
             let value = self.expression()?;
             self.matches(&[TokenKind::Semicolon]);
