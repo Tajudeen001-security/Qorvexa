@@ -1,0 +1,23 @@
+struct Address {
+    city: string,
+    country: string
+}
+
+struct Student {
+    name: string,
+    age: integer,
+    address: Address
+}
+
+let student = Student {
+    name: "Ada",
+    age: 20,
+    address: Address {
+        city: "Lagos",
+        country: "Nigeria"
+    }
+}
+
+print(student.name)
+print(student.address.city)
+print(student.address.country)
