@@ -1187,7 +1187,7 @@ mod lifecycle_tests {
         let mut shared = ConfigInput::new();
         shared.set("database.url", ConfigValue::Secret("postgres://private".into())).unwrap();
         let mut lifecycle = ConfigRecordingLifecycle::default();
-        let runtime = ApplicationRuntime::start_for_profile(
+        let mut runtime = ApplicationRuntime::start_for_profile(
             &app, &mut lifecycle, ConfigProfile::Production, &shared, &ConfigInput::new()
         ).unwrap();
         assert_eq!(lifecycle.observed_port, Some(8080));
@@ -1203,12 +1203,15 @@ mod lifecycle_tests {
         let mut lifecycle = RecordingLifecycle::default();
         let mut runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
         assert_eq!(runtime.application(), "LifecycleApp");
+        assert_eq!(runtime.state(), RuntimeState::Running);
         assert_eq!(runtime.services().get("database", "DatabasePool").unwrap(),
             &Value::String("database-ready".into()));
         assert_eq!(runtime.services().get("cache", "CacheClient").unwrap(),
             &Value::String("cache-ready".into()));
         assert_eq!(lifecycle.events, vec!["start:database", "start:cache"]);
 
+        runtime.shutdown(&mut lifecycle).unwrap();
+        assert_eq!(runtime.state(), RuntimeState::Stopped);
         runtime.shutdown(&mut lifecycle).unwrap();
         assert_eq!(lifecycle.events, vec![
             "start:database", "start:cache", "stop:cache", "stop:database"
@@ -1239,6 +1242,9 @@ mod lifecycle_tests {
         let mut runtime = ApplicationRuntime::start(&app, &mut lifecycle).unwrap();
         let error = runtime.shutdown(&mut lifecycle).unwrap_err();
         assert!(error.0.contains("service 'cache'"));
+        assert_eq!(runtime.state(), RuntimeState::Failed);
+        let repeated = runtime.shutdown(&mut lifecycle).unwrap_err();
+        assert!(repeated.0.contains("runtime failed"));
         assert_eq!(lifecycle.events, vec![
             "start:database", "start:cache", "stop:cache", "stop:database"
         ]);
