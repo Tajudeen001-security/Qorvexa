@@ -269,4 +269,10 @@ mod tests {
     fn rejects_return_outside_function() {
         assert!(check_source("return 3").unwrap_err().contains("inside a function"));
     }
+
+    #[test]
+    fn accepts_enum_and_match_after_parser_lowering() {
+        let source = "enum State { Offline, Online } let current = State.Online; match current { State.Offline => print(0), State.Online => print(1) }";
+        assert!(check_source(source).is_ok());
+    }
 }
