@@ -14,6 +14,7 @@ mod ui_compile;
 mod qx_ui;
 mod ui_library;
 mod framework;
+mod config;
 mod vm;
 
 use checker::Checker;
