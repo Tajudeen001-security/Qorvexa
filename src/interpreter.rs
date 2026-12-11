@@ -208,6 +208,13 @@ impl Interpreter {
                     self.output.push(value.to_string());
                     return Ok(Value::Null);
                 }
+                if name == "type_of" {
+                    if arguments.len() != 1 {
+                        return Err(RuntimeError { message: "type_of expects exactly one argument".into() });
+                    }
+                    let value = self.evaluate(&arguments[0])?;
+                    return Ok(Value::String(value.type_name().into()));
+                }
                 if name == "len" {
                     if arguments.len() != 1 {
                         return Err(RuntimeError { message: "len expects exactly one argument".into() });
@@ -288,6 +295,17 @@ impl Interpreter {
 }
 
 impl Value {
+    fn type_name(&self) -> &'static str {
+        match self {
+            Value::Integer(_) => "integer",
+            Value::Decimal(_) => "decimal",
+            Value::String(_) => "string",
+            Value::Boolean(_) => "boolean",
+            Value::Null => "null",
+            Value::List(_) => "list",
+        }
+    }
+
     fn truthy(&self) -> bool {
         match self {
             Value::Boolean(v) => *v,
@@ -373,6 +391,11 @@ mod tests {
     #[test]
     fn prints_null_literal() {
         assert_eq!(execute("print(null)").unwrap(), vec!["null"]);
+    }
+
+    #[test]
+    fn type_of_reports_runtime_value_types() {
+        assert_eq!(execute("print(type_of(7)); print(type_of(2.5)); print(type_of(\"hi\")); print(type_of(true)); print(type_of(null)); print(type_of([1, 2]))").unwrap(), vec!["integer", "decimal", "string", "boolean", "null", "list"]);
     }
 
     #[test]
