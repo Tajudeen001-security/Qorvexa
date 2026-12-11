@@ -561,4 +561,13 @@ mod tests {
         let source = "if (true) { print(1) } else { print(2) } while (false) { print(3) }";
         assert_eq!(execute(source).unwrap(), vec!["1"]);
     }
+
+    #[test]
+    fn mutates_top_level_and_nested_structure_fields() {
+        let source = "struct Profile { city: string } struct Student { age: integer, profile: Profile } mut student = Student { age: 20, profile: Profile { city: \"Lagos\" } }; student.age = 21; student.profile.city = \"Abuja\"; print(student.age); print(student.profile.city)";
+        assert_eq!(execute(source).unwrap(), vec!["21", "Abuja"]);
+        assert!(execute("struct Student { age: integer } let student = Student { age: 20 }; student.age = 21").unwrap_err().contains("immutable variable"));
+        assert!(execute("struct Student { age: integer } mut student = Student { age: 20 }; student.missing = 21").unwrap_err().contains("no field 'missing'"));
+    }
+
 }
