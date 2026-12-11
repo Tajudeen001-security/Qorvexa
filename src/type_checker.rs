@@ -139,8 +139,20 @@ impl TypeChecker {
 
     fn check_statement(&mut self, statement: &Stmt) -> Result<(), TypeError> {
         match statement {
-            Stmt::Let { name, mutable, initializer } => {
-                let ty = self.infer(initializer)?;
+            Stmt::Let { name, mutable, type_annotation, initializer } => {
+                let inferred = self.infer(initializer)?;
+                let ty = if let Some(annotation) = type_annotation {
+                    let expected = parse_type(annotation, &format!("as the type of variable '{name}'"))?;
+                    if !expected.compatible(&inferred) {
+                        return Err(TypeError { message: format!(
+                            "type mismatch: variable '{name}' is declared as {}, but its initializer has type {}",
+                            expected.name(), inferred.name()
+                        ) });
+                    }
+                    expected
+                } else {
+                    inferred
+                };
                 let scope = self.scopes.last_mut().expect("type checker always has a scope");
                 if scope.contains_key(name) {
                     return Err(TypeError { message: format!("'{name}' is already declared in this scope") });
