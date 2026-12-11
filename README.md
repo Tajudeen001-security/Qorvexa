@@ -181,3 +181,10 @@ The component compiler can emit validated light or dark responsive CSS:
 - `qorvexa ui-css-dark examples/ui_counter.qvx`
 
 The initial stylesheet includes mobile-first component layout, design-token variables, accessible keyboard focus styling, text wrapping, and medium/large viewport sizing. These are starter styles for the current HTML component subset; custom style syntax, browser interaction hydration, animation semantics, and native Android/iOS style adapters are not implemented yet.
+
+
+## Qorvexa-owned frontend architecture
+
+The frontend's source of truth is Qorvexa's platform-neutral UI model in `src/qx_ui.rs`, not HTML, CSS, React Native, Swift, or Kotlin. The current `ui-tree` command lowers the initial component DSL into Qorvexa widgets, layout modes, typed values, state bindings, and event bindings. Platform backends are intended to consume this model directly and implement their own layout, rendering, input, accessibility, animation, and lifecycle behavior.
+
+`ui-html` and `ui-css` are retained as experimental compatibility/export paths only. They are not required by the Qorvexa language model and are not evidence of a completed browser or native runtime. Android and iOS still require real native renderers, SDK integration, packaging, and device-level conformance tests.
