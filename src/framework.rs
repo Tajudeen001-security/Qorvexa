@@ -151,6 +151,111 @@ impl ServiceRegistry {
     pub fn is_empty(&self) -> bool { self.entries.is_empty() }
 }
 
+    fn unregister(&mut self, name: &str) -> Option<Value> {
+        self.entries.remove(name).map(|entry| entry.value)
+    }
+}
+
+/// Host-owned callbacks for constructing and releasing application services.
+/// Implementations may open real resources; Qorvexa itself does not guess how
+/// to construct database pools, sockets, model sessions, or cloud clients.
+pub trait ServiceLifecycle {
+    fn start(&mut self, service: &ServiceDefinition) -> Result<Value, FrameworkError>;
+    fn stop(&mut self, service: &ServiceDefinition, value: Value) -> Result<(), FrameworkError>;
+}
+
+/// A started application service scope. Services are started in declaration
+/// order and released in reverse order. Call shutdown explicitly; this API is
+/// synchronous and does not imply an async runtime or automatic Drop cleanup.
+pub struct ApplicationRuntime {
+    application: String,
+    services: ServiceRegistry,
+    started: Vec<ServiceDefinition>,
+}
+
+impl ApplicationRuntime {
+    pub fn start(
+        app: &ApplicationDefinition,
+        lifecycle: &mut dyn ServiceLifecycle,
+    ) -> Result<Self, FrameworkError> {
+        app.validate()?;
+        let mut runtime = Self {
+            application: app.name.clone(),
+            services: ServiceRegistry::new(),
+            started: Vec::new(),
+        };
+
+        for definition in &app.services {
+            let value = match lifecycle.start(definition) {
+                Ok(value) => value,
+                Err(error) => {
+                    let rollback_errors = runtime.release_started(lifecycle);
+                    if rollback_errors.is_empty() {
+                        return Err(FrameworkError(format!(
+                            "application '{}' failed to start service '{}': {}",
+                            app.name, definition.name, error
+                        )));
+                    }
+                    return Err(FrameworkError(format!(
+                        "application '{}' failed to start service '{}': {}; rollback errors: {}",
+                        app.name, definition.name, error, rollback_errors.join("; ")
+                    )));
+                }
+            };
+
+            if let Err(error) = runtime.services.register(
+                definition.name.clone(),
+                definition.type_name.clone(),
+                value.clone(),
+            ) {
+                let stop_error = lifecycle.stop(definition, value).err().map(|e| e.to_string());
+                let rollback_errors = runtime.release_started(lifecycle);
+                let mut details = Vec::new();
+                if let Some(error) = stop_error { details.push(error); }
+                details.extend(rollback_errors);
+                return Err(FrameworkError(if details.is_empty() {
+                    format!("application '{}' could not register service '{}': {}", app.name, definition.name, error)
+                } else {
+                    format!("application '{}' could not register service '{}': {}; cleanup errors: {}",
+                        app.name, definition.name, error, details.join("; "))
+                }));
+            }
+            runtime.started.push(definition.clone());
+        }
+
+        Ok(runtime)
+    }
+
+    pub fn application(&self) -> &str { &self.application }
+    pub fn services(&self) -> &ServiceRegistry { &self.services }
+
+    /// Stop all started services in reverse declaration order. Every stop is
+    /// attempted even when an earlier stop fails; all failures are returned.
+    pub fn shutdown(mut self, lifecycle: &mut dyn ServiceLifecycle) -> Result<(), FrameworkError> {
+        let errors = self.release_started(lifecycle);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(FrameworkError(format!(
+                "application '{}' shutdown had errors: {}",
+                self.application, errors.join("; ")
+            )))
+        }
+    }
+
+    fn release_started(&mut self, lifecycle: &mut dyn ServiceLifecycle) -> Vec<String> {
+        let mut errors = Vec::new();
+        while let Some(definition) = self.started.pop() {
+            if let Some(value) = self.services.unregister(&definition.name) {
+                if let Err(error) = lifecycle.stop(&definition, value) {
+                    errors.push(format!("service '{}': {}", definition.name, error));
+                }
+            }
+        }
+        errors
+    }
+}
+
 /// Request-scoped metadata created by the Qorvexa application runtime.
 /// The identifier is unique within this process; hosts may supply their own
 /// globally unique identifiers when a distributed tracing adapter is added.
@@ -770,6 +875,7 @@ mod handler_binding_tests {
         ApplicationDefinition {
             name: "JagXService".into(),
             modules: vec!["qx.server".into()],
+            services: Vec::new(),
             middleware: Vec::new(),
             routes: vec![
                 RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
