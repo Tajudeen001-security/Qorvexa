@@ -219,6 +219,8 @@ application JagXService {
     use qx.server
     use qx.api
     use qx.data
+    middleware request_audit
+    middleware access_policy
     route GET "/users" => list_users
     route POST "/users" => create_user
 }
@@ -236,7 +238,7 @@ Bind every declared route to a real top-level Qorvexa function in a separate sou
 qorvexa app-check examples/framework_app.qvx examples/framework_handlers.qvx
 ```
 
-The two-file check parses the handler module with the core Qorvexa lexer/parser, rejects malformed modules and duplicate function declarations, and reports any route whose handler function is missing. This establishes a real source-level link between framework routes and language functions.
+The two-file check parses the handler module with the core Qorvexa lexer/parser, rejects malformed modules and duplicate function declarations, and reports any route or middleware function that is missing. Middleware declarations execute in their listed order before the route handler.
 
 The framework also now defines transport-neutral `HttpRequest` and `HttpResponse` contracts. Requests validate paths and headers, response construction validates status codes and headers, and the application router resolves exact method/path pairs while distinguishing a missing path from a disallowed method. Inspect a route with:
 
@@ -244,11 +246,11 @@ The framework also now defines transport-neutral `HttpRequest` and `HttpResponse
 qorvexa app-route examples/framework_app.qvx GET /users
 ```
 
-The in-process execution bridge loads a handler module without running arbitrary top-level statements, resolves the requested route, invokes its Qorvexa function, and converts its return value into a validated response. The handler receives one \`request\` argument with \`method\`, \`path\`, \`headers\`, and \`body\` fields. It may return a string (HTTP 200 text/plain) or a \`QxResponse\` structure containing integer \`status\`, string \`body\`, and optional \`headers\` list of \`QxHeader { name, value }\` values. See [examples/framework_handlers.qvx](examples/framework_handlers.qvx) for the source contract. Execute a single in-process request (optional body is the final argument) with:
+The in-process execution bridge loads a handler module without running arbitrary top-level statements, resolves the requested route, invokes its Qorvexa function, and converts its return value into a validated response. Each function receives one \`request\` argument with \`method\`, \`path\`, \`headers\`, and \`body\` fields. Middleware returns \`null\` to continue; returning a string or \`QxResponse\` short-circuits the chain. The route handler may return a string (HTTP 200 text/plain) or a \`QxResponse\` structure containing integer \`status\`, string \`body\`, and optional \`headers\` list of \`QxHeader { name, value }\` values. See [examples/framework_handlers.qvx](examples/framework_handlers.qvx) for the source contract. Execute a single in-process request (optional body is the final argument) with:
 
 \`\`\`sh
 qorvexa app-exec examples/framework_app.qvx examples/framework_handlers.qvx GET /users
 qorvexa app-exec examples/framework_app.qvx examples/framework_handlers.qvx POST /users '{"name":"Ada"}'
 \`\`\`
 
-This bridge does not open a socket, parse raw HTTP bytes, provide middleware, or run a production HTTP server.
+This bridge does not open a socket, parse raw HTTP bytes, or run a production HTTP server. Middleware is currently in-process function chaining, not yet a configurable socket-server pipeline.
