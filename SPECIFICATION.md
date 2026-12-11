@@ -174,3 +174,8 @@ The parser accepts module-level unit enums and exhaustive match statements. Enum
 ## Initial enum and match support
 
 The parser accepts module-level unit enums and exhaustive match statements. Enum declarations are currently lowered into immutable structure namespaces whose variant fields contain qualified string tags; match subjects are evaluated once into a generated temporary and arms become conditional branches. This keeps interpreter and VM execution aligned with existing structure/string/equality/jump support. The current representation is transitional: dedicated nominal enum runtime values, enum-specific static types, payload variants, and guards remain future work.
+
+
+## 11.1 Component compiler bridge (early executable slice)
+
+The isolated component parser is now connected to the reactive state store and semantic HTML renderer through `src/ui_compile.rs`. The bridge initializes typed state, translates declared event actions into the closed reactive action model, dispatches events by component element index, and renders current state through the existing escaping/accessibility validator. CLI entry points are `ui-check` and `ui-html`. This is an executable compiler slice, not a complete frontend framework: generated HTML has no browser event hydration or runtime event listener, and there is no CSS-to-native layout backend, Android/iOS widget adapter, or cross-platform package toolchain yet. The core-language commands remain separate until the grammars and type systems are unified.
