@@ -153,4 +153,12 @@ mod tests {
         let error = Lexer::new("\"unfinished").scan_tokens().unwrap_err();
         assert!(error.message.contains("unterminated string"));
     }
+
+    #[test]
+    fn tokenizes_enum_match_and_fat_arrow() {
+        let tokens = Lexer::new("enum State { Ready } match state { State.Ready => print(1) }").scan_tokens().unwrap();
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::Enum));
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::Match));
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::FatArrow));
+    }
 }
