@@ -551,4 +551,16 @@ mod tests {
         assert!(matches!(statements[0], Stmt::If { .. }));
         assert!(matches!(statements[1], Stmt::While { .. }));
     }
+
+    #[test]
+    fn parses_nested_structure_field_assignment() {
+        let statements = parse("mut student = Student { profile: Profile { city: \"Lagos\" } }; student.profile.city = \"Abuja\"").unwrap();
+        let Stmt::Expression(Expr::SetField { root, path, value }) = &statements[1] else {
+            panic!("expected structure field assignment");
+        };
+        assert_eq!(root, "student");
+        assert_eq!(path, &vec!["profile".to_string(), "city".to_string()]);
+        assert!(matches!(value.as_ref(), Expr::String(city) if city == "Abuja"));
+    }
+
 }
