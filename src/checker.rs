@@ -36,7 +36,7 @@ impl Checker {
         // consistently even when a function is declared later in the file.
         for statement in statements {
             if let Stmt::Function { name, parameters, .. } = statement {
-                if name == "len" || name == "print" || name == "type_of" || name == "to_string" || name == "to_string" {
+                if name == "len" || name == "print" || name == "type_of" || name == "to_string" {
                     return Err(CheckError { message: format!("'{name}' is a reserved built-in function name") });
                 }
                 if self.functions.contains_key(name) {
@@ -144,7 +144,7 @@ impl Checker {
             Expr::Call { callee, arguments } => {
                 for argument in arguments { self.check_expr(argument)?; }
                 if let Expr::Variable(name) = callee.as_ref() {
-                    if name == "len" || name == "print" || name == "type_of" {
+                    if name == "len" || name == "print" || name == "type_of" || name == "to_string" {
                         if arguments.len() != 1 {
                             return Err(CheckError { message: format!("{name} expects 1 argument, received {}", arguments.len()) });
                         }
