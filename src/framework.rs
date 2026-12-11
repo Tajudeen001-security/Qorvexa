@@ -357,9 +357,16 @@ pub struct RouteDefinition {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceDefinition {
+    pub name: String,
+    pub type_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplicationDefinition {
     pub name: String,
     pub modules: Vec<String>,
+    pub services: Vec<ServiceDefinition>,
     pub middleware: Vec<String>,
     pub routes: Vec<RouteDefinition>,
 }
@@ -431,6 +438,7 @@ mod tests {
         ApplicationDefinition {
             name: "JagXService".into(),
             modules: vec!["qx.server".into(), "qx.api".into(), "qx.identity".into()],
+            services: Vec::new(),
             middleware: Vec::new(),
             routes: vec![RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() }],
         }
@@ -513,7 +521,7 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
     let name = header.strip_suffix('{')
         .ok_or_else(|| FrameworkError(format!("line {line_no}: application declaration must open with '{{'")))?
         .trim().to_string();
-    let mut app = ApplicationDefinition { name, modules: Vec::new(), middleware: Vec::new(), routes: Vec::new() };
+    let mut app = ApplicationDefinition { name, modules: Vec::new(), services: Vec::new(), middleware: Vec::new(), routes: Vec::new() };
     let mut closed = false;
     while let Some((line_no, line)) = lines.next() {
         if line == "}" { closed = true; break; }
