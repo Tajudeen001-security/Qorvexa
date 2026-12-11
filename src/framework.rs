@@ -149,3 +149,67 @@ mod tests {
         assert!(invalid_name.validate().is_err());
     }
 }
+
+/// Parse the first Qorvexa Framework application declaration format.
+///
+/// Syntax:
+/// application Name {
+///     use qx.server
+///     route GET "/path" => handler_name
+/// }
+pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, FrameworkError> {
+    let mut lines = source.lines().enumerate().filter_map(|(index, raw)| {
+        let line = raw.split("//").next().unwrap_or("").trim();
+        if line.is_empty() { None } else { Some((index + 1, line)) }
+    });
+    let Some((line_no, header)) = lines.next() else {
+        return Err(FrameworkError("expected application declaration".into()));
+    };
+    let header = header.strip_prefix("application ")
+        .ok_or_else(|| FrameworkError(format!("line {line_no}: expected 'application Name {{'")))?;
+    let name = header.strip_suffix('{')
+        .ok_or_else(|| FrameworkError(format!("line {line_no}: application declaration must open with '{{'")))?
+        .trim().to_string();
+    let mut app = ApplicationDefinition { name, modules: Vec::new(), routes: Vec::new() };
+    let mut closed = false;
+    for (line_no, line) in lines {
+        if line == "}" { closed = true; break; }
+        if let Some(module) = line.strip_prefix("use ") {
+            let module = module.trim();
+            if module.is_empty() { return Err(FrameworkError(format!("line {line_no}: expected framework module name"))); }
+            app.modules.push(module.to_string());
+            continue;
+        }
+        if let Some(route) = line.strip_prefix("route ") {
+            let (signature, handler) = route.split_once("=>")
+                .ok_or_else(|| FrameworkError(format!("line {line_no}: route requires '=> handler'")))?;
+            let mut parts = signature.trim().splitn(2, char::is_whitespace);
+            let method = match parts.next().unwrap_or("") {
+                "GET" => HttpMethod::Get, "POST" => HttpMethod::Post, "PUT" => HttpMethod::Put,
+                "PATCH" => HttpMethod::Patch, "DELETE" => HttpMethod::Delete,
+                other => return Err(FrameworkError(format!("line {line_no}: unsupported HTTP method '{other}'"))),
+            };
+            let path = parts.next().unwrap_or("").trim();
+            if path.len() < 2 || !path.starts_with('"') || !path.ends_with('"') {
+                return Err(FrameworkError(format!("line {line_no}: route path must be a quoted string")));
+            }
+            app.routes.push(RouteDefinition { method, path: path[1..path.len()-1].to_string(), handler: handler.trim().to_string() });
+            continue;
+        }
+        return Err(FrameworkError(format!("line {line_no}: unknown application declaration '{line}'")));
+    }
+    if !closed { return Err(FrameworkError("application declaration is missing closing '}'".into())); }
+    if lines.next().is_some() { return Err(FrameworkError("unexpected content after application declaration".into())); }
+    app.validate()?;
+    Ok(app)
+}
+
+/// Produce a stable, human-readable summary of a validated application.
+pub fn describe_application(app: &ApplicationDefinition) -> String {
+    let mut output = format!("Application {}\\n", app.name);
+    output.push_str("Framework modules:\\n");
+    for module in &app.modules { output.push_str(&format!("  - {module}\\n")); }
+    output.push_str("Routes:\\n");
+    for route in &app.routes { output.push_str(&format!("  - {} {} => {}\\n", route.method.as_str(), route.path, route.handler)); }
+    output
+}
