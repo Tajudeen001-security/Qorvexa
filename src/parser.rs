@@ -16,6 +16,7 @@ pub enum Expr {
     List(Vec<Expr>),
     Index { collection: Box<Expr>, index: Box<Expr> },
     Get { object: Box<Expr>, name: String },
+    StructInit { name: String, fields: Vec<(String, Expr)> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -292,7 +293,24 @@ impl Parser {
             TokenKind::True => Ok(Expr::Boolean(true)),
             TokenKind::False => Ok(Expr::Boolean(false)),
             TokenKind::Null => Ok(Expr::Null),
-            TokenKind::Identifier(name) => Ok(Expr::Variable(name)),
+            TokenKind::Identifier(name) => {
+                if self.matches(&[TokenKind::LeftBrace]) {
+                    let mut fields = Vec::new();
+                    if !self.check(&TokenKind::RightBrace) {
+                        loop {
+                            let field_name = self.consume_identifier("expected field name in structure initializer")?;
+                            self.consume(&TokenKind::Colon, "expected ':' after structure field name")?;
+                            fields.push((field_name, self.expression()?));
+                            if !self.matches(&[TokenKind::Comma]) { break; }
+                            if self.check(&TokenKind::RightBrace) { break; }
+                        }
+                    }
+                    self.consume(&TokenKind::RightBrace, "expected '}' after structure initializer")?;
+                    Ok(Expr::StructInit { name, fields })
+                } else {
+                    Ok(Expr::Variable(name))
+                }
+            },
             TokenKind::LeftBracket => {
                 let mut elements = Vec::new();
                 if !self.check(&TokenKind::RightBracket) {
@@ -388,6 +406,16 @@ mod tests {
                 ("age".into(), "integer".into()),
                 ("scores".into(), "list<integer>".into())
             ]));
+    }
+
+    #[test]
+    fn parses_structure_initializers_and_field_expressions() {
+        let statements = parse("let student = Student { name: \"Ada\", age: 20, };").unwrap();
+        assert!(matches!(&statements[0], Stmt::Let {
+            initializer: Expr::StructInit { name, fields }, ..
+        } if name == "Student" && fields.len() == 2
+            && fields[0].0 == "name" && matches!(&fields[0].1, Expr::String(value) if value == "Ada")
+            && fields[1].0 == "age" && matches!(&fields[1].1, Expr::Integer(20))));
     }
 
     #[test]
