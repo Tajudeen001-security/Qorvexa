@@ -88,7 +88,7 @@ impl Checker {
                 self.check_expr(condition)?;
                 self.check_statement(body)?;
             }
-            Stmt::Function { name, parameters, body } => {
+            Stmt::Function { name, parameters, body, .. } => {
                 let previous_depth = self.in_function;
                 self.in_function += 1;
                 self.scopes.push(HashMap::new());
