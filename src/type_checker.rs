@@ -76,6 +76,21 @@ fn parse_type(name: &str, context: &str) -> Result<Type, TypeError> {
     }
 }
 
+fn statements_guarantee_return(statements: &[Stmt]) -> bool {
+    statements.iter().any(statement_guarantees_return)
+}
+
+fn statement_guarantees_return(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Return(_) => true,
+        Stmt::Block(statements) => statements_guarantee_return(statements),
+        Stmt::If { then_branch, else_branch: Some(else_branch), .. } => {
+            statement_guarantees_return(then_branch) && statement_guarantees_return(else_branch)
+        }
+        _ => false,
+    }
+}
+
 pub struct TypeChecker {
     scopes: Vec<HashMap<String, BindingType>>,
     functions: HashMap<String, Vec<Type>>,
@@ -177,7 +192,18 @@ impl TypeChecker {
                 for statement in body {
                     if let Err(error) = self.check_statement(statement) {
                         self.scopes.pop();
+                        self.current_return_type = previous_return_type;
                         return Err(error);
+                    }
+                }
+                if let Some(expected) = &self.current_return_type {
+                    if *expected != Type::Null && *expected != Type::Unknown && !statements_guarantee_return(body) {
+                        self.scopes.pop();
+                        self.current_return_type = previous_return_type;
+                        return Err(TypeError { message: format!(
+                            "function '{name}' must return {} on every path",
+                            expected.name()
+                        ) });
                     }
                 }
                 self.scopes.pop();
@@ -399,6 +425,9 @@ mod tests {
         assert!(check_source("fn bad() -> integer { return \"wrong\" }").unwrap_err().contains("return type mismatch"));
         assert!(check_source("fn bad() -> string { return 12 }").unwrap_err().contains("return type mismatch"));
         assert!(check_source("fn bad() -> integer { return }").unwrap_err().contains("return type mismatch"));
+        assert!(check_source("fn missing() -> integer { print(1) }").unwrap_err().contains("must return integer on every path"));
+        assert!(check_source("fn partial(flag: boolean) -> integer { if (flag) { return 1 } }").unwrap_err().contains("must return integer on every path"));
+        assert!(check_source("fn choose(flag: boolean) -> integer { if (flag) { return 1 } else { return 2 } }").is_ok());
         assert!(check_source("fn bad() -> unknown { return 1 }").unwrap_err().contains("unknown type"));
     }
 
