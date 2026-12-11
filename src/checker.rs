@@ -19,6 +19,7 @@ struct FunctionSignature {
 pub struct Checker {
     scopes: Vec<HashMap<String, Binding>>,
     functions: HashMap<String, FunctionSignature>,
+    structures: HashSet<String>,
     in_function: usize,
 }
 
@@ -27,6 +28,7 @@ impl Checker {
         Self {
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
+            structures: HashSet::new(),
             in_function: 0,
         }
     }
@@ -35,6 +37,11 @@ impl Checker {
         // Register top-level function signatures first so calls can be checked
         // consistently even when a function is declared later in the file.
         for statement in statements {
+            if let Stmt::Struct { name, .. } = statement {
+                if !self.structures.insert(name.clone()) {
+                    return Err(CheckError { message: format!("structure '{name}' is declared more than once") });
+                }
+            }
             if let Stmt::Function { name, parameters, .. } = statement {
                 if name == "len" || name == "print" || name == "type_of" || name == "to_string" {
                     return Err(CheckError { message: format!("'{name}' is a reserved built-in function name") });
@@ -106,6 +113,7 @@ impl Checker {
                 self.in_function = previous_depth;
                 let _ = name;
             }
+            Stmt::Struct { .. } => {}
             Stmt::Return(value) => {
                 if self.in_function == 0 {
                     return Err(CheckError { message: "'return' can only be used inside a function".into() });
