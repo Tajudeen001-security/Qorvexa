@@ -570,4 +570,12 @@ mod tests {
         assert!(execute("struct Student { age: integer } mut student = Student { age: 20 }; student.missing = 21").unwrap_err().contains("no field 'missing'"));
     }
 
+
+    #[test]
+    fn executes_enum_variants_and_exhaustive_match() {
+        let source = "enum State { Offline, Connecting, Online } let current = State.Online; match current { State.Offline => print(\"offline\"), State.Connecting => print(\"connecting\"), State.Online => print(\"online\") }";
+        assert_eq!(execute(source).unwrap(), vec!["online"]);
+        let wildcard = "enum State { Offline, Online } match State.Offline { State.Online => print(1), _ => print(0) }";
+        assert_eq!(execute(wildcard).unwrap(), vec!["0"]);
+    }
 }
