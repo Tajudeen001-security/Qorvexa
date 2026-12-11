@@ -127,3 +127,8 @@ Run `cargo run -- run examples/structures.qvx` to execute the complete example. 
 ## Next language milestone: enums and pattern matching
 
 The next core-language design is recorded in [docs/ENUMS_AND_MATCH.md](docs/ENUMS_AND_MATCH.md). It defines unit enum variants, qualified variant values, exhaustive match statements, wildcard rules, diagnostics, and the interpreter/VM parity requirements. This is a design specification only; enum and match syntax are not yet implemented or supported by the executable prototype.
+
+
+## Enums and pattern matching
+
+Qorvexa now accepts unit enum declarations and exhaustive statement matches. See [examples/enums_match.qvx](examples/enums_match.qvx). The current frontend lowers enum namespaces to immutable structure constants containing qualified string tags, and lowers match statements to a temporary plus conditional branches. This is an initial compatible representation, not yet a dedicated nominal enum value in the runtime or bytecode.
