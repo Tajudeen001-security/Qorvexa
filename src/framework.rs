@@ -4,7 +4,7 @@
 //! capability composition. It is intentionally independent of web/native UI APIs;
 //! platform hosts will implement the framework contracts behind compiler backends.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::interpreter::{Interpreter, Value};
@@ -91,6 +91,64 @@ impl HttpRequest {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
     }
+}
+
+/// A named application service registered with the Qorvexa runtime.
+/// The type tag is checked at lookup boundaries; the value remains a native
+/// Qorvexa runtime value rather than an untyped external container object.
+#[derive(Debug, Clone, PartialEq)]
+struct ServiceEntry {
+    type_name: String,
+    value: Value,
+}
+
+/// Application-lifetime registry for explicitly registered runtime services.
+/// Registration is deterministic: duplicate names are rejected and never
+/// replace an existing service.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ServiceRegistry {
+    entries: HashMap<String, ServiceEntry>,
+}
+
+impl ServiceRegistry {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn register(
+        &mut self,
+        name: impl Into<String>,
+        type_name: impl Into<String>,
+        value: Value,
+    ) -> Result<(), FrameworkError> {
+        let name = name.into();
+        let type_name = type_name.into();
+        if !valid_identifier(&name) {
+            return Err(FrameworkError(format!("service name '{name}' must be an identifier")));
+        }
+        if !valid_identifier(&type_name) {
+            return Err(FrameworkError(format!("service type '{type_name}' must be an identifier")));
+        }
+        if self.entries.contains_key(&name) {
+            return Err(FrameworkError(format!("service '{name}' is already registered")));
+        }
+        self.entries.insert(name, ServiceEntry { type_name, value });
+        Ok(())
+    }
+
+    pub fn get(&self, name: &str, expected_type: &str) -> Result<&Value, FrameworkError> {
+        let entry = self.entries.get(name)
+            .ok_or_else(|| FrameworkError(format!("service '{name}' is not registered")))?;
+        if entry.type_name != expected_type {
+            return Err(FrameworkError(format!(
+                "service '{name}' has type '{}', not expected type '{expected_type}'",
+                entry.type_name
+            )));
+        }
+        Ok(&entry.value)
+    }
+
+    pub fn contains(&self, name: &str) -> bool { self.entries.contains_key(name) }
+    pub fn len(&self) -> usize { self.entries.len() }
+    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
 }
 
 /// Request-scoped metadata created by the Qorvexa application runtime.
@@ -376,6 +434,27 @@ mod tests {
             middleware: Vec::new(),
             routes: vec![RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() }],
         }
+    }
+
+    #[test]
+    fn service_registry_registers_and_type_checks_services() {
+        let mut services = ServiceRegistry::new();
+        services.register("database", "DatabasePool", Value::String("pool-handle".into())).unwrap();
+        assert_eq!(services.len(), 1);
+        assert_eq!(services.get("database", "DatabasePool").unwrap(), &Value::String("pool-handle".into()));
+        assert!(services.get("database", "CacheClient").unwrap_err().0.contains("not expected type"));
+        assert!(services.get("missing", "DatabasePool").unwrap_err().0.contains("not registered"));
+    }
+
+    #[test]
+    fn service_registry_rejects_duplicate_and_invalid_names_without_replacing() {
+        let mut services = ServiceRegistry::new();
+        services.register("cache", "CacheClient", Value::Integer(1)).unwrap();
+        assert!(services.register("cache", "CacheClient", Value::Integer(2)).unwrap_err().0.contains("already registered"));
+        assert_eq!(services.get("cache", "CacheClient").unwrap(), &Value::Integer(1));
+        assert!(services.register("bad-name", "CacheClient", Value::Null).is_err());
+        assert!(services.register("database", "Bad-Type", Value::Null).is_err());
+        assert_eq!(services.len(), 1);
     }
 
     #[test]
