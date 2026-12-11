@@ -5,7 +5,7 @@ enum ConnectionState {
     Failed
 }
 
-let state = ConnectionState.Online
+let state: ConnectionState = ConnectionState.Online
 
 match state {
     ConnectionState.Offline => print("Connection is offline"),
