@@ -1012,14 +1012,15 @@ mod lifecycle_tests {
     #[test]
     fn configured_startup_injects_typed_settings_into_every_service() {
         use crate::config::{ConfigInput, ConfigProfile, ConfigSchema, ConfigType, ConfigValue};
-        let mut schema = ConfigSchema::new();
-        schema.define("server.port", ConfigType::Integer, false, Some(ConfigValue::Integer(8080))).unwrap();
-        schema.define("database.url", ConfigType::Secret, true, None).unwrap();
+        let mut app = app_with_services();
+        app.config_schema.define("server.port", ConfigType::Integer, false, Some(ConfigValue::Integer(8080))).unwrap();
+        app.config_schema.define("database.url", ConfigType::Secret, true, None).unwrap();
         let mut shared = ConfigInput::new();
         shared.set("database.url", ConfigValue::Secret("postgres://private".into())).unwrap();
-        let resolved = schema.resolve(ConfigProfile::Production, &shared, &ConfigInput::new()).unwrap();
         let mut lifecycle = ConfigRecordingLifecycle::default();
-        let runtime = ApplicationRuntime::start_with_config(&app_with_services(), &mut lifecycle, &resolved).unwrap();
+        let runtime = ApplicationRuntime::start_for_profile(
+            &app, &mut lifecycle, ConfigProfile::Production, &shared, &ConfigInput::new()
+        ).unwrap();
         assert_eq!(lifecycle.observed_port, Some(8080));
         assert_eq!(lifecycle.observed_secret.as_deref(), Some("postgres://private"));
         assert_eq!(lifecycle.events, vec!["start:database", "start:cache"]);
