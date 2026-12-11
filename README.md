@@ -393,3 +393,22 @@ Preflight is synchronous and in-process. It does not test whether external servi
 Hosts can implement \`ServiceCapabilityCatalog\` to report which declared service types they know how to construct. Use \`app.validate_environment_with_capabilities(...)\` to validate application structure, resolve configuration, calculate dependency order, and reject unavailable service types before any lifecycle callback runs. \`ApplicationRuntime::start_for_profile_with_capabilities\` applies this check before constructing services.
 
 The catalog is a read-only capability inventory. Its \`supports\` method must not create connections or other resources. A positive result means the host has an implementation path for that service type; it does not prove that a remote database, API, or model endpoint is reachable. Hosts still own connection construction and runtime health checks.
+
+
+### Interpreter execution budgets
+
+The interpreter exposes `ExecutionLimits` so a trusted host can set per-instance limits for statement/loop steps, function-call depth, and emitted output bytes:
+
+```rust
+let limits = ExecutionLimits {
+    max_steps: 20_000,
+    max_call_depth: 32,
+    max_output_bytes: 64 * 1024,
+};
+let mut interpreter = Interpreter::with_limits(limits);
+let output = interpreter.run(&statements)?;
+```
+
+`Interpreter::new()` uses conservative defaults of one million statement/loop steps, 128 nested function calls, and 1 MiB of output. A new `run` clears prior output and resets its statement-step counter. Hosts should create a fresh interpreter for each untrusted playground request and set smaller limits appropriate to the product.
+
+These budgets are defence-in-depth, not a complete sandbox: the current interpreter has no wall-clock timeout, process isolation, memory quota, filesystem/network permission model, or cancellation mechanism. The Academy's browser preview is still a small illustrative subset and is not connected to this Rust interpreter yet. A public execution endpoint must not be exposed until it runs in a separately constrained worker with request limits, hard timeouts, memory limits, and no ambient host capabilities.
