@@ -43,7 +43,7 @@ The current Rust prototype is experimental. Its implemented subset includes:
 - Integer and decimal literals, strings, booleans, null, variables, unary/binary operators, grouping, named function calls, list literals, zero-based list indexing, and parsed dot-field access.
 - `print`, blocks, `if`/`else`, `while`, named functions, typed parameters, optional return-type annotations, and `return`.
 - A semantic checker and an initial static type-checking pass, including list types and function signatures.
-- Structure declarations using `struct Name { field: type }`. Structure declarations are recognized and checked for duplicate declarations/fields and supported field types. Structure construction and runtime field access are not implemented yet; parsed dot access must not be mistaken for working structure values.
+- Structure declarations using `struct Name { field: type }`, including fields typed as primitives, lists, or other declared structures. Constructors use `Name { field: value, ... }`; every declared field must be supplied exactly once with a compatible type. Dot access reads a declared field, including nested structure fields. The interpreter and experimental bytecode VM both execute structure construction and field access.
 - A tree-walking interpreter and an experimental stack-based IR/VM execution path for the implemented subset. The VM is not a native compiler backend.
 - The CLI executes top-level statements; declaring `fn main()` does not automatically invoke it yet.
 
