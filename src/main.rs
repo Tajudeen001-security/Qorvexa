@@ -13,6 +13,7 @@ mod ui_dsl;
 mod ui_compile;
 mod qx_ui;
 mod ui_library;
+mod framework;
 mod vm;
 
 use checker::Checker;
@@ -41,6 +42,7 @@ fn usage(program: &str) {
     eprintln!("  {program} security-json <file> Emit machine-readable JSON security findings");
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
+    eprintln!("  {program} framework           Inspect Qorvexa full-stack framework modules");
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
@@ -134,6 +136,14 @@ fn run() -> Result<(), String> {
 
     if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") {
         println!("Qorvexa {VERSION}");
+        return Ok(());
+    }
+    if args.len() == 2 && args[1] == "framework" {
+        println!("Qorvexa Framework — first-party full-stack application modules:");
+        for module in framework::CORE_MODULES {
+            println!("  {:<16} {:?} — {}", module.name, module.domain, module.purpose);
+        }
+        println!("Framework contracts are experimental; platform services and backends are implemented incrementally.");
         return Ok(());
     }
     if args.len() == 2 && args[1] == "ui-library" {
