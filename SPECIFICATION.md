@@ -110,6 +110,10 @@ This module is deliberately a limited compiler foundation. It does not yet parse
 
 `src/reactive.rs` provides a typed state store with stable identifiers, bounded string values, finite decimal checks, and declarative event handlers for click, input, change, and submit events. Its closed action set supports type-checked assignment, boolean toggling, checked integer increments, and bounded string appends; arbitrary code execution is intentionally excluded. Reusable component definitions describe required/defaulted typed props and named slots, and instance creation validates supplied values and slot names. This module is not yet connected to the `.qvx` parser, semantic UI tree, browser event loop, or native mobile controls. Future work must define source-level component/state/event syntax and connect updates to deterministic rendering and platform adapters.
 
+## 10. Declarative component source syntax (early parser)
+
+`src/ui_dsl.rs` parses an isolated first component syntax: `component Name { ... }`, typed `state` declarations for integer/boolean/string values, button labels, event handlers (`click`, `input`, `change`, `submit`), literal state assignment, integer increment (`count = count + 1`), and text bindings. It validates duplicate states, unknown state references, initializer types, and integer-only increment targets. The parser currently accepts one component per source unit and a restricted action grammar. It is not wired into the general parser, type checker, interpreter, reactive state store, or renderer. The next integration milestone must share AST/type semantics with the main compiler rather than leave a parallel parser indefinitely.
+
 ## 10. Standard-library domains (roadmap)
 
 - Text, collections, mathematics, time, files, and processes.
