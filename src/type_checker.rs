@@ -411,6 +411,18 @@ mod tests {
     }
 
     #[test]
+    fn validates_typed_list_declarations_and_functions() {
+        assert!(check_source("let scores: list<integer> = [70, 80, 90]").is_ok());
+        assert!(check_source("let matrix: list<list<integer>> = [[1, 2], [3, 4]]").is_ok());
+        assert!(check_source("let names: list<string> = [\\"Ada\\", \\"Turing\\"]").is_ok());
+        assert!(check_source("let scores: list<integer> = [1, \\"two\\"]").unwrap_err().contains("list elements"));
+        assert!(check_source("let scores: list<integer> = [\\"wrong\\"]").unwrap_err().contains("initializer has type list<string>"));
+        assert!(check_source("fn total(values: list<integer>) -> integer { return len(values) } let answer = total([1, 2, 3])").is_ok());
+        assert!(check_source("fn total(values: list<integer>) -> integer { return len(values) } total([\\"bad\\"])").unwrap_err().contains("expects list<integer>"));
+        assert!(check_source("let values: list<unknown> = []").unwrap_err().contains("unknown type"));
+    }
+
+    #[test]
     fn infers_null_literal_type() {
         assert!(check_source("let missing = null; print(missing)").is_ok());
     }
