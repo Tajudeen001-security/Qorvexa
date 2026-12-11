@@ -1,0 +1,324 @@
+//! Parser for the first declarative Qorvexa component syntax.
+//!
+//! This is an isolated frontend parser milestone. Its AST is not yet connected
+//! to the general-purpose language parser or an execution/rendering backend.
+
+use crate::lexer::{Lexer, Token, TokenKind};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiLiteral {
+    Integer(i64),
+    Boolean(bool),
+    String(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiStateType {
+    Integer,
+    Boolean,
+    String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StateDeclaration {
+    pub name: String,
+    pub value_type: UiStateType,
+    pub initial: UiLiteral,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiEventKind {
+    Click,
+    Input,
+    Change,
+    Submit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiAction {
+    Set { name: String, value: UiLiteral },
+    Increment { name: String, amount: i64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiEventHandler {
+    pub event: UiEventKind,
+    pub action: UiAction,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiElement {
+    Button { label: String, handlers: Vec<UiEventHandler> },
+    Text(UiLiteralOrBinding),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiLiteralOrBinding {
+    Literal(UiLiteral),
+    Binding(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Component {
+    pub name: String,
+    pub states: Vec<StateDeclaration>,
+    pub elements: Vec<UiElement>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiDslError {
+    pub message: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+pub fn parse_component_source(source: &str) -> Result<Component, UiDslError> {
+    let tokens = Lexer::new(source).scan_tokens().map_err(|error| UiDslError {
+        message: error.message, line: error.line, column: error.column,
+    })?;
+    Parser { tokens, current: 0 }.component()
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+}
+
+impl Parser {
+    fn component(mut self) -> Result<Component, UiDslError> {
+        self.consume(&TokenKind::Component, "expected 'component'")?;
+        let name = self.identifier("expected component name")?;
+        self.consume(&TokenKind::LeftBrace, "expected '{' after component name")?;
+        let mut states = Vec::new();
+        let mut elements = Vec::new();
+        while !self.check(&TokenKind::RightBrace) && !self.check(&TokenKind::Eof) {
+            if self.matches(&TokenKind::State) {
+                let state = self.state_declaration()?;
+                if states.iter().any(|existing: &StateDeclaration| existing.name == state.name) {
+                    return Err(self.error("state name is declared more than once"));
+                }
+                states.push(state);
+            } else if self.matches(&TokenKind::Button) {
+                elements.push(self.button()?);
+            } else if self.matches(&TokenKind::Text) {
+                elements.push(self.text_element()?);
+            } else {
+                return Err(self.error("expected state, button, or text component"));
+            }
+            self.matches(&TokenKind::Semicolon);
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after component body")?;
+        if !self.check(&TokenKind::Eof) {
+            return Err(self.error("unexpected tokens after component declaration"));
+        }
+        for element in &elements {
+            if let UiElement::Button { handlers, .. } = element {
+                for handler in handlers {
+                    let target = match &handler.action {
+                        UiAction::Set { name, .. } | UiAction::Increment { name, .. } => name,
+                    };
+                    if !states.iter().any(|state| &state.name == target) {
+                        return Err(self.error(&format!("event action refers to unknown state '{target}'")));
+                    }
+                    if let UiAction::Increment { name, .. } = &handler.action {
+                        if !states.iter().any(|state| &state.name == name && state.value_type == UiStateType::Integer) {
+                            return Err(self.error("increment action requires integer state"));
+                        }
+                    }
+                }
+            }
+            if let UiElement::Text(UiLiteralOrBinding::Binding(name)) = element {
+                if !states.iter().any(|state| &state.name == name) {
+                    return Err(self.error(&format!("text binding refers to unknown state '{name}'")));
+                }
+            }
+        }
+        Ok(Component { name, states, elements })
+    }
+
+    fn state_declaration(&mut self) -> Result<StateDeclaration, UiDslError> {
+        let name = self.identifier("expected state name")?;
+        self.consume(&TokenKind::Colon, "expected ':' after state name")?;
+        let type_name = self.identifier("expected state type")?;
+        let value_type = match type_name.as_str() {
+            "integer" => UiStateType::Integer,
+            "boolean" => UiStateType::Boolean,
+            "string" => UiStateType::String,
+            _ => return Err(self.error("component state type must be integer, boolean, or string")),
+        };
+        self.consume(&TokenKind::Equal, "expected '=' before initial state value")?;
+        let initial = self.literal()?;
+        let valid = matches!(
+            (&value_type, &initial),
+            (UiStateType::Integer, UiLiteral::Integer(_))
+                | (UiStateType::Boolean, UiLiteral::Boolean(_))
+                | (UiStateType::String, UiLiteral::String(_))
+        );
+        if !valid { return Err(self.error("initial state value does not match its declared type")); }
+        Ok(StateDeclaration { name, value_type, initial })
+    }
+
+    fn button(&mut self) -> Result<UiElement, UiDslError> {
+        self.consume(&TokenKind::LeftParen, "expected '(' after button")?;
+        let UiLiteral::String(label) = self.literal()? else {
+            return Err(self.error("button label must be a string literal"));
+        };
+        self.consume(&TokenKind::RightParen, "expected ')' after button label")?;
+        self.consume(&TokenKind::LeftBrace, "expected '{' before button handlers")?;
+        let mut handlers = Vec::new();
+        while !self.check(&TokenKind::RightBrace) && !self.check(&TokenKind::Eof) {
+            self.consume(&TokenKind::On, "expected 'on' event handler")?;
+            let event = self.event_kind()?;
+            self.consume(&TokenKind::LeftBrace, "expected '{' before event action")?;
+            let action = self.action()?;
+            self.matches(&TokenKind::Semicolon);
+            self.consume(&TokenKind::RightBrace, "expected '}' after event action")?;
+            handlers.push(UiEventHandler { event, action });
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after button handlers")?;
+        Ok(UiElement::Button { label, handlers })
+    }
+
+    fn text_element(&mut self) -> Result<UiElement, UiDslError> {
+        self.consume(&TokenKind::LeftParen, "expected '(' after text")?;
+        let value = if let TokenKind::Identifier(name) = self.peek().kind.clone() {
+            self.advance();
+            UiLiteralOrBinding::Binding(name)
+        } else {
+            UiLiteralOrBinding::Literal(self.literal()?)
+        };
+        self.consume(&TokenKind::RightParen, "expected ')' after text value")?;
+        Ok(UiElement::Text(value))
+    }
+
+    fn action(&mut self) -> Result<UiAction, UiDslError> {
+        let name = self.identifier("expected state name in event action")?;
+        self.consume(&TokenKind::Equal, "expected '=' in event action")?;
+        if matches!(self.peek().kind, TokenKind::Identifier(_)) {
+            let source = self.identifier("expected source state")?;
+            self.consume(&TokenKind::Plus, "expected '+' in increment action")?;
+            let amount = self.integer("expected integer increment")?;
+            if source != name {
+                return Err(self.error("increment source must be the state being updated"));
+            }
+            Ok(UiAction::Increment { name, amount })
+        } else {
+            Ok(UiAction::Set { name, value: self.literal()? })
+        }
+    }
+
+    fn event_kind(&mut self) -> Result<UiEventKind, UiDslError> {
+        let token = self.advance().clone();
+        match token.kind {
+            TokenKind::Click => Ok(UiEventKind::Click),
+            TokenKind::Input => Ok(UiEventKind::Input),
+            TokenKind::Change => Ok(UiEventKind::Change),
+            TokenKind::Submit => Ok(UiEventKind::Submit),
+            _ => Err(UiDslError { message: "expected click, input, change, or submit event".into(), line: token.line, column: token.column }),
+        }
+    }
+
+    fn literal(&mut self) -> Result<UiLiteral, UiDslError> {
+        let token = self.advance().clone();
+        match token.kind {
+            TokenKind::Integer(value) => value.parse::<i64>().map(UiLiteral::Integer)
+                .map_err(|_| UiDslError { message: "integer literal is out of range".into(), line: token.line, column: token.column }),
+            TokenKind::StringLiteral(value) => Ok(UiLiteral::String(value)),
+            TokenKind::True => Ok(UiLiteral::Boolean(true)),
+            TokenKind::False => Ok(UiLiteral::Boolean(false)),
+            _ => Err(UiDslError { message: "expected integer, boolean, or string literal".into(), line: token.line, column: token.column }),
+        }
+    }
+
+    fn integer(&mut self, message: &str) -> Result<i64, UiDslError> {
+        let token = self.advance().clone();
+        if let TokenKind::Integer(value) = token.kind {
+            value.parse().map_err(|_| UiDslError { message: "integer literal is out of range".into(), line: token.line, column: token.column })
+        } else {
+            Err(UiDslError { message: message.into(), line: token.line, column: token.column })
+        }
+    }
+
+    fn identifier(&mut self, message: &str) -> Result<String, UiDslError> {
+        let token = self.advance().clone();
+        if let TokenKind::Identifier(name) = token.kind { Ok(name) }
+        else { Err(UiDslError { message: message.into(), line: token.line, column: token.column }) }
+    }
+
+    fn consume(&mut self, kind: &TokenKind, message: &str) -> Result<(), UiDslError> {
+        if self.matches(kind) { Ok(()) } else { Err(self.error(message)) }
+    }
+
+    fn matches(&mut self, kind: &TokenKind) -> bool {
+        if self.check(kind) { self.advance(); true } else { false }
+    }
+
+    fn check(&self, kind: &TokenKind) -> bool {
+        std::mem::discriminant(&self.peek().kind) == std::mem::discriminant(kind)
+    }
+
+    fn advance(&mut self) -> &Token {
+        if !self.check(&TokenKind::Eof) { self.current += 1; }
+        &self.tokens[self.current.saturating_sub(1)]
+    }
+
+    fn peek(&self) -> &Token { &self.tokens[self.current] }
+
+    fn error(&self, message: &str) -> UiDslError {
+        let token = self.peek();
+        UiDslError { message: message.into(), line: token.line, column: token.column }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COUNTER: &str = r#"
+        component Counter {
+            state count: integer = 0
+            button("Increase") {
+                on click {
+                    count = count + 1
+                }
+            }
+            text(count)
+        }
+    "#;
+
+    #[test]
+    fn parses_state_event_and_text_binding() {
+        let component = parse_component_source(COUNTER).unwrap();
+        assert_eq!(component.name, "Counter");
+        assert_eq!(component.states, vec![StateDeclaration {
+            name: "count".into(), value_type: UiStateType::Integer, initial: UiLiteral::Integer(0),
+        }]);
+        assert_eq!(component.elements.len(), 2);
+        assert_eq!(component.elements[0], UiElement::Button {
+            label: "Increase".into(),
+            handlers: vec![UiEventHandler { event: UiEventKind::Click, action: UiAction::Increment { name: "count".into(), amount: 1 } }],
+        });
+        assert_eq!(component.elements[1], UiElement::Text(UiLiteralOrBinding::Binding("count".into())));
+    }
+
+    #[test]
+    fn rejects_duplicate_and_unknown_state_references() {
+        let duplicate = "component A { state count: integer = 0 state count: integer = 1 }";
+        assert!(parse_component_source(duplicate).unwrap_err().message.contains("more than once"));
+        let unknown = "component A { button(\"Go\") { on click { missing = 1 } } }";
+        assert!(parse_component_source(unknown).unwrap_err().message.contains("unknown state"));
+    }
+
+    #[test]
+    fn rejects_state_type_mismatch_and_wrong_increment_type() {
+        assert!(parse_component_source("component A { state count: integer = true }").unwrap_err().message.contains("does not match"));
+        let wrong = "component A { state title: string = \"Hi\" button(\"Go\") { on click { title = title + 1 } } }";
+        assert!(parse_component_source(wrong).unwrap_err().message.contains("requires integer state"));
+    }
+
+    #[test]
+    fn rejects_malformed_or_trailing_source() {
+        assert!(parse_component_source("component A { text(\"hi\")").is_err());
+        assert!(parse_component_source("component A {} print(1)").unwrap_err().message.contains("unexpected tokens"));
+    }
+}
