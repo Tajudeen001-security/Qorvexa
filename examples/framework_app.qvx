@@ -1,0 +1,10 @@
+application JagXService {
+    use qx.server
+    use qx.api
+    use qx.data
+    use qx.identity
+
+    route GET "/users" => list_users
+    route POST "/users" => create_user
+    route GET "/health" => health_check
+}
