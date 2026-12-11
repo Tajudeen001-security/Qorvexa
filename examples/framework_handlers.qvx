@@ -1,0 +1,11 @@
+fn list_users() {
+    return null
+}
+
+fn create_user() {
+    return null
+}
+
+fn health_check() {
+    return null
+}
