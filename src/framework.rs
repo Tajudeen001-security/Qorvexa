@@ -52,6 +52,94 @@ impl HttpMethod {
     }
 }
 
+/// A transport-neutral HTTP request passed from a host adapter into Qorvexa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub method: HttpMethod,
+    pub path: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl HttpRequest {
+    pub fn new(method: HttpMethod, path: impl Into<String>) -> Self {
+        Self { method, path: path.into(), headers: Vec::new(), body: String::new() }
+    }
+
+    pub fn validate(&self) -> Result<(), FrameworkError> {
+        validate_http_path(&self.path)?;
+        for (name, value) in &self.headers {
+            validate_header(name, value)?;
+        }
+        Ok(())
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
+    }
+}
+
+/// A transport-neutral response returned by a Qorvexa handler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl HttpResponse {
+    pub fn new(status: u16, body: impl Into<String>) -> Result<Self, FrameworkError> {
+        if !(100..=599).contains(&status) {
+            return Err(FrameworkError(format!("HTTP response status {status} is outside 100..599")));
+        }
+        Ok(Self { status, headers: Vec::new(), body: body.into() })
+    }
+
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Result<Self, FrameworkError> {
+        let name = name.into();
+        let value = value.into();
+        validate_header(&name, &value)?;
+        self.headers.push((name, value));
+        Ok(self)
+    }
+}
+
+fn validate_http_path(path: &str) -> Result<(), FrameworkError> {
+    if !path.starts_with('/') || path.starts_with("//") || path.contains('?') || path.contains('#')
+        || path.chars().any(char::is_control) {
+        return Err(FrameworkError(format!("HTTP path '{path}' must be an absolute clean path without query or fragment")));
+    }
+    Ok(())
+}
+
+fn validate_header(name: &str, value: &str) -> Result<(), FrameworkError> {
+    let valid_name = !name.is_empty() && name.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+    });
+    if !valid_name {
+        return Err(FrameworkError(format!("invalid HTTP header name '{name}'")));
+    }
+    if value.chars().any(|ch| ch == '\r' || ch == '\n' || (ch.is_control() && ch != '\t')) {
+        return Err(FrameworkError(format!("HTTP header '{name}' contains a forbidden control character")));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteError {
+    NotFound,
+    MethodNotAllowed,
+}
+
+impl fmt::Display for RouteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound => f.write_str("no route matches this path"),
+            Self::MethodNotAllowed => f.write_str("path exists but does not accept this HTTP method"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteDefinition {
     pub method: HttpMethod,
@@ -75,6 +163,18 @@ impl fmt::Display for FrameworkError {
 impl std::error::Error for FrameworkError {}
 
 impl ApplicationDefinition {
+    /// Resolve an exact method/path pair without performing network I/O.
+    pub fn resolve_route(&self, method: HttpMethod, path: &str) -> Result<&RouteDefinition, RouteError> {
+        if let Some(route) = self.routes.iter().find(|route| route.path == path && route.method == method) {
+            return Ok(route);
+        }
+        if self.routes.iter().any(|route| route.path == path) {
+            Err(RouteError::MethodNotAllowed)
+        } else {
+            Err(RouteError::NotFound)
+        }
+    }
+
     /// Validate the application boundary before a backend builds or launches it.
     pub fn validate(&self) -> Result<(), FrameworkError> {
         if !valid_identifier(&self.name) {
@@ -331,5 +431,57 @@ mod handler_binding_tests {
 
         let malformed = "fn list_users( {";
         assert!(validate_application_handlers(&app(), malformed).unwrap_err().0.contains("handler module"));
+    }
+}
+
+
+#[cfg(test)]
+mod http_contract_tests {
+    use super::*;
+
+    fn app() -> ApplicationDefinition {
+        ApplicationDefinition {
+            name: "HttpDemo".into(),
+            modules: vec!["qx.server".into()],
+            routes: vec![
+                RouteDefinition { method: HttpMethod::Get, path: "/users".into(), handler: "list_users".into() },
+                RouteDefinition { method: HttpMethod::Post, path: "/users".into(), handler: "create_user".into() },
+            ],
+        }
+    }
+
+    #[test]
+    fn resolves_exact_routes_and_distinguishes_method_errors() {
+        assert_eq!(app().resolve_route(HttpMethod::Get, "/users").unwrap().handler, "list_users");
+        assert_eq!(app().resolve_route(HttpMethod::Post, "/users").unwrap().handler, "create_user");
+        assert_eq!(app().resolve_route(HttpMethod::Delete, "/users"), Err(RouteError::MethodNotAllowed));
+        assert_eq!(app().resolve_route(HttpMethod::Get, "/missing"), Err(RouteError::NotFound));
+    }
+
+    #[test]
+    fn validates_requests_and_reads_headers_case_insensitively() {
+        let mut request = HttpRequest::new(HttpMethod::Get, "/users");
+        request.headers.push(("Content-Type".into(), "application/json".into()));
+        assert!(request.validate().is_ok());
+        assert_eq!(request.header("content-type"), Some("application/json"));
+        request.path = "//evil.example/users".into();
+        assert!(request.validate().is_err());
+        request.path = "/users".into();
+        request.headers.push(("X-Test".into(), "ok\r\nInjected: yes".into()));
+        assert!(request.validate().is_err());
+    }
+
+    #[test]
+    fn validates_response_status_and_headers() {
+        assert!(HttpResponse::new(200, "{\"ok\":true}").is_ok());
+        assert!(HttpResponse::new(99, "bad").is_err());
+        assert!(HttpResponse::new(600, "bad").is_err());
+        assert!(HttpResponse::new(201, "created")
+            .unwrap()
+            .with_header("Content-Type", "application/json")
+            .is_ok());
+        assert!(HttpResponse::new(200, "bad")
+            .unwrap()
+            .with_header("X-Test", "safe\nInjected: true").is_err());
     }
 }
