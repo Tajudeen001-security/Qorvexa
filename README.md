@@ -236,4 +236,12 @@ Bind every declared route to a real top-level Qorvexa function in a separate sou
 qorvexa app-check examples/framework_app.qvx examples/framework_handlers.qvx
 ```
 
-The two-file check parses the handler module with the core Qorvexa lexer/parser, rejects malformed modules and duplicate function declarations, and reports any route whose handler function is missing. This establishes a real source-level link between framework routes and language functions. Handler argument conventions, request/response values, execution, middleware, and the HTTP server runtime are not implemented yet; this command does not start a server.
+The two-file check parses the handler module with the core Qorvexa lexer/parser, rejects malformed modules and duplicate function declarations, and reports any route whose handler function is missing. This establishes a real source-level link between framework routes and language functions.
+
+The framework also now defines transport-neutral `HttpRequest` and `HttpResponse` contracts. Requests validate paths and headers, response construction validates status codes and headers, and the application router resolves exact method/path pairs while distinguishing a missing path from a disallowed method. Inspect a route with:
+
+```sh
+qorvexa app-route examples/framework_app.qvx GET /users
+```
+
+These are in-process routing and message contracts only. Handler argument conventions, conversion between HTTP messages and Qorvexa runtime values, handler invocation, middleware, socket listeners, and a production HTTP server are not implemented yet; the command does not start a server.
