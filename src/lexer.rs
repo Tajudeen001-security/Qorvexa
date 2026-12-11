@@ -1,7 +1,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     Identifier(String), Integer(String), Decimal(String), StringLiteral(String),
-    Fn, Let, Mut, Return, If, Else, While, True, False, Null, Print,
+    Fn, Struct, Let, Mut, Return, If, Else, While, True, False, Null, Print,
     LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Arrow,
     Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
     Greater, GreaterEqual, Eof,
@@ -104,7 +104,7 @@ impl Lexer {
         while is_identifier_continue(self.peek()) { self.advance(); }
         let text: String = self.chars[self.start..self.current].iter().collect();
         let kind = match text.as_str() {
-            "fn" => TokenKind::Fn, "let" => TokenKind::Let, "mut" => TokenKind::Mut,
+            "fn" => TokenKind::Fn, "struct" => TokenKind::Struct, "let" => TokenKind::Let, "mut" => TokenKind::Mut,
             "return" => TokenKind::Return, "if" => TokenKind::If, "else" => TokenKind::Else,
             "while" => TokenKind::While, "true" => TokenKind::True, "false" => TokenKind::False,
             "null" => TokenKind::Null, "print" => TokenKind::Print, _ => TokenKind::Identifier(text),
