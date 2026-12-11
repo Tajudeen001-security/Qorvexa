@@ -113,11 +113,21 @@ impl HttpResponse {
         self.headers.push((name, value));
         Ok(self)
     }
+
+    pub fn validate(&self) -> Result<(), FrameworkError> {
+        if !(100..=599).contains(&self.status) {
+            return Err(FrameworkError(format!("HTTP response status {} is outside 100..599", self.status)));
+        }
+        for (name, value) in &self.headers {
+            validate_header(name, value)?;
+        }
+        Ok(())
+    }
 }
 
 fn validate_http_path(path: &str) -> Result<(), FrameworkError> {
     if !path.starts_with('/') || path.starts_with("//") || path.contains('?') || path.contains('#')
-        || path.chars().any(char::is_control) {
+        || path.bytes().any(|byte| byte <= 0x20 || byte == 0x7f || byte == b'\\') {
         return Err(FrameworkError(format!("HTTP path '{path}' must be an absolute clean path without query or fragment")));
     }
     Ok(())
@@ -198,9 +208,8 @@ impl ApplicationDefinition {
         }
         let mut routes = HashSet::new();
         for route in &self.routes {
-            if !route.path.starts_with('/') || route.path.starts_with("//") || route.path.contains('?') || route.path.contains('#') || route.path.chars().any(char::is_control) {
-                return Err(FrameworkError(format!("route path '{}' must be an absolute clean path", route.path)));
-            }
+            validate_http_path(&route.path)
+                .map_err(|_| FrameworkError(format!("route path '{}' must be an absolute clean path", route.path)))?;
             if !valid_identifier(&route.handler) { return Err(FrameworkError(format!("route handler '{}' must be a function identifier", route.handler))); }
             if !routes.insert((route.method, route.path.as_str())) {
                 return Err(FrameworkError(format!("duplicate route {} {}", route.method.as_str(), route.path)));
@@ -487,10 +496,11 @@ mod http_contract_tests {
         assert!(HttpResponse::new(200, "{\"ok\":true}").is_ok());
         assert!(HttpResponse::new(99, "bad").is_err());
         assert!(HttpResponse::new(600, "bad").is_err());
-        assert!(HttpResponse::new(201, "created")
+        let response = HttpResponse::new(201, "created")
             .unwrap()
             .with_header("Content-Type", "application/json")
-            .is_ok());
+            .unwrap();
+        assert!(response.validate().is_ok());
         assert!(HttpResponse::new(200, "bad")
             .unwrap()
             .with_header("X-Test", "safe\nInjected: true").is_err());
