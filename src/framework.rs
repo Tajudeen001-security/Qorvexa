@@ -206,11 +206,11 @@ pub fn parse_application_source(source: &str) -> Result<ApplicationDefinition, F
 
 /// Produce a stable, human-readable summary of a validated application.
 pub fn describe_application(app: &ApplicationDefinition) -> String {
-    let mut output = format!("Application {}\\n", app.name);
-    output.push_str("Framework modules:\\n");
-    for module in &app.modules { output.push_str(&format!("  - {module}\\n")); }
-    output.push_str("Routes:\\n");
-    for route in &app.routes { output.push_str(&format!("  - {} {} => {}\\n", route.method.as_str(), route.path, route.handler)); }
+    let mut output = format!("Application {}\n", app.name);
+    output.push_str("Framework modules:\n");
+    for module in &app.modules { output.push_str(&format!("  - {module}\n")); }
+    output.push_str("Routes:\n");
+    for route in &app.routes { output.push_str(&format!("  - {} {} => {}\n", route.method.as_str(), route.path, route.handler)); }
     output
 }
 
