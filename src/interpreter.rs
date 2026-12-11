@@ -86,7 +86,7 @@ impl Interpreter {
         }
 
         match stmt {
-            Stmt::Let { name, mutable, initializer } => {
+            Stmt::Let { name, mutable, initializer, .. } => {
                 let value = self.evaluate(initializer)?;
                 let scope = self.scopes.last_mut().expect("scope always exists");
                 if scope.contains_key(name) {
