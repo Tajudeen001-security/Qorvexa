@@ -618,7 +618,13 @@ mod tests {
 
     #[test]
     fn typechecks_enum_namespaces_and_match_branches() {
-        let source = "enum State { Offline, Online } let current = State.Online; match current { State.Offline => print(0), State.Online => print(1) }";
+        let source = "enum State { Offline, Online } let current: State = State.Online; match current { State.Offline => print(0), State.Online => print(1) }";
         assert!(check_source(source).is_ok());
+    }
+
+    #[test]
+    fn rejects_wrong_enum_type_annotation() {
+        let source = "enum State { Offline, Online } enum Mode { Safe, Fast } let current: State = Mode.Safe";
+        assert!(check_source(source).unwrap_err().contains("initializer has type Mode"));
     }
 }
