@@ -5,6 +5,7 @@ mod lexer;
 mod parser;
 mod security;
 mod type_checker;
+mod target;
 mod vm;
 
 use checker::Checker;
@@ -33,6 +34,7 @@ fn usage(program: &str) {
     eprintln!("  {program} security-json <file> Emit machine-readable JSON security findings");
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
+    eprintln!("  {program} targets           List planned compilation targets");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -121,6 +123,14 @@ fn run() -> Result<(), String> {
         println!("Qorvexa {VERSION}");
         return Ok(());
     }
+    if args.len() == 2 && args[1] == "targets" {
+        println!("Qorvexa compilation targets (roadmap; not yet buildable):");
+        for target in target::TARGETS {
+            println!("  {:<10} {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
+        }
+        return Ok(());
+    }
+
     if args.len() != 3 {
         usage(args.first().map(String::as_str).unwrap_or("qorvexa"));
         return Err("invalid command".into());
