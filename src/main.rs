@@ -41,6 +41,8 @@ fn usage(program: &str) {
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-html <source.qvx>  Compile a component and render initial HTML");
+    eprintln!("  {program} ui-css <source.qvx>   Emit responsive light-theme component CSS");
+    eprintln!("  {program} ui-css-dark <source.qvx> Emit responsive dark-theme component CSS");
     eprintln!("  {program} targets           List planned compilation targets");
     eprintln!("  {program} --version         Show version");
 }
@@ -147,8 +149,12 @@ fn run() -> Result<(), String> {
     let path = args[2].as_str();
     let source = read_source(path)?;
 
-    if command == "ui-check" || command == "ui-html" || command == "ui-css" {
-        let component = ui_compile::compile_component_source(&source)\n            .map_err(|error| format!("{path}: component compilation error: {error}"))?;\n        if command == "ui-html" {\n            let html = component.render_html()\n                .map_err(|error| format!("{path}: component rendering error: {error}"))?;\n            println!("{html}");\n        } else {\n            println!("UI component check OK: {} ({path})", component.name());\n        }\n        return Ok(());\n    }
+    if command == "ui-check" || command == "ui-html" || command == "ui-css" || command == "ui-css-dark" {
+        let component = ui_compile::compile_component_source(&source)\n            .map_err(|error| format!("{path}: component compilation error: {error}"))?;\n        if command == "ui-css" || command == "ui-css-dark" {
+            let css = ui_compile::component_stylesheet(command == "ui-css-dark")
+                .map_err(|error| format!("{path}: stylesheet generation error: {error}"))?;
+            println!("{css}");
+        } else if command == "ui-html" {\n            let html = component.render_html()\n                .map_err(|error| format!("{path}: component rendering error: {error}"))?;\n            println!("{html}");\n        } else {\n            println!("UI component check OK: {} ({path})", component.name());\n        }\n        return Ok(());\n    }
 
     // Security scanners consume arbitrary source/log text; do not force it
     // through the Qorvexa lexer before scanning.
