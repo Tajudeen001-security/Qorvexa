@@ -82,7 +82,7 @@ const ALLOWED_ATTRIBUTES: &[&str] = &[
     "aria-describedby", "aria-hidden", "type", "name", "value",
     "placeholder", "required", "disabled", "checked", "for",
     "href", "src", "alt", "width", "height", "loading",
-    "target", "rel", "autocomplete",
+    "target", "rel", "autocomplete", "data-qvx-component",
 ];
 
 fn valid_url(value: &str) -> bool {
