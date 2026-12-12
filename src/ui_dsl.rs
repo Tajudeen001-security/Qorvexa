@@ -327,7 +327,7 @@ mod tests {
         assert!(parse_component_source("component A { state count: integer = true }").unwrap_err().message.contains("does not match"));
         let wrong = "component A { state title: string = \"Hi\" button(\"Go\") { on click { title = title + 1 } } }";
         assert!(parse_component_source(wrong).unwrap_err().message.contains("requires integer state"));
-        let bad_assignment = "component A { state count: integer = 0 button(\\"Go\\") { on click { count = true } } }";
+        let bad_assignment = "component A { state count: integer = 0 button(\"Go\") { on click { count = true } } }";
         assert!(parse_component_source(bad_assignment).unwrap_err().message.contains("does not match state type"));
     }
 
