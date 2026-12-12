@@ -87,6 +87,7 @@ impl QxUiRuntime {
                 return Err(QxUiError(format!("state '{}' is declared more than once", definition.name)));
             }
         }
+        validate_widget(&document.root, &state)?;
         Ok(Self { document, state })
     }
 
@@ -103,9 +104,12 @@ impl QxUiRuntime {
             .filter(|binding| binding.event == event)
             .cloned()
             .collect::<Vec<_>>();
+        // Apply a complete event against a candidate snapshot. If any binding
+        // fails, the original state remains untouched (all-or-nothing dispatch).
+        let mut candidate = self.state.clone();
         let mut applied = 0;
         for binding in bindings {
-            let current = self.state.get(&binding.state_name).cloned()
+            let current = candidate.get(&binding.state_name).cloned()
                 .ok_or_else(|| QxUiError(format!("event references unknown state '{}'", binding.state_name)))?;
             let next = match binding.operation {
                 QxStateOperation::Set(value) => {
@@ -120,9 +124,10 @@ impl QxUiRuntime {
                     _ => return Err(QxUiError(format!("increment requires integer state '{}'", binding.state_name))),
                 },
             };
-            self.state.insert(binding.state_name, next);
+            candidate.insert(binding.state_name, next);
             applied += 1;
         }
+        self.state = candidate;
         Ok(applied)
     }
 
@@ -139,6 +144,29 @@ impl QxUiRuntime {
     }
 
     pub fn state_snapshot(&self) -> HashMap<String, QxValue> { self.state.clone() }
+}
+
+fn validate_widget(widget: &QxWidget, state: &HashMap<String, QxValue>) -> Result<(), QxUiError> {
+    if let Some(QxValue::Binding(name)) = &widget.value {
+        if !state.contains_key(name) {
+            return Err(QxUiError(format!("widget references unknown state '{name}'")));
+        }
+    }
+    for binding in &widget.event_bindings {
+        let initial = state.get(&binding.state_name)
+            .ok_or_else(|| QxUiError(format!("event references unknown state '{}'", binding.state_name)))?;
+        match &binding.operation {
+            QxStateOperation::Set(value) if !same_value_type(initial, value) => {
+                return Err(QxUiError(format!("event assignment type does not match state '{}'", binding.state_name)));
+            }
+            QxStateOperation::Increment(_) if !matches!(initial, QxValue::Integer(_)) => {
+                return Err(QxUiError(format!("increment requires integer state '{}'", binding.state_name)));
+            }
+            _ => {}
+        }
+    }
+    for child in &widget.children { validate_widget(child, state)?; }
+    Ok(())
 }
 
 fn same_value_type(left: &QxValue, right: &QxValue) -> bool {
@@ -295,6 +323,49 @@ mod tests {
         let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
         assert!(runtime.dispatch(9, QxEventKind::Activate).is_err());
         assert!(runtime.dispatch(0, QxEventKind::Activate).unwrap_err().0.contains("overflowed"));
+    }
+
+    #[test]
+    fn runtime_rejects_unknown_state_bindings_during_construction() {
+        let mut document = lower_component(&parse_component_source(r#"
+            component Counter {
+                state count: integer = 0
+                text(count)
+            }
+        "#).unwrap());
+        document.root.children[0].value = Some(QxValue::Binding("missing".into()));
+        assert!(QxUiRuntime::new(document).unwrap_err().0.contains("unknown state 'missing'"));
+    }
+
+    #[test]
+    fn event_dispatch_is_atomic_when_a_later_binding_fails() {
+        let mut document = lower_component(&parse_component_source(r#"
+            component Counter {
+                state count: integer = 0
+                state enabled: boolean = false
+                button("Run") { on click { count = count + 1 } }
+            }
+        "#).unwrap());
+        document.root.children[0].event_bindings.push(QxEventBinding {
+            event: QxEventKind::Activate,
+            state_name: "count".into(),
+            operation: QxStateOperation::Set(QxValue::Boolean(true)),
+        });
+        let mut runtime = QxUiRuntime::new(document).unwrap();
+        assert!(runtime.dispatch(0, QxEventKind::Activate).is_err());
+        assert_eq!(runtime.state("count"), Some(&QxValue::Integer(0)));
+    }
+
+    #[test]
+    fn runtime_rejects_invalid_event_bindings_before_first_dispatch() {
+        let mut document = lower_component(&parse_component_source(r#"
+            component Counter {
+                state enabled: boolean = false
+                button("Run") { on click { enabled = true } }
+            }
+        "#).unwrap());
+        document.root.children[0].event_bindings[0].operation = QxStateOperation::Increment(1);
+        assert!(QxUiRuntime::new(document).unwrap_err().0.contains("increment requires integer state 'enabled'"));
     }
 
     #[test]
