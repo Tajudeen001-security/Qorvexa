@@ -44,11 +44,14 @@ The runner image definition is in `sandbox-runner/Dockerfile`. Build and push it
 
 ```bash
 cd website
+vercel link
 vercel vcr login docker
 vercel vcr build docker sandbox-runner qorvexa-runner:stable --push
 ```
 
-Set the Vercel project environment variable `QORVEXA_SANDBOX_IMAGE` to the exact image reference printed by VCR. The image is built with the Rust toolchain in advance; user programs execute later with sandbox egress denied. For production reproducibility, record and use the immutable image digest rather than a rolling tag.
+For the linked project, the expected VCR reference is `vcr.vercel.com/jagxs-projects/qorvexa-academy/qorvexa-runner:stable`. Set the Vercel project environment variable `QORVEXA_SANDBOX_IMAGE` to that image reference (prefer its immutable digest for production). Also set `GITHUB_TOKEN` to a narrowly scoped, read-only token with repository Contents read permission so the Sandbox can clone this private repository. Never expose either value to browser code.
+
+The image is built with the Rust toolchain in advance; user programs execute later with sandbox egress denied. The endpoint deliberately returns HTTP 503 until the runner image, read-only GitHub token, shared rate limiter and Vercel Firewall protections are configured.
 
 The gateway remains disabled until the sandbox image exists, the team has Sandbox entitlement, the repository can be checked out (public source or a narrowly scoped read-only `GITHUB_TOKEN`), and shared rate limiting plus Vercel Firewall rules are operational. The current endpoint does not claim those account-level prerequisites have been provisioned.
 
