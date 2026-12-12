@@ -342,18 +342,19 @@ mod tests {
         let mut document = lower_component(&parse_component_source(r#"
             component Counter {
                 state count: integer = 0
-                state enabled: boolean = false
+                state ceiling: integer = 9223372036854775807
                 button("Run") { on click { count = count + 1 } }
             }
         "#).unwrap());
         document.root.children[0].event_bindings.push(QxEventBinding {
             event: QxEventKind::Activate,
-            state_name: "count".into(),
-            operation: QxStateOperation::Set(QxValue::Boolean(true)),
+            state_name: "ceiling".into(),
+            operation: QxStateOperation::Increment(1),
         });
         let mut runtime = QxUiRuntime::new(document).unwrap();
-        assert!(runtime.dispatch(0, QxEventKind::Activate).is_err());
+        assert!(runtime.dispatch(0, QxEventKind::Activate).unwrap_err().0.contains("overflowed"));
         assert_eq!(runtime.state("count"), Some(&QxValue::Integer(0)));
+        assert_eq!(runtime.state("ceiling"), Some(&QxValue::Integer(i64::MAX)));
     }
 
     #[test]
