@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::ui_dsl::{Component, UiElement, UiLiteral, UiLiteralOrBinding};
+use crate::ui_dsl::{Component, UiElement, UiLayoutKind, UiLiteral, UiLiteralOrBinding};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QxValue {
@@ -193,69 +193,59 @@ fn resolve_widget(widget: &mut QxWidget, state: &HashMap<String, QxValue>) -> Re
 }
 
 /// Lower the declarative component AST into Qorvexa-owned UI IR.
-/// No browser markup, CSS selectors, or platform widget classes appear here.
 pub fn lower_component(component: &Component) -> QxUiDocument {
     let states = component.states.iter().map(|state| QxStateDefinition {
-        name: state.name.clone(),
-        initial: literal(state.initial.clone()),
+        name: state.name.clone(), initial: literal(state.initial.clone()),
     }).collect();
-    let mut children = Vec::with_capacity(component.elements.len());
-    for element in &component.elements {
-        match element {
-            UiElement::Button { label, handlers } => {
-                let event_bindings = handlers.iter().map(|handler| QxEventBinding {
-                    event: match handler.event {
-                        crate::ui_dsl::UiEventKind::Click => QxEventKind::Activate,
-                        crate::ui_dsl::UiEventKind::Input => QxEventKind::Input,
-                        crate::ui_dsl::UiEventKind::Change => QxEventKind::Change,
-                        crate::ui_dsl::UiEventKind::Submit => QxEventKind::Submit,
-                    },
-                    state_name: match &handler.action {
-                        crate::ui_dsl::UiAction::Set { name, .. }
-                        | crate::ui_dsl::UiAction::Increment { name, .. } => name.clone(),
-                    },
-                    operation: match &handler.action {
-                        crate::ui_dsl::UiAction::Set { value, .. } => QxStateOperation::Set(literal(value.clone())),
-                        crate::ui_dsl::UiAction::Increment { amount, .. } => QxStateOperation::Increment(*amount),
-                    },
-                }).collect();
-                children.push(QxWidget {
-                    kind: WidgetKind::Button,
-                    layout: LayoutMode::Flow,
-                    role: "action",
-                    value: Some(QxValue::String(label.clone())),
-                    children: Vec::new(),
-                    event_bindings,
-                });
-            }
-            UiElement::Text(value) => {
-                let value = match value {
-                    UiLiteralOrBinding::Literal(value) => literal(value.clone()),
-                    UiLiteralOrBinding::Binding(name) => QxValue::Binding(name.clone()),
-                };
-                children.push(QxWidget {
-                    kind: WidgetKind::Text,
-                    layout: LayoutMode::Flow,
-                    role: "text",
-                    value: Some(value),
-                    children: Vec::new(),
-                    event_bindings: Vec::new(),
-                });
-            }
-        }
-    }
     QxUiDocument {
-        component_name: component.name.clone(),
-        states,
-        root: QxWidget {
-            kind: WidgetKind::Surface,
-            layout: LayoutMode::Column,
-            role: "component-root",
-            value: None,
-            children,
-            event_bindings: Vec::new(),
-        },
+        component_name: component.name.clone(), states,
+        root: QxWidget { kind: WidgetKind::Surface, layout: LayoutMode::Column,
+            role: "component-root", value: None,
+            children: lower_elements(&component.elements), event_bindings: Vec::new() },
     }
+}
+
+fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
+    elements.iter().map(|element| match element {
+        UiElement::Button { label, handlers } => {
+            let event_bindings = handlers.iter().map(|handler| QxEventBinding {
+                event: match handler.event {
+                    crate::ui_dsl::UiEventKind::Click => QxEventKind::Activate,
+                    crate::ui_dsl::UiEventKind::Input => QxEventKind::Input,
+                    crate::ui_dsl::UiEventKind::Change => QxEventKind::Change,
+                    crate::ui_dsl::UiEventKind::Submit => QxEventKind::Submit,
+                },
+                state_name: match &handler.action {
+                    crate::ui_dsl::UiAction::Set { name, .. } | crate::ui_dsl::UiAction::Increment { name, .. } => name.clone(),
+                },
+                operation: match &handler.action {
+                    crate::ui_dsl::UiAction::Set { value, .. } => QxStateOperation::Set(literal(value.clone())),
+                    crate::ui_dsl::UiAction::Increment { amount, .. } => QxStateOperation::Increment(*amount),
+                },
+            }).collect();
+            QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action",
+                value: Some(QxValue::String(label.clone())), children: Vec::new(), event_bindings }
+        }
+        UiElement::Text(value) => {
+            let value = match value {
+                UiLiteralOrBinding::Literal(value) => literal(value.clone()),
+                UiLiteralOrBinding::Binding(name) => QxValue::Binding(name.clone()),
+            };
+            QxWidget { kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "text",
+                value: Some(value), children: Vec::new(), event_bindings: Vec::new() }
+        }
+        UiElement::Container { layout, children } => QxWidget {
+            kind: WidgetKind::Surface,
+            layout: match layout {
+                UiLayoutKind::Surface => LayoutMode::Flow,
+                UiLayoutKind::Row => LayoutMode::Row,
+                UiLayoutKind::Column => LayoutMode::Column,
+                UiLayoutKind::Overlay => LayoutMode::Overlay,
+            },
+            role: "layout-container", value: None,
+            children: lower_elements(children), event_bindings: Vec::new(),
+        },
+    }).collect()
 }
 
 fn literal(value: UiLiteral) -> QxValue {
