@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::ui_dsl::{Component, UiElement, UiLiteral, UiLiteralOrBinding, UiStateType};
+use crate::ui_dsl::{Component, UiElement, UiLiteral, UiLiteralOrBinding};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QxValue {
