@@ -106,15 +106,15 @@ fn contains_visible_text(node: &UiNode) -> bool {
 
 fn validate_node(node: &UiNode, path: &str) -> Result<(), UiError> {
     let UiNode::Element(element) = node else { return Ok(()); };
-    let mut names = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
     for (name, value) in &element.attributes {
         if !ALLOWED_ATTRIBUTES.contains(&name.as_str()) {
             return Err(UiError { path: path.into(), message: format!("attribute '{name}' is not allowed") });
         }
-        if names.iter().any(|prior| prior == name) {
+        if names.iter().any(|prior| *prior == name.as_str()) {
             return Err(UiError { path: path.into(), message: format!("duplicate attribute '{name}'") });
         }
-        names.push(name);
+        names.push(name.as_str());
         if name.starts_with("on") {
             return Err(UiError { path: path.into(), message: "inline event-handler attributes are forbidden".into() });
         }
