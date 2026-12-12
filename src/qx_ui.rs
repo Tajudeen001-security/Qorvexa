@@ -105,11 +105,11 @@ impl QxUiRuntime {
             .collect::<Vec<_>>();
         let mut applied = 0;
         for binding in bindings {
-            let current = self.state.get(&binding.state_name)
+            let current = self.state.get(&binding.state_name).cloned()
                 .ok_or_else(|| QxUiError(format!("event references unknown state '{}'", binding.state_name)))?;
             let next = match binding.operation {
                 QxStateOperation::Set(value) => {
-                    if !same_value_type(current, &value) {
+                    if !same_value_type(&current, &value) {
                         return Err(QxUiError(format!("event assignment type does not match state '{}'", binding.state_name)));
                     }
                     value
@@ -129,6 +129,11 @@ impl QxUiRuntime {
     /// Return a platform-neutral tree with all state bindings resolved.
     pub fn resolved_document(&self) -> Result<QxUiDocument, QxUiError> {
         let mut document = self.document.clone();
+        for definition in &mut document.states {
+            if let Some(value) = self.state.get(&definition.name) {
+                definition.initial = value.clone();
+            }
+        }
         resolve_widget(&mut document.root, &self.state)?;
         Ok(document)
     }
@@ -146,8 +151,12 @@ fn same_value_type(left: &QxValue, right: &QxValue) -> bool {
 }
 
 fn resolve_widget(widget: &mut QxWidget, state: &HashMap<String, QxValue>) -> Result<(), QxUiError> {
-    if let Some(QxValue::Binding(name)) = &widget.value {
-        widget.value = Some(state.get(name)
+    let binding = match &widget.value {
+        Some(QxValue::Binding(name)) => Some(name.clone()),
+        _ => None,
+    };
+    if let Some(name) = binding {
+        widget.value = Some(state.get(&name)
             .cloned()
             .ok_or_else(|| QxUiError(format!("widget references unknown state '{name}'")))?);
     }
@@ -270,6 +279,7 @@ mod tests {
         assert_eq!(runtime.state("count"), Some(&QxValue::Integer(1)));
         let resolved = runtime.resolved_document().unwrap();
         assert_eq!(resolved.root.children[1].value, Some(QxValue::Integer(1)));
+        assert_eq!(resolved.states[0].initial, QxValue::Integer(1));
         assert_eq!(runtime.dispatch(0, QxEventKind::Input).unwrap(), 0);
     }
 
