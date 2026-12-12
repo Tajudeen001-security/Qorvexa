@@ -51,3 +51,13 @@ vercel vcr build docker sandbox-runner qorvexa-runner:stable --push
 Set the Vercel project environment variable `QORVEXA_SANDBOX_IMAGE` to the exact image reference printed by VCR. The image is built with the Rust toolchain in advance; user programs execute later with sandbox egress denied. For production reproducibility, record and use the immutable image digest rather than a rolling tag.
 
 The gateway remains disabled until the sandbox image exists, the team has Sandbox entitlement, the repository can be checked out (public source or a narrowly scoped read-only `GITHUB_TOKEN`), and shared rate limiting plus Vercel Firewall rules are operational. The current endpoint does not claim those account-level prerequisites have been provisioned.
+
+## Compiler verification
+
+The language source was compiled and tested in a temporary Vercel Sandbox using Rust 1.100.1 and the system C build toolchain. The verified snapshot completed:
+- `cargo test`: **215 passed, 0 failed**.
+- `cargo build --release`: successful optimized build.
+- `playground-stdin`: accepted a typed function program and returned JSON output `42`.
+- `playground-run examples/hello.qvx`: returned the expected greeting and loop output.
+
+These checks were run directly in Vercel Sandbox; no GitHub Actions workflow was invoked. The temporary verification sandbox is not the production execution image. The production image still needs to be built and pushed to VCR, then configured with `QORVEXA_SANDBOX_IMAGE` before the API can be enabled.
