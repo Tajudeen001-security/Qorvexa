@@ -1,9 +1,12 @@
-//! Qorvexa's platform-neutral frontend representation.
+//! Qorvexa's platform-neutral frontend representation and reactive UI runtime.
 //!
-//! This is the language-owned UI model. Platform backends will consume this
-//! tree directly; HTML/CSS are optional adapters, never the source of truth.
+//! This is the language-owned UI model. Platform backends consume this tree
+//! directly; HTML/CSS are optional adapters, never the source of truth.
 
-use crate::ui_dsl::{Component, UiElement, UiLiteral, UiLiteralOrBinding};
+use std::collections::HashMap;
+use std::fmt;
+
+use crate::ui_dsl::{Component, UiElement, UiLiteral, UiLiteralOrBinding, UiStateType};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QxValue {
@@ -14,19 +17,10 @@ pub enum QxValue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WidgetKind {
-    Surface,
-    Button,
-    Text,
-}
+pub enum WidgetKind { Surface, Button, Text }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutMode {
-    Flow,
-    Row,
-    Column,
-    Overlay,
-}
+pub enum LayoutMode { Flow, Row, Column, Overlay }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxWidget {
@@ -39,12 +33,7 @@ pub struct QxWidget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QxEventKind {
-    Activate,
-    Input,
-    Change,
-    Submit,
-}
+pub enum QxEventKind { Activate, Input, Change, Submit }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxEventBinding {
@@ -60,14 +49,119 @@ pub enum QxStateOperation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxStateDefinition {
+    pub name: String,
+    pub initial: QxValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxUiDocument {
     pub component_name: String,
+    pub states: Vec<QxStateDefinition>,
     pub root: QxWidget,
 }
 
-/// Lower the current declarative component AST into Qorvexa-owned UI IR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxUiError(pub String);
+
+impl fmt::Display for QxUiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) }
+}
+
+impl std::error::Error for QxUiError {}
+
+/// A running instance of a platform-neutral Qorvexa UI document.
+/// Event dispatch and binding resolution happen before a platform adapter
+/// receives the updated tree, so native/browser hosts share identical semantics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxUiRuntime {
+    document: QxUiDocument,
+    state: HashMap<String, QxValue>,
+}
+
+impl QxUiRuntime {
+    pub fn new(document: QxUiDocument) -> Result<Self, QxUiError> {
+        let mut state = HashMap::new();
+        for definition in &document.states {
+            if state.insert(definition.name.clone(), definition.initial.clone()).is_some() {
+                return Err(QxUiError(format!("state '{}' is declared more than once", definition.name)));
+            }
+        }
+        Ok(Self { document, state })
+    }
+
+    pub fn component_name(&self) -> &str { &self.document.component_name }
+
+    pub fn state(&self, name: &str) -> Option<&QxValue> { self.state.get(name) }
+
+    /// Dispatch a Qorvexa event to a direct child of the component root.
+    /// The returned count is the number of state operations applied.
+    pub fn dispatch(&mut self, element_index: usize, event: QxEventKind) -> Result<usize, QxUiError> {
+        let widget = self.document.root.children.get(element_index)
+            .ok_or_else(|| QxUiError(format!("UI element index {element_index} is out of range")))?;
+        let bindings = widget.event_bindings.iter()
+            .filter(|binding| binding.event == event)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut applied = 0;
+        for binding in bindings {
+            let current = self.state.get(&binding.state_name)
+                .ok_or_else(|| QxUiError(format!("event references unknown state '{}'", binding.state_name)))?;
+            let next = match binding.operation {
+                QxStateOperation::Set(value) => {
+                    if !same_value_type(current, &value) {
+                        return Err(QxUiError(format!("event assignment type does not match state '{}'", binding.state_name)));
+                    }
+                    value
+                }
+                QxStateOperation::Increment(amount) => match current {
+                    QxValue::Integer(value) => QxValue::Integer(value.checked_add(amount)
+                        .ok_or_else(|| QxUiError(format!("integer state '{}' overflowed", binding.state_name)))?),
+                    _ => return Err(QxUiError(format!("increment requires integer state '{}'", binding.state_name))),
+                },
+            };
+            self.state.insert(binding.state_name, next);
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
+    /// Return a platform-neutral tree with all state bindings resolved.
+    pub fn resolved_document(&self) -> Result<QxUiDocument, QxUiError> {
+        let mut document = self.document.clone();
+        resolve_widget(&mut document.root, &self.state)?;
+        Ok(document)
+    }
+
+    pub fn state_snapshot(&self) -> HashMap<String, QxValue> { self.state.clone() }
+}
+
+fn same_value_type(left: &QxValue, right: &QxValue) -> bool {
+    matches!(
+        (left, right),
+        (QxValue::Integer(_), QxValue::Integer(_))
+            | (QxValue::Boolean(_), QxValue::Boolean(_))
+            | (QxValue::String(_), QxValue::String(_))
+    )
+}
+
+fn resolve_widget(widget: &mut QxWidget, state: &HashMap<String, QxValue>) -> Result<(), QxUiError> {
+    if let Some(QxValue::Binding(name)) = &widget.value {
+        widget.value = Some(state.get(name)
+            .cloned()
+            .ok_or_else(|| QxUiError(format!("widget references unknown state '{name}'")))?);
+    }
+    for child in &mut widget.children { resolve_widget(child, state)?; }
+    Ok(())
+}
+
+/// Lower the declarative component AST into Qorvexa-owned UI IR.
 /// No browser markup, CSS selectors, or platform widget classes appear here.
 pub fn lower_component(component: &Component) -> QxUiDocument {
+    let states = component.states.iter().map(|state| QxStateDefinition {
+        name: state.name.clone(),
+        initial: literal(state.initial.clone()),
+    }).collect();
     let mut children = Vec::with_capacity(component.elements.len());
     for element in &component.elements {
         match element {
@@ -115,6 +209,7 @@ pub fn lower_component(component: &Component) -> QxUiDocument {
     }
     QxUiDocument {
         component_name: component.name.clone(),
+        states,
         root: QxWidget {
             kind: WidgetKind::Surface,
             layout: LayoutMode::Column,
@@ -140,7 +235,7 @@ mod tests {
     use crate::ui_dsl::parse_component_source;
 
     #[test]
-    fn lowers_component_to_platform_neutral_qorvexa_widgets() {
+    fn lowers_component_and_preserves_typed_state_declarations() {
         let source = r#"
             component Counter {
                 state count: integer = 0
@@ -153,9 +248,56 @@ mod tests {
         assert_eq!(document.component_name, "Counter");
         assert_eq!(document.root.kind, WidgetKind::Surface);
         assert_eq!(document.root.layout, LayoutMode::Column);
+        assert_eq!(document.states, vec![QxStateDefinition { name: "count".into(), initial: QxValue::Integer(0) }]);
         assert_eq!(document.root.children[0].kind, WidgetKind::Button);
         assert_eq!(document.root.children[0].event_bindings[0].event, QxEventKind::Activate);
         assert_eq!(document.root.children[0].event_bindings[0].operation, QxStateOperation::Increment(1));
         assert_eq!(document.root.children[1].value, Some(QxValue::Binding("count".into())));
+    }
+
+    #[test]
+    fn runtime_dispatch_updates_state_and_resolves_native_tree_bindings() {
+        let source = r#"
+            component Counter {
+                state count: integer = 0
+                button("Increase") { on click { count = count + 1 } }
+                text(count)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut runtime = QxUiRuntime::new(document).unwrap();
+        assert_eq!(runtime.dispatch(0, QxEventKind::Activate).unwrap(), 1);
+        assert_eq!(runtime.state("count"), Some(&QxValue::Integer(1)));
+        let resolved = runtime.resolved_document().unwrap();
+        assert_eq!(resolved.root.children[1].value, Some(QxValue::Integer(1)));
+        assert_eq!(runtime.dispatch(0, QxEventKind::Input).unwrap(), 0);
+    }
+
+    #[test]
+    fn runtime_rejects_bad_indices_and_integer_overflow() {
+        let source = r#"
+            component Counter {
+                state count: integer = 9223372036854775807
+                button("Increase") { on click { count = count + 1 } }
+                text(count)
+            }
+        "#;
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        assert!(runtime.dispatch(9, QxEventKind::Activate).is_err());
+        assert!(runtime.dispatch(0, QxEventKind::Activate).unwrap_err().0.contains("overflowed"));
+    }
+
+    #[test]
+    fn runtime_applies_typed_set_actions() {
+        let source = r#"
+            component Toggle {
+                state enabled: boolean = false
+                button("Enable") { on click { enabled = true } }
+                text(enabled)
+            }
+        "#;
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        runtime.dispatch(0, QxEventKind::Activate).unwrap();
+        assert_eq!(runtime.resolved_document().unwrap().root.children[1].value, Some(QxValue::Boolean(true)));
     }
 }
