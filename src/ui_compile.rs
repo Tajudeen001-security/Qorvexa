@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use crate::reactive::{Action, EventHandler, EventKind, StateId, StateStore, UiEvent, UiValue};
 use crate::ui::{render_html, UiElement as HtmlElement, UiNode, UiTag};
 use crate::style::{render_stylesheet, Breakpoint, Declaration, DesignTokens, StyleRule};
-use crate::ui_dsl::{parse_component_source, Component, UiAction, UiElement, UiEventKind, UiLiteral, UiLiteralOrBinding, UiDslError};
+use crate::ui_dsl::{parse_component_source, Component, UiAction, UiElement, UiEventKind, UiLayoutKind, UiLiteral, UiLiteralOrBinding, UiDslError};
 
 #[derive(Debug)]
 pub struct CompiledComponent {
@@ -81,10 +81,47 @@ impl CompiledComponent {
                     };
                     root = root.child(UiNode::Element(HtmlElement::new(UiTag::Span).text(text)));
                 }
+                UiElement::Container { layout, children } => {
+                    root = root.child(render_legacy_container(*layout, children, &self.state_ids, &self.store)?);
+                }
             }
         }
         render_html(&UiNode::Element(root)).map_err(|error| UiCompileError::Render(error.to_string()))
     }
+}
+
+fn render_legacy_container(
+    layout: UiLayoutKind,
+    children: &[UiElement],
+    state_ids: &HashMap<String, StateId>,
+    store: &StateStore,
+) -> Result<UiNode, UiCompileError> {
+    let class_name = match layout {
+        UiLayoutKind::Surface => "qvx-surface",
+        UiLayoutKind::Row => "qvx-row",
+        UiLayoutKind::Column => "qvx-column",
+        UiLayoutKind::Overlay => "qvx-overlay",
+    };
+    let mut node = HtmlElement::new(UiTag::Div).attr("class", class_name);
+    for child in children {
+        let rendered = match child {
+            UiElement::Button { label, .. } =>
+                UiNode::Element(HtmlElement::new(UiTag::Button).attr("type", "button").text(label.clone())),
+            UiElement::Text(value) => {
+                let text = match value {
+                    UiLiteralOrBinding::Literal(literal) => literal_to_string(literal.clone()),
+                    UiLiteralOrBinding::Binding(name) => {
+                        let id = state_ids.get(name).ok_or_else(|| UiCompileError::Runtime(format!("unknown state '{name}'")))?;
+                        value_to_string(store.get(*id).map_err(|error| UiCompileError::Runtime(error.to_string()))?)
+                    }
+                };
+                UiNode::Element(HtmlElement::new(UiTag::Span).text(text))
+            }
+            UiElement::Container { layout, children } => render_legacy_container(*layout, children, state_ids, store)?,
+        };
+        node = node.child(rendered);
+    }
+    Ok(UiNode::Element(node))
 }
 
 /// Generate a responsive stylesheet for Qorvexa component markup.
