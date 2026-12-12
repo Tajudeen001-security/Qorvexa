@@ -1035,6 +1035,7 @@ fn parse_application_config(source: &str, line_no: usize, schema: &mut ConfigSch
         ["decimal"] => (ConfigType::Decimal, false),
         ["boolean"] => (ConfigType::Boolean, false),
         ["secret", "required"] => (ConfigType::Secret, true),
+        ["secret"] => (ConfigType::Secret, false),
         ["string", "required"] => (ConfigType::String, true),
         ["integer", "required"] => (ConfigType::Integer, true),
         ["decimal", "required"] => (ConfigType::Decimal, true),
@@ -1483,9 +1484,11 @@ mod parser_tests {
         let mut shared = ConfigInput::new();
         shared.set("server.port", ConfigValue::Integer(9090)).unwrap();
         shared.set("database.url", ConfigValue::Secret("external-secret".into())).unwrap();
-        let development_defaults = app.resolve_config(ConfigProfile::Development, &ConfigInput::new(), &ConfigInput::new()).unwrap();
+        let mut test_secrets = ConfigInput::new();
+        test_secrets.set("database.url", ConfigValue::Secret("test-secret".into())).unwrap();
+        let development_defaults = app.resolve_config(ConfigProfile::Development, &test_secrets, &ConfigInput::new()).unwrap();
         assert_eq!(development_defaults.get_integer("server.port").unwrap(), 3000);
-        let production_defaults = app.resolve_config(ConfigProfile::Production, &ConfigInput::new(), &ConfigInput::new()).unwrap();
+        let production_defaults = app.resolve_config(ConfigProfile::Production, &test_secrets, &ConfigInput::new()).unwrap();
         assert_eq!(production_defaults.get_integer("server.port").unwrap(), 443);
         assert!(production_defaults.get_boolean("server.debug").unwrap());
         let development = app.resolve_config(ConfigProfile::Development, &shared, &ConfigInput::new()).unwrap();
@@ -1760,8 +1763,8 @@ mod http_contract_tests {
         "#;
         let request = HttpRequest::new(HttpMethod::Get, "/users");
         let response = execute_application_request(&application, source, &request).unwrap();
-        assert!(response.body.starts_with("JagXService:qx-"));
-        assert_eq!(response.body.len(), "JagXService:qx-".len() + 16);
+        assert!(response.body.starts_with("HttpDemo:qx-"));
+        assert_eq!(response.body.len(), "HttpDemo:qx-".len() + 16);
     }
 
     #[test]
