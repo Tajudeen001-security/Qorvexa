@@ -50,7 +50,11 @@ pub struct UiEventHandler {
 pub enum UiElement {
     Button { label: String, handlers: Vec<UiEventHandler> },
     Text(UiLiteralOrBinding),
+    Container { layout: UiLayoutKind, children: Vec<UiElement> },
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiLayoutKind { Surface, Row, Column, Overlay }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiLiteralOrBinding {
@@ -102,8 +106,10 @@ impl Parser {
                 elements.push(self.button()?);
             } else if self.matches(&TokenKind::Text) {
                 elements.push(self.text_element()?);
+            } else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
+                elements.push(self.container()?);
             } else {
-                return Err(self.error("expected state, button, or text component"));
+                return Err(self.error("expected state, button, text, or layout component"));
             }
             self.matches(&TokenKind::Semicolon);
         }
@@ -111,42 +117,70 @@ impl Parser {
         if !self.check(&TokenKind::Eof) {
             return Err(self.error("unexpected tokens after component declaration"));
         }
-        for element in &elements {
-            if let UiElement::Button { handlers, .. } = element {
+        for element in &elements { self.validate_element(element, &states)?; }
+        Ok(Component { name, states, elements })
+    }
+
+    fn validate_element(&self, element: &UiElement, states: &[StateDeclaration]) -> Result<(), UiDslError> {
+        match element {
+            UiElement::Container { children, .. } => {
+                for child in children { self.validate_element(child, states)?; }
+            }
+            UiElement::Button { handlers, .. } => {
                 for handler in handlers {
                     let target = match &handler.action {
                         UiAction::Set { name, .. } | UiAction::Increment { name, .. } => name,
                     };
-                    if !states.iter().any(|state| &state.name == target) {
-                        return Err(self.error(&format!("event action refers to unknown state '{target}'")));
-                    }
-                    if let UiAction::Increment { name, .. } = &handler.action {
-                        if !states.iter().any(|state| &state.name == name && state.value_type == UiStateType::Integer) {
-                            return Err(self.error("increment action requires integer state"));
-                        }
-                    }
-                    if let UiAction::Set { name, value } = &handler.action {
-                        let compatible = states.iter().find(|state| &state.name == name).is_some_and(|state| {
-                            matches!(
+                    let state = states.iter().find(|state| &state.name == target)
+                        .ok_or_else(|| self.error(&format!("event action refers to unknown state '{target}'")))?;
+                    match &handler.action {
+                        UiAction::Increment { .. } if state.value_type != UiStateType::Integer =>
+                            return Err(self.error("increment action requires integer state")),
+                        UiAction::Set { value, .. } => {
+                            let compatible = matches!(
                                 (&state.value_type, value),
                                 (UiStateType::Integer, UiLiteral::Integer(_))
                                     | (UiStateType::Boolean, UiLiteral::Boolean(_))
                                     | (UiStateType::String, UiLiteral::String(_))
-                            )
-                        });
-                        if !compatible {
-                            return Err(self.error("event assignment value does not match state type"));
+                            );
+                            if !compatible { return Err(self.error("event assignment value does not match state type")); }
                         }
+                        _ => {}
                     }
                 }
             }
-            if let UiElement::Text(UiLiteralOrBinding::Binding(name)) = element {
+            UiElement::Text(UiLiteralOrBinding::Binding(name)) => {
                 if !states.iter().any(|state| &state.name == name) {
                     return Err(self.error(&format!("text binding refers to unknown state '{name}'")));
                 }
             }
+            UiElement::Text(UiLiteralOrBinding::Literal(_)) => {}
         }
-        Ok(Component { name, states, elements })
+        Ok(())
+    }
+
+    fn container(&mut self) -> Result<UiElement, UiDslError> {
+        let token = self.advance().clone();
+        let TokenKind::Identifier(name) = token.kind else { unreachable!() };
+        let layout = match name.as_str() {
+            "surface" => UiLayoutKind::Surface,
+            "row" => UiLayoutKind::Row,
+            "column" => UiLayoutKind::Column,
+            "overlay" => UiLayoutKind::Overlay,
+            _ => return Err(self.error("unknown layout component")),
+        };
+        self.consume(&TokenKind::LeftBrace, "expected '{' after layout component")?;
+        let mut children = Vec::new();
+        while !self.check(&TokenKind::RightBrace) && !self.check(&TokenKind::Eof) {
+            if self.matches(&TokenKind::Button) { children.push(self.button()?); }
+            else if self.matches(&TokenKind::Text) { children.push(self.text_element()?); }
+            else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
+                children.push(self.container()?);
+            } else { return Err(self.error("expected button, text, or nested layout component")); }
+            self.matches(&TokenKind::Semicolon);
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after layout children")?;
+        Ok(UiElement::Container { layout, children })
     }
 
     fn state_declaration(&mut self) -> Result<StateDeclaration, UiDslError> {
