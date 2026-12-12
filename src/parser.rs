@@ -441,6 +441,21 @@ impl Parser {
         Ok(expr)
     }
 
+    fn looks_like_struct_initializer(&self) -> bool {
+        if !self.check(&TokenKind::LeftBrace) {
+            return false;
+        }
+        let Some(first) = self.tokens.get(self.current + 1) else {
+            return false;
+        };
+        if matches!(first.kind, TokenKind::RightBrace) {
+            return true;
+        }
+        matches!(first.kind, TokenKind::Identifier(_))
+            && self.tokens.get(self.current + 2)
+                .is_some_and(|token| token.kind == TokenKind::Colon)
+    }
+
     fn primary(&mut self) -> Result<Expr, ParseError> {
         let token = self.advance().clone();
         match token.kind {
@@ -455,7 +470,8 @@ impl Parser {
             TokenKind::False => Ok(Expr::Boolean(false)),
             TokenKind::Null => Ok(Expr::Null),
             TokenKind::Identifier(name) => {
-                if self.matches(&[TokenKind::LeftBrace]) {
+                if self.looks_like_struct_initializer() {
+                    self.advance();
                     let mut fields = Vec::new();
                     if !self.check(&TokenKind::RightBrace) {
                         loop {
