@@ -366,6 +366,29 @@ mod tests {
     }
 
     #[test]
+    fn parses_nested_platform_neutral_layouts_and_validates_nested_bindings() {
+        let source = r#"
+            component Dashboard {
+                state count: integer = 3
+                column {
+                    text("Overview")
+                    row {
+                        text(count)
+                        button("Add") { on click { count = count + 1 } }
+                        overlay { text("Badge") }
+                    }
+                }
+            }
+        "#;
+        let component = parse_component_source(source).unwrap();
+        let UiElement::Container { layout: UiLayoutKind::Column, children } = &component.elements[0] else { panic!("expected column") };
+        assert_eq!(children.len(), 2);
+        let UiElement::Container { layout: UiLayoutKind::Row, children: row } = &children[1] else { panic!("expected row") };
+        assert_eq!(row.len(), 3);
+        assert!(parse_component_source("component Bad { column { text(missing) } }").unwrap_err().message.contains("unknown state"));
+    }
+
+    #[test]
     fn rejects_malformed_or_trailing_source() {
         assert!(parse_component_source("component A { text(\"hi\")").is_err());
         assert!(parse_component_source("component A {} print(1)").unwrap_err().message.contains("unexpected tokens"));
