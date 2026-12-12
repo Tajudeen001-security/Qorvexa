@@ -696,7 +696,7 @@ pub struct ServiceDefinition {
     pub dependencies: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ApplicationDefinition {
     pub name: String,
     pub modules: Vec<String>,
@@ -1397,6 +1397,22 @@ mod lifecycle_tests {
 #[cfg(test)]
 mod parser_tests {
     use super::*;
+
+    fn sample() -> ApplicationDefinition {
+        ApplicationDefinition {
+            name: "ParserTestApp".into(),
+            modules: vec!["qx.server".into()],
+            services: Vec::new(),
+            middleware: Vec::new(),
+            routes: vec![RouteDefinition {
+                method: HttpMethod::Get,
+                path: "/health".into(),
+                handler: "health".into(),
+            }],
+            config_schema: ConfigSchema::new(),
+            profile_defaults: HashMap::new(),
+        }
+    }
 
     #[test]
     fn parses_qorvexa_application_modules_and_routes() {
