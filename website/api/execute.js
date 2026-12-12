@@ -101,8 +101,7 @@ export default async function handler(req, res) {
       args: [
         "-lc",
         "cargo run --offline --quiet --manifest-path Cargo.toml -- playground-stdin < playground-request.qvx"
-      ],
-      cwd: "/vercel/sandbox"
+      ]
     });
 
     const stdout = (await execution.stdout()).trim();
