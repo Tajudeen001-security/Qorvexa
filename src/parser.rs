@@ -127,7 +127,7 @@ impl Parser {
             return Err(ParseError { message: format!("enum '{name}' must declare at least one variant"), line: token.line, column: token.column });
         }
         self.enum_variants.insert(name.clone(), variants.clone());
-        let fields = variants.iter().map(|variant| (variant.clone(), "string".to_string())).collect::<Vec<_>>();
+        let fields = variants.iter().map(|variant| (variant.clone(), name.clone())).collect::<Vec<_>>();
         let values = variants.iter().map(|variant| (variant.clone(), Expr::String(format!("{name}.{variant}")))).collect::<Vec<_>>();
         Ok(vec![
             Stmt::Struct { name: name.clone(), fields },
