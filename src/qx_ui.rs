@@ -360,6 +360,31 @@ mod tests {
     }
 
     #[test]
+    fn nested_layouts_lower_to_platform_neutral_tree_and_resolve_bindings() {
+        let source = r#"
+            component Dashboard {
+                state count: integer = 3
+                column {
+                    text("Overview")
+                    row {
+                        text(count)
+                        button("Add") { on click { count = count + 1 } }
+                    }
+                }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let column = &document.root.children[0];
+        assert_eq!(column.layout, LayoutMode::Column);
+        assert_eq!(column.role, "layout-container");
+        assert_eq!(column.children[1].layout, LayoutMode::Row);
+        let mut runtime = QxUiRuntime::new(document).unwrap();
+        assert_eq!(runtime.dispatch(0, QxEventKind::Activate), Err(QxUiError("UI element index 0 is out of range".into())));
+        let row_button = &runtime.resolved_document().unwrap().root.children[0].children[1].children[1];
+        assert_eq!(row_button.kind, WidgetKind::Button);
+    }
+
+    #[test]
     fn runtime_applies_typed_set_actions() {
         let source = r#"
             component Toggle {
