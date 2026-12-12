@@ -95,17 +95,26 @@ impl QxUiRuntime {
 
     pub fn state(&self, name: &str) -> Option<&QxValue> { self.state.get(name) }
 
-    /// Dispatch a Qorvexa event to a direct child of the component root.
-    /// The returned count is the number of state operations applied.
+    /// Dispatch an event to a direct child of the component root.
     pub fn dispatch(&mut self, element_index: usize, event: QxEventKind) -> Result<usize, QxUiError> {
-        let widget = self.document.root.children.get(element_index)
-            .ok_or_else(|| QxUiError(format!("UI element index {element_index} is out of range")))?;
+        self.dispatch_path(&[element_index], event)
+    }
+
+    /// Dispatch an event to a nested widget using child indexes from the root.
+    /// The full event is applied atomically, even when the target is deeply nested.
+    pub fn dispatch_path(&mut self, path: &[usize], event: QxEventKind) -> Result<usize, QxUiError> {
+        if path.is_empty() {
+            return Err(QxUiError("UI event path cannot be empty".into()));
+        }
+        let mut widget = &self.document.root;
+        for index in path {
+            widget = widget.children.get(*index)
+                .ok_or_else(|| QxUiError(format!("UI element path index {index} is out of range")))?;
+        }
         let bindings = widget.event_bindings.iter()
             .filter(|binding| binding.event == event)
             .cloned()
             .collect::<Vec<_>>();
-        // Apply a complete event against a candidate snapshot. If any binding
-        // fails, the original state remains untouched (all-or-nothing dispatch).
         let mut candidate = self.state.clone();
         let mut applied = 0;
         for binding in bindings {
@@ -379,9 +388,13 @@ mod tests {
         assert_eq!(column.role, "layout-container");
         assert_eq!(column.children[1].layout, LayoutMode::Row);
         let mut runtime = QxUiRuntime::new(document).unwrap();
-        assert_eq!(runtime.dispatch(0, QxEventKind::Activate), Err(QxUiError("UI element index 0 is out of range".into())));
-        let row_button = &runtime.resolved_document().unwrap().root.children[0].children[1].children[1];
+        assert_eq!(runtime.dispatch_path(&[0, 1, 1], QxEventKind::Activate).unwrap(), 1);
+        assert_eq!(runtime.state("count"), Some(&QxValue::Integer(4)));
+        let resolved = runtime.resolved_document().unwrap();
+        assert_eq!(resolved.root.children[0].children[1].children[0].value, Some(QxValue::Integer(4)));
+        let row_button = &resolved.root.children[0].children[1].children[1];
         assert_eq!(row_button.kind, WidgetKind::Button);
+        assert!(runtime.dispatch_path(&[0, 9], QxEventKind::Activate).is_err());
     }
 
     #[test]
