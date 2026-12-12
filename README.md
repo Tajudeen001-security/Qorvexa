@@ -189,6 +189,20 @@ The frontend's source of truth is Qorvexa's platform-neutral UI model in `src/qx
 
 `ui-html` and `ui-css` are retained as experimental compatibility/export paths only. They are not required by the Qorvexa language model and are not evidence of a completed browser or native runtime. Android and iOS still require real native renderers, SDK integration, packaging, and device-level conformance tests.
 
+### Connected Qorvexa UI runtime
+
+The platform-neutral UI path now carries typed state declarations into the Qorvexa UI document and executes declared events through `QxUiRuntime`. The runtime applies typed state assignments and checked integer increments, then resolves state bindings into an updated Qorvexa widget tree. A host renderer receives the same resolved document regardless of whether it is a browser, Android, iOS, or desktop adapter.
+
+Try the complete parser → UI IR → state runtime → event dispatch → resolved-tree path:
+
+```sh
+cargo run -- ui-tree examples/counter.qvx
+cargo run -- ui-event examples/counter.qvx 0 click
+```
+
+The element index is zero-based and refers to a direct child of the component root. Supported events are `click`, `input`, `change`, and `submit`. This is now a connected, executable platform-neutral UI runtime slice; native platform drawing/input adapters and the broader general-language module/import integration are still separate milestones.
+
+
 ## Qorvexa Framework (first-party full-stack framework)
 
 Qorvexa is being built as both a programming language and a first-party application framework. The framework is designed around Qorvexa-owned contracts and APIs rather than requiring developers to adopt another framework's component model.
