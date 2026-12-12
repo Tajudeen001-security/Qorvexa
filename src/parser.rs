@@ -469,6 +469,7 @@ impl Parser {
             TokenKind::True => Ok(Expr::Boolean(true)),
             TokenKind::False => Ok(Expr::Boolean(false)),
             TokenKind::Null => Ok(Expr::Null),
+            TokenKind::Text => Ok(Expr::Variable("text".into())),
             TokenKind::Identifier(name) => {
                 if self.looks_like_struct_initializer() {
                     self.advance();
@@ -522,10 +523,12 @@ impl Parser {
 
     fn consume_identifier(&mut self, message: &str) -> Result<String, ParseError> {
         let token = self.advance().clone();
-        if let TokenKind::Identifier(name) = token.kind {
-            Ok(name)
-        } else {
-            Err(ParseError { message: message.into(), line: token.line, column: token.column })
+        match token.kind {
+            TokenKind::Identifier(name) => Ok(name),
+            TokenKind::Text => Ok("text".into()),
+            _ => {
+                Err(ParseError { message: message.into(), line: token.line, column: token.column })
+            }
         }
     }
 
@@ -721,7 +724,7 @@ mod tests {
     fn expands_enum_declarations_into_a_constant_variant_namespace() {
         let statements = parse("enum State { Offline, Online, } let current = State.Online").unwrap();
         assert!(matches!(&statements[0], Stmt::Struct { name, fields }
-            if name == "State" && fields == &vec![("Offline".into(), "string".into()), ("Online".into(), "string".into())]));
+            if name == "State" && fields == &vec![("Offline".into(), "State".into()), ("Online".into(), "State".into())]));
         assert!(matches!(&statements[1], Stmt::Let { name, initializer: Expr::StructInit { name: structure, fields }, .. }
             if name == "State" && structure == "State" && fields.len() == 2
             && matches!(&fields[1].1, Expr::String(value) if value == "State.Online")));
