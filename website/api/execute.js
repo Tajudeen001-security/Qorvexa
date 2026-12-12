@@ -2,7 +2,7 @@ import { Sandbox } from "@vercel/sandbox";
 
 const MAX_SOURCE_BYTES = 256 * 1024;
 const EXECUTION_TIMEOUT_MS = 45_000;
-const PINNED_REVISION = "68cb0b7070f55700b91c69c83269f5d3c93ff154";
+const PINNED_REVISION = "df77e1c473a6e6f81c0e5d7fc9790512a8379af2";
 
 function reply(res, status, payload) {
   res.statusCode = status;
@@ -81,13 +81,12 @@ export default async function handler(req, res) {
     });
 
     await sandbox.writeFiles([
-      { path: "Qorvexa/playground-request.qvx", content: Buffer.from(body.source, "utf8") }
+      { path: "playground-request.qvx", content: Buffer.from(body.source, "utf8") }
     ]);
 
     const version = await sandbox.runCommand({
       cmd: "bash",
       args: ["-lc", "command -v cargo >/dev/null 2>&1 && cargo --version && rustc --version"],
-      cwd: "/vercel/sandbox/Qorvexa"
     });
     if (version.exitCode !== 0) {
       return reply(res, 503, {
