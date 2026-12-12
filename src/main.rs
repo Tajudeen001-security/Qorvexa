@@ -54,6 +54,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
+    eprintln!("  {program} ui-event <source.qvx> <element-index> <click|input|change|submit> Dispatch an event through the Qorvexa UI runtime");
     eprintln!("  {program} ui-html <source.qvx>  Compile a component and render initial HTML");
     eprintln!("  {program} ui-css <source.qvx>   Emit responsive light-theme component CSS");
     eprintln!("  {program} ui-css-dark <source.qvx> Emit responsive dark-theme component CSS");
@@ -211,6 +212,34 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
+    if args.len() == 5 && args[1] == "ui-event" {
+        let path = args[2].as_str();
+        let element_index = args[3].parse::<usize>()
+            .map_err(|_| "UI element index must be a non-negative integer".to_string())?;
+        let event = match args[4].as_str() {
+            "click" => qx_ui::QxEventKind::Activate,
+            "input" => qx_ui::QxEventKind::Input,
+            "change" => qx_ui::QxEventKind::Change,
+            "submit" => qx_ui::QxEventKind::Submit,
+            other => return Err(format!("unsupported UI event '{other}'")),
+        };
+        let source = read_source(path)?;
+        let component = ui_dsl::parse_component_source(&source)
+            .map_err(|error| format!("{path}:{}:{}: {}", error.line, error.column, error.message))?;
+        let document = qx_ui::lower_component(&component);
+        let mut runtime = qx_ui::QxUiRuntime::new(document)
+            .map_err(|error| format!("{path}: UI runtime error: {error}"))?;
+        let applied = runtime.dispatch(element_index, event)
+            .map_err(|error| format!("{path}: UI event error: {error}"))?;
+        let resolved = runtime.resolved_document()
+            .map_err(|error| format!("{path}: UI binding error: {error}"))?;
+        println!("Component: {}", runtime.component_name());
+        println!("Event operations applied: {applied}");
+        println!("Resolved Qorvexa UI tree:");
+        println!("{resolved:#?}");
+        return Ok(());
+    }
+
     if args.len() == 2 && args[1] == "targets" {
         println!("Qorvexa compilation targets (roadmap; not yet buildable):");
         for target in target::TARGETS {
