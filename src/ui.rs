@@ -124,17 +124,17 @@ fn validate_node(node: &UiNode, path: &str) -> Result<(), UiError> {
     }
     let has_attr = |name: &str| element.attributes.iter().any(|(key, value)| key == name && !value.trim().is_empty());
     let text_content = element.children.iter().any(contains_visible_text);
+    if element.tag.is_void() && !element.children.is_empty() {
+        return Err(UiError { path: path.into(), message: "void elements cannot contain children".into() });
+    }
     if element.tag == UiTag::Image && !has_attr("alt") {
         return Err(UiError { path: path.into(), message: "images require an alt attribute (use an empty alt only for decorative images)".into() });
     }
     if element.tag == UiTag::Button && !has_attr("aria-label") && !text_content {
-        return Err(UiError { path: path.into(), message: "buttons require visible text or aria-label".into() });
+        return Err(UiError { path: path.into(), message: "buttons require an accessible name: visible text or aria-label".into() });
     }
     if element.tag == UiTag::Anchor && (!has_attr("href") || (!has_attr("aria-label") && !text_content)) {
         return Err(UiError { path: path.into(), message: "links require a safe href and an accessible name".into() });
-    }
-    if element.tag.is_void() && !element.children.is_empty() {
-        return Err(UiError { path: path.into(), message: "void elements cannot contain children".into() });
     }
     for (index, child) in element.children.iter().enumerate() {
         validate_node(child, &format!("{path}/{}/{index}", element.tag.html_name()))?;
