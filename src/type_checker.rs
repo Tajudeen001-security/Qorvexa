@@ -311,6 +311,11 @@ impl TypeChecker {
             Expr::StructInit { name, fields } => {
                 let expected_fields = self.structures.get(name).cloned()
                     .ok_or_else(|| TypeError { message: format!("unknown structure '{name}'") })?;
+                let enum_namespace = expected_fields.len() == fields.len()
+                    && expected_fields.values().all(|field_type| field_type == &Type::Struct(name.clone()))
+                    && fields.iter().all(|(field_name, value)| {
+                        matches!(value, Expr::String(tag) if tag == &format!("{name}.{field_name}"))
+                    });
                 let mut seen = std::collections::HashSet::new();
                 for (field_name, value) in fields {
                     if !seen.insert(field_name) {
@@ -320,7 +325,10 @@ impl TypeChecker {
                     let expected = expected_fields.get(field_name).ok_or_else(|| TypeError {
                         message: format!("structure '{name}' has no field '{field_name}'"),
                     })?;
-                    if !expected.compatible(&actual) {
+                    // Enum namespaces lower to a structure of qualified string tags.
+                    // Their declared field types preserve the enum identity for checking,
+                    // while the interpreter/VM keep the compact string runtime representation.
+                    if !enum_namespace && !expected.compatible(&actual) {
                         return Err(TypeError { message: format!(
                             "field '{field_name}' of structure '{name}' expects {}, got {}",
                             expected.name(), actual.name()
