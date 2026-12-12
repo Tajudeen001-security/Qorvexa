@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 const MAX_SOURCE_BYTES = 256 * 1024;
 const EXECUTION_TIMEOUT_MS = 45_000;
-const PINNED_REVISION = "6440d49ae80c16b18c3de8e200a73f81a39b9512";
+const PINNED_REVISION = "9ff7632fe39f5358a4cf75f2af4c9f4611a143f8";
 
 function reply(res, status, payload, headers = {}) {
   res.statusCode = status;
