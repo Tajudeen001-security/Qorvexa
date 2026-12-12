@@ -58,6 +58,14 @@ export default async function handler(req, res) {
     });
   }
 
+  if (!process.env.GITHUB_TOKEN) {
+    return reply(res, 503, {
+      success: false,
+      phase: "gateway",
+      error: "A read-only GitHub token is required to clone the private Qorvexa source into the isolated runner."
+    });
+  }
+
   let sandbox;
   try {
     const gitSource = {
