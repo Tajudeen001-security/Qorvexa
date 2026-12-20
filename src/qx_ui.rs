@@ -76,6 +76,17 @@ pub struct QxUiDocument {
     pub root: QxWidget,
 }
 
+/// Host-independent lifecycle for a submitted Qorvexa form. Network execution
+/// belongs to the platform/server adapter; this state records its outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QxSubmissionStatus {
+    Idle,
+    Rejected,
+    Ready,
+    Succeeded,
+    Failed(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxUiError(pub String);
 
@@ -93,6 +104,7 @@ pub struct QxUiRuntime {
     document: QxUiDocument,
     state: HashMap<String, QxValue>,
     form_errors: FormErrors,
+    submission_status: QxSubmissionStatus,
 }
 
 impl QxUiRuntime {
@@ -104,7 +116,7 @@ impl QxUiRuntime {
             }
         }
         validate_widget(&document.root, &state)?;
-        Ok(Self { document, state, form_errors: FormErrors::new() })
+        Ok(Self { document, state, form_errors: FormErrors::new(), submission_status: QxSubmissionStatus::Idle })
     }
 
     pub fn component_name(&self) -> &str { &self.document.component_name }
@@ -168,6 +180,9 @@ impl QxUiRuntime {
         for binding in widget.event_bindings.iter().filter(|binding| binding.event == event) {
             self.form_errors.remove(&binding.state_name);
         }
+        if applied > 0 {
+            self.submission_status = QxSubmissionStatus::Idle;
+        }
         Ok(applied)
     }
 
@@ -208,7 +223,41 @@ impl QxUiRuntime {
     /// This is the standard form submission entry point for platform hosts.
     pub fn submit_form(&mut self) -> Result<bool, QxUiError> {
         let rules = self.document.form_rules.clone();
-        self.validate_submission(&rules)
+        let valid = self.validate_submission(&rules)?;
+        self.submission_status = if valid { QxSubmissionStatus::Ready } else { QxSubmissionStatus::Rejected };
+        Ok(valid)
+    }
+
+    /// Current lifecycle state. `Ready` means validation passed and the host
+    /// may now perform the actual application/network action.
+    pub fn submission_status(&self) -> &QxSubmissionStatus { &self.submission_status }
+
+    /// Report a successful host-side operation after a validated submission.
+    pub fn succeed_submission(&mut self) -> Result<(), QxUiError> {
+        if self.submission_status != QxSubmissionStatus::Ready {
+            return Err(QxUiError("submission can succeed only after a valid form is ready".into()));
+        }
+        self.submission_status = QxSubmissionStatus::Succeeded;
+        Ok(())
+    }
+
+    /// Report a failed host-side operation after a validated submission.
+    pub fn fail_submission(&mut self, message: impl Into<String>) -> Result<(), QxUiError> {
+        if self.submission_status != QxSubmissionStatus::Ready {
+            return Err(QxUiError("submission can fail only after a valid form is ready".into()));
+        }
+        let message = message.into();
+        if message.trim().is_empty() {
+            return Err(QxUiError("submission failure message cannot be empty".into()));
+        }
+        self.submission_status = QxSubmissionStatus::Failed(message);
+        Ok(())
+    }
+
+    /// Return the form lifecycle to Idle and clear validation feedback.
+    pub fn reset_submission(&mut self) {
+        self.submission_status = QxSubmissionStatus::Idle;
+        self.form_errors.clear();
     }
 
     /// Field errors from the most recent validation attempt.
