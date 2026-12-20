@@ -22,11 +22,22 @@ pub enum WidgetKind { Surface, Button, Text }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutMode { Flow, Row, Column, Overlay }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessibilityRole { Application, Group, Button, Text }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxAccessibility {
+    pub role: AccessibilityRole,
+    pub label: Option<String>,
+    pub focusable: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxWidget {
     pub kind: WidgetKind,
     pub layout: LayoutMode,
     pub role: &'static str,
+    pub accessibility: QxAccessibility,
     pub value: Option<QxValue>,
     pub children: Vec<QxWidget>,
     pub event_bindings: Vec<QxEventBinding>,
@@ -209,7 +220,7 @@ pub fn lower_component(component: &Component) -> QxUiDocument {
     QxUiDocument {
         component_name: component.name.clone(), states,
         root: QxWidget { kind: WidgetKind::Surface, layout: LayoutMode::Column,
-            role: "component-root", value: None,
+            role: "component-root", accessibility: QxAccessibility { role: AccessibilityRole::Application, label: Some(component.name.clone()), focusable: false }, value: None,
             children: lower_elements(&component.elements), event_bindings: Vec::new() },
     }
 }
@@ -232,7 +243,7 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
                     crate::ui_dsl::UiAction::Increment { amount, .. } => QxStateOperation::Increment(*amount),
                 },
             }).collect();
-            QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action",
+            QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action", accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true },
                 value: Some(QxValue::String(label.clone())), children: Vec::new(), event_bindings }
         }
         UiElement::Text(value) => {
@@ -240,7 +251,7 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
                 UiLiteralOrBinding::Literal(value) => literal(value.clone()),
                 UiLiteralOrBinding::Binding(name) => QxValue::Binding(name.clone()),
             };
-            QxWidget { kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "text",
+            QxWidget { kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "text", accessibility: QxAccessibility { role: AccessibilityRole::Text, label: match &value { QxValue::String(text) => Some(text.clone()), _ => None }, focusable: false },
                 value: Some(value), children: Vec::new(), event_bindings: Vec::new() }
         }
         UiElement::Container { layout, children } => QxWidget {
@@ -251,7 +262,7 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
                 UiLayoutKind::Column => LayoutMode::Column,
                 UiLayoutKind::Overlay => LayoutMode::Overlay,
             },
-            role: "layout-container", value: None,
+            role: "layout-container", accessibility: QxAccessibility { role: AccessibilityRole::Group, label: None, focusable: false }, value: None,
             children: lower_elements(children), event_bindings: Vec::new(),
         },
     }).collect()
@@ -395,6 +406,30 @@ mod tests {
         let row_button = &resolved.root.children[0].children[1].children[1];
         assert_eq!(row_button.kind, WidgetKind::Button);
         assert!(runtime.dispatch_path(&[0, 9], QxEventKind::Activate).is_err());
+    }
+
+    #[test]
+    fn lowering_emits_accessibility_semantics_for_native_adapters() {
+        let source = r#"
+            component AccessiblePanel {
+                text("Account settings")
+                button("Save changes") { }
+                row { text("Status") }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        assert_eq!(document.root.accessibility.role, AccessibilityRole::Application);
+        assert_eq!(document.root.accessibility.label.as_deref(), Some("AccessiblePanel"));
+        let heading = &document.root.children[0];
+        assert_eq!(heading.accessibility.role, AccessibilityRole::Text);
+        assert_eq!(heading.accessibility.label.as_deref(), Some("Account settings"));
+        let button = &document.root.children[1];
+        assert_eq!(button.accessibility.role, AccessibilityRole::Button);
+        assert!(button.accessibility.focusable);
+        assert_eq!(button.accessibility.label.as_deref(), Some("Save changes"));
+        let group = &document.root.children[2];
+        assert_eq!(group.accessibility.role, AccessibilityRole::Group);
+        assert!(!group.accessibility.focusable);
     }
 
     #[test]
