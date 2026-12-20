@@ -1,0 +1,236 @@
+{
+  "schemaVersion": 1,
+  "runtime": "qorvexa-web",
+  "component": "Learn Qorvexa",
+  "states": [],
+  "root": {
+    "kind": "surface",
+    "layout": "column",
+    "role": "component-root",
+    "accessibility": {
+      "role": "main",
+      "label": "Learn Qorvexa",
+      "focusable": false
+    },
+    "value": null,
+    "events": [],
+    "children": [
+      {
+        "kind": "text",
+        "layout": "flow",
+        "role": "text",
+        "accessibility": {
+          "role": "text",
+          "label": "Learn Qorvexa",
+          "focusable": false
+        },
+        "value": {
+          "type": "string",
+          "value": "Learn Qorvexa"
+        },
+        "events": [],
+        "children": []
+      },
+      {
+        "kind": "text",
+        "layout": "flow",
+        "role": "text",
+        "accessibility": {
+          "role": "text",
+          "label": "A structured path through the language and its first-party framework.",
+          "focusable": false
+        },
+        "value": {
+          "type": "string",
+          "value": "A structured path through the language and its first-party framework."
+        },
+        "events": [],
+        "children": []
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": "01 · Language foundations",
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "heading",
+              "label": "01 · Language foundations",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "01 · Language foundations"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Start with values, variables, types, functions, structures and control flow. Use the compiler to check every example.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Start with values, variables, types, functions, structures and control flow. Use the compiler to check every example."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": "02 · Application architecture",
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "heading",
+              "label": "02 · Application architecture",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "02 · Application architecture"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Learn application declarations, route contracts, middleware, service dependencies and typed configuration.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Learn application declarations, route contracts, middleware, service dependencies and typed configuration."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": "03 · Qorvexa UI",
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "heading",
+              "label": "03 · Qorvexa UI",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "03 · Qorvexa UI"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Describe components with typed state, layouts, events and platform-neutral UI trees.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Describe components with typed state, layouts, events and platform-neutral UI trees."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": "04 · Build and verify",
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "heading",
+              "label": "04 · Build and verify",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "04 · Build and verify"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Explore the compiler commands, diagnostics, manifest output and the current runtime capabilities.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Explore the compiler commands, diagnostics, manifest output and the current runtime capabilities."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}
