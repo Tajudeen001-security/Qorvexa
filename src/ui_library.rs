@@ -53,6 +53,32 @@ pub fn standard_components() -> Vec<ComponentDefinition> {
             prop("scrollable", ValueType::Boolean, Some(UiValue::Boolean(true)), false),
             prop("safe_area", ValueType::Boolean, Some(UiValue::Boolean(true)), false),
         ], &["content", "overlay"]),
+        component("QxImage", vec![
+            prop("source", ValueType::String, None, true),
+            prop("alt", ValueType::String, None, true),
+            prop("fit", ValueType::String, Some(UiValue::String("contain".into())), false),
+            prop("decorative", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+        ], &[]),
+        component("QxCheckbox", vec![
+            prop("label", ValueType::String, None, true),
+            prop("checked", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+            prop("disabled", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+        ], &["supporting"]),
+        component("QxSelect", vec![
+            prop("value", ValueType::String, Some(UiValue::String(String::new())), false),
+            prop("placeholder", ValueType::String, Some(UiValue::String("Choose an option".into())), false),
+            prop("disabled", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+        ], &["label", "options", "supporting"]),
+        component("QxDialog", vec![
+            prop("title", ValueType::String, None, true),
+            prop("open", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+            prop("modal", ValueType::Boolean, Some(UiValue::Boolean(true)), false),
+        ], &["content", "actions"]),
+        component("QxProgress", vec![
+            prop("value", ValueType::Integer, Some(UiValue::Integer(0)), false),
+            prop("maximum", ValueType::Integer, Some(UiValue::Integer(100)), false),
+            prop("label", ValueType::String, None, false),
+        ], &[]),
     ]
 }
 
@@ -68,7 +94,7 @@ mod tests {
     #[test]
     fn standard_library_exposes_reusable_platform_neutral_components() {
         let library = standard_components();
-        for name in ["QxButton", "QxCard", "QxNavigationBar", "QxTextInput", "QxForm", "QxStack", "QxScreen"] {
+        for name in ["QxButton", "QxCard", "QxNavigationBar", "QxTextInput", "QxForm", "QxStack", "QxScreen", "QxImage", "QxCheckbox", "QxSelect", "QxDialog", "QxProgress"] {
             assert!(library.iter().any(|item| item.name == name), "missing {name}");
         }
     }
@@ -84,6 +110,34 @@ mod tests {
         assert_eq!(instance.props.get("disabled"), Some(&UiValue::Boolean(false)));
         assert_eq!(instance.props.get("kind"), Some(&UiValue::String("primary".into())));
         assert!(instance.slots.contains_key("leading"));
+    }
+
+    #[test]
+    fn image_contract_requires_accessible_text_and_exposes_fit_defaults() {
+        let image = find_component("QxImage").unwrap();
+        assert!(image.instantiate(BTreeMap::new(), BTreeMap::new()).is_err());
+        let mut props = BTreeMap::new();
+        props.insert("source".into(), UiValue::String("https://example.test/photo.png".into()));
+        props.insert("alt".into(), UiValue::String("Mountain at sunrise".into()));
+        let instance = image.instantiate(props, BTreeMap::new()).unwrap();
+        assert_eq!(instance.props.get("fit"), Some(&UiValue::String("contain".into())));
+        assert_eq!(instance.props.get("decorative"), Some(&UiValue::Boolean(false)));
+    }
+
+    #[test]
+    fn form_controls_and_dialog_have_typed_safe_defaults() {
+        let checkbox = find_component("QxCheckbox").unwrap();
+        let mut checkbox_props = BTreeMap::new();
+        checkbox_props.insert("label".into(), UiValue::String("Accept terms".into()));
+        let checkbox_instance = checkbox.instantiate(checkbox_props, BTreeMap::new()).unwrap();
+        assert_eq!(checkbox_instance.props.get("checked"), Some(&UiValue::Boolean(false)));
+
+        let dialog = find_component("QxDialog").unwrap();
+        let mut dialog_props = BTreeMap::new();
+        dialog_props.insert("title".into(), UiValue::String("Confirm".into()));
+        let dialog_instance = dialog.instantiate(dialog_props, BTreeMap::new()).unwrap();
+        assert_eq!(dialog_instance.props.get("open"), Some(&UiValue::Boolean(false)));
+        assert_eq!(dialog_instance.props.get("modal"), Some(&UiValue::Boolean(true)));
     }
 
     #[test]
