@@ -716,3 +716,61 @@ mod async_database_contract_tests {
         assert!(clone.check().is_err());
     }
 }
+
+
+#[cfg(test)]
+mod async_transaction_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    struct TxDriver { events: Arc<Mutex<Vec<&'static str>>> }
+    impl QxAsyncDatabaseDriver for TxDriver {
+        fn execute_async<'a>(&'a mut self,_:&'a QxSqlStatement,_:&'a QxCancellationToken)->crate::network::QxFuture<'a,Result<QxDbResult,QxDbError>> {
+            self.events.lock().unwrap().push("execute");
+            Box::pin(async { Ok(QxDbResult{rows:vec![],rows_affected:1}) })
+        }
+        fn begin_async<'a>(&'a mut self,_:&'a QxCancellationToken)->crate::network::QxFuture<'a,Result<(),QxDbError>> {
+            self.events.lock().unwrap().push("begin");
+            Box::pin(async { Ok(()) })
+        }
+        fn commit_async<'a>(&'a mut self,_:&'a QxCancellationToken)->crate::network::QxFuture<'a,Result<(),QxDbError>> {
+            self.events.lock().unwrap().push("commit");
+            Box::pin(async { Ok(()) })
+        }
+        fn rollback_async<'a>(&'a mut self,_:&'a QxCancellationToken)->crate::network::QxFuture<'a,Result<(),QxDbError>> {
+            self.events.lock().unwrap().push("rollback");
+            Box::pin(async { Ok(()) })
+        }
+    }
+    struct NoopWake;
+    impl std::task::Wake for NoopWake { fn wake(self:Arc<Self>){} }
+    fn block_on<F:std::future::Future>(future:F)->F::Output {
+        let waker=std::task::Waker::from(Arc::new(NoopWake));
+        let mut context=std::task::Context::from_waker(&waker);
+        let mut future=Box::pin(future);
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(value)=>value,
+            std::task::Poll::Pending=>panic!("test future unexpectedly required an executor"),
+        }
+    }
+    #[test]
+    fn async_transaction_commits_after_successful_operation() {
+        let events=Arc::new(Mutex::new(Vec::new()));
+        let mut db=QxAsyncDatabase::new(TxDriver{events:events.clone()});
+        let result=block_on(db.transaction_async(|database| Box::pin(async move {
+            database.execute(&QxSqlStatement::new("SELECT 1",vec![])?).await?;
+            Ok(17)
+        }))).unwrap();
+        assert_eq!(result,17);
+        assert_eq!(*events.lock().unwrap(),vec!["begin","execute","commit"]);
+    }
+    #[test]
+    fn async_transaction_rolls_back_after_operation_error() {
+        let events=Arc::new(Mutex::new(Vec::new()));
+        let mut db=QxAsyncDatabase::new(TxDriver{events:events.clone()});
+        let result=block_on(db.transaction_async(|_database| Box::pin(async {
+            Err::<(),_>(QxDbError("simulated failure".into()))
+        })));
+        assert!(result.unwrap_err().to_string().contains("simulated failure"));
+        assert_eq!(*events.lock().unwrap(),vec!["begin","rollback"]);
+    }
+}
