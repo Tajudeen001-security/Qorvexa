@@ -60,9 +60,12 @@ pub struct QxMigrationHistory {
 impl QxMigrationHistory {
     pub fn validate(&self) -> Result<(), JsonError> {
         let mut seen = HashSet::new();
+        let mut previous = 0;
         for version in &self.applied_versions {
             if *version == 0 { return Err(err("$history", "history contains invalid version zero")); }
             if !seen.insert(*version) { return Err(err("$history", "history contains duplicate migration versions")); }
+            if *version <= previous { return Err(err("$history", "applied versions must be recorded in ascending order")); }
+            previous = *version;
         }
         Ok(())
     }
@@ -91,6 +94,10 @@ pub fn plan_pending(
             return Err(err("$migrations", "duplicate migration version"));
         }
     }
+    let known: HashSet<u64> = ordered.iter().map(|migration| migration.version).collect();
+    if history.applied_versions.iter().any(|version| !known.contains(version)) {
+        return Err(err("$history", "history references a migration missing from the registry"));
+    }
     let applied: HashSet<u64> = history.applied_versions.iter().copied().collect();
     let pending: Vec<QxMigration> = ordered.into_iter()
         .filter(|migration| !applied.contains(&migration.version)).collect();
@@ -103,6 +110,55 @@ pub fn plan_pending(
 
 pub fn rollback_operations(migration: &QxMigration) -> Vec<QxMigrationOperation> {
     migration.down.clone()
+}
+
+/// Plan rollback in reverse applied order, requiring every historical migration.
+pub fn plan_rollback(migrations: &[QxMigration], history: &QxMigrationHistory, target_version: u64) -> Result<Vec<QxMigration>, JsonError> {
+    history.validate()?;
+    let current = history.applied_versions.last().copied().unwrap_or(0);
+    if target_version > current { return Err(err("$target_version", "rollback target cannot exceed current version")); }
+    let mut by_version = std::collections::HashMap::new();
+    for migration in migrations {
+        if by_version.insert(migration.version, migration).is_some() {
+            return Err(err("$migrations", "duplicate migration version"));
+        }
+    }
+    history.applied_versions.iter().rev().copied().filter(|version| *version > target_version)
+        .map(|version| by_version.get(&version).map(|migration| (*migration).clone())
+            .ok_or_else(|| err("$history", format!("migration {version} is missing from registry"))))
+        .collect()
+}
+
+/// Compare schema snapshots. Drops happen before additions; dependent indexes
+/// are removed before columns and created after their columns.
+pub fn diff_schema(previous: &QxSchemaPlan, desired: &QxSchemaPlan) -> Result<Vec<QxMigrationOperation>, JsonError> {
+    if previous.model_name != desired.model_name { return Err(err("$schema", "schema diff requires matching model names")); }
+    let mut operations = Vec::new();
+    for old_index in &previous.indexes {
+        if desired.indexes.iter().find(|index| index.name == old_index.name) != Some(old_index) {
+            operations.push(QxMigrationOperation::DropIndex { model_name: previous.model_name.clone(), index: old_index.clone() });
+        }
+    }
+    for old_column in &previous.columns {
+        if let Some(new_column) = desired.columns.iter().find(|column| column.name == old_column.name) {
+            if old_column != new_column {
+                return Err(err(&format!("$.columns.{}", old_column.name), "column alteration requires an explicit migration operation"));
+            }
+        } else {
+            operations.push(QxMigrationOperation::DropColumn { model_name: previous.model_name.clone(), column: old_column.clone() });
+        }
+    }
+    for new_column in &desired.columns {
+        if !previous.columns.iter().any(|column| column.name == new_column.name) {
+            operations.push(QxMigrationOperation::AddColumn { model_name: desired.model_name.clone(), column: new_column.clone() });
+        }
+    }
+    for new_index in &desired.indexes {
+        if previous.indexes.iter().find(|index| index.name == new_index.name) != Some(new_index) {
+            operations.push(QxMigrationOperation::CreateIndex { model_name: desired.model_name.clone(), index: new_index.clone() });
+        }
+    }
+    Ok(operations)
 }
 
 fn err(path: &str, message: impl Into<String>) -> JsonError {
@@ -159,6 +215,38 @@ mod tests {
         assert!(plan_pending(&duplicate, &QxMigrationHistory::default()).is_err());
         let history = QxMigrationHistory { applied_versions: vec![2, 2] };
         assert!(plan_pending(&[], &history).is_err());
+    }
+
+    #[test]
+    fn rollback_plan_uses_reverse_applied_order_and_checks_registry() {
+        let migrations = vec![migration(1, "one", "a"), migration(2, "two", "b"), migration(3, "three", "c")];
+        let history = QxMigrationHistory { applied_versions: vec![1, 2, 3] };
+        let plan = plan_rollback(&migrations, &history, 1).unwrap();
+        assert_eq!(plan.iter().map(|item| item.version).collect::<Vec<_>>(), vec![3, 2]);
+        assert!(plan_rollback(&migrations[..2], &history, 1).is_err());
+    }
+
+    #[test]
+    fn schema_diff_orders_index_and_column_changes_safely() {
+        let old_column = QxColumnPlan { name: "email".into(), kind: JsonType::String, nullable: false, has_default: false, primary_key: false };
+        let new_column = QxColumnPlan { name: "phone".into(), kind: JsonType::String, nullable: true, has_default: false, primary_key: false };
+        let old = QxSchemaPlan { model_name: "Account".into(), columns: vec![old_column], indexes: vec![QxIndexDefinition::new("email_idx", vec!["email".into()], false)] };
+        let new = QxSchemaPlan { model_name: "Account".into(), columns: vec![new_column], indexes: vec![QxIndexDefinition::new("phone_idx", vec!["phone".into()], false)] };
+        let diff = diff_schema(&old, &new).unwrap();
+        assert!(matches!(diff[0], QxMigrationOperation::DropIndex { .. }));
+        assert!(matches!(diff[1], QxMigrationOperation::DropColumn { .. }));
+        assert!(matches!(diff[2], QxMigrationOperation::AddColumn { .. }));
+        assert!(matches!(diff[3], QxMigrationOperation::CreateIndex { .. }));
+    }
+
+    #[test]
+    fn schema_diff_rejects_implicit_column_alterations() {
+        let old = QxSchemaPlan { model_name: "Account".into(), columns: vec![QxColumnPlan {
+            name: "email".into(), kind: JsonType::String, nullable: false, has_default: false, primary_key: false
+        }], indexes: vec![] };
+        let mut new = old.clone();
+        new.columns[0].nullable = true;
+        assert!(diff_schema(&old, &new).is_err());
     }
 
     #[test]
