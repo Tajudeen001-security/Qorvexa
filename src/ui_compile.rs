@@ -84,7 +84,7 @@ impl CompiledComponent {
                 UiElement::Image { source, alt } => {
                     root = root.child(UiNode::Element(HtmlElement::new(UiTag::Image).attr("src", source.clone()).attr("alt", alt.clone())));
                 }
-                UiElement::TextInput { label, placeholder, state } => {
+                UiElement::TextInput { label, placeholder, state, .. } => {
                     let id = self.state_ids.get(state).ok_or_else(|| UiCompileError::Runtime(format!("unknown state '{state}'")))?;
                     let value = value_to_string(self.store.get(*id).map_err(|error| UiCompileError::Runtime(error.to_string()))?);
                     let field = HtmlElement::new(UiTag::Input).attr("type", "text").attr("aria-label", label.clone()).attr("placeholder", placeholder.clone()).attr("value", value);
