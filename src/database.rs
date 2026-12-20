@@ -351,6 +351,37 @@ mod migration_execution_tests {
 }
 
 #[cfg(test)]
+mod postgres_driver_contract_tests {
+    use super::*;
+    #[test]
+    fn postgres_driver_classifies_row_queries() {
+        assert!(QxPostgresDriver::statement_returns_rows(" SELECT 1"));
+        assert!(QxPostgresDriver::statement_returns_rows("SHOW server_version"));
+        assert!(QxPostgresDriver::statement_returns_rows("WITH data AS (SELECT 1) SELECT * FROM data"));
+        assert!(!QxPostgresDriver::statement_returns_rows("INSERT INTO accounts(id) VALUES ($1)"));
+        assert!(!QxPostgresDriver::statement_returns_rows("CREATE TABLE accounts(id BIGINT)"));
+    }
+    #[test]
+    fn json_parameters_are_parsed_before_binding() {
+        let valid=QxSqlStatement::new("INSERT INTO docs(body) VALUES ($1)",vec![QxDbValue::Json("{\"ok\":true}".into())]).unwrap();
+        assert!(QxPostgresDriver::bound_parameters(&valid).is_ok());
+        let invalid=QxSqlStatement::new("INSERT INTO docs(body) VALUES ($1)",vec![QxDbValue::Json("{bad}".into())]).unwrap();
+        assert!(QxPostgresDriver::bound_parameters(&invalid).is_err());
+    }
+    #[test]
+    fn migration_refuses_to_drop_declared_defaults_silently() {
+        let operation=crate::migration::QxMigrationOperation::AddColumn{
+            model_name:"accounts".into(),
+            column:crate::persistence::QxColumnPlan{
+                name:"status".into(),kind:crate::json::JsonType::String,
+                nullable:false,has_default:true,primary_key:false,
+            },
+        };
+        assert!(migration_operation_sql(&operation).unwrap_err().to_string().contains("does not yet carry a typed default"));
+    }
+}
+
+#[cfg(test)]
 mod tests{
  use super::*;
  #[derive(Default)] struct MockDriver{events:Vec<&'static str>,fail_execute:bool,fail_commit:bool,fail_rollback:bool}
