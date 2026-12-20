@@ -20,7 +20,7 @@ Migration planning does not execute SQL, connect to a database, or record applie
 
 `src/database.rs` introduces Qorvexa-owned database contracts: typed bound values, parameterized SQL statements, result rows, a host-driver interface, transaction orchestration, and a PostgreSQL SQL dialect for positional placeholders and validated identifiers. The PostgreSQL insert builder binds all values separately from SQL text. Transaction handling commits successful work, rolls back failed work, attempts rollback after commit failure, and reports rollback failures.
 
-This is the language/framework database API and SQL dialect foundation, not a bundled PostgreSQL wire-protocol driver or connection pool. A concrete host driver must still implement authentication, TLS, connection lifecycle/pooling, query encoding/decoding, cancellation and server error mapping. No database credentials or live database connections are embedded in Qorvexa.
+The database module now also compiles migration operations into validated PostgreSQL DDL, creates a `qorvexa_migrations` history table, applies each migration's DDL and history insert in one transaction, reads ordered applied-version history, and rolls back operations while deleting the corresponding history row in a transaction. The driver remains an injected host implementation: Qorvexa does not yet bundle the PostgreSQL wire-protocol client, TLS connector, connection pool, or live server adapter. No database credentials or live database connections are embedded in Qorvexa.
 
 ## Storage-neutral persistence planning
 
