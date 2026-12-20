@@ -223,7 +223,7 @@ impl QxPostgresDriver {
     fn bound_parameters(statement:&QxSqlStatement)->Result<Vec<Box<dyn postgres::types::ToSql+Sync>>,QxDbError> {
         use postgres::types::ToSql;
         statement.parameters.iter().map(|value| -> Result<Box<dyn ToSql+Sync>,QxDbError> {
-            match value {
+            Ok(match value {
                 QxDbValue::Null=>Box::new(None::<String>),
                 QxDbValue::Boolean(value)=>Box::new(*value),
                 QxDbValue::Integer(value)=>Box::new(*value),
