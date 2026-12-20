@@ -413,7 +413,7 @@ impl QxAsyncPostgresDriver {
         loop {
             if cancellation.is_cancelled() {
                 let cancel_result = cancel_token.cancel_query(
-                    tokio_native_tls::MakeTlsConnector::new(tls.clone())
+                    postgres_native_tls::MakeTlsConnector::new(tls.clone())
                 ).await;
                 let operation_result = future.await;
                 return match operation_result {
@@ -446,7 +446,7 @@ impl QxAsyncDatabaseDriver for QxAsyncPostgresDriver {
             cancellation.check()?;
             let owned = Self::bound_parameters(statement)?;
             let parameters: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
-                owned.iter().map(|value| value.as_ref()).collect();
+                owned.iter().map(|value| &**value as &(dyn tokio_postgres::types::ToSql + Sync)).collect();
             let cancel_token = self.client.cancel_token();
             let tls = self.tls.clone();
             if Self::statement_returns_rows(&statement.sql) {
