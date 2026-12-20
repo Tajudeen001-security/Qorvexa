@@ -17,6 +17,7 @@ mod form_validation;
 mod framework;
 mod network;
 mod json;
+mod data_model;
 mod config;
 mod vm;
 mod playground;
