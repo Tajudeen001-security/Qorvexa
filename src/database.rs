@@ -301,6 +301,223 @@ impl<D: QxAsyncDatabaseDriver> QxAsyncDatabase<D> {
     pub fn into_driver(self) -> D { self.driver }
 }
 
+/// A real asynchronous PostgreSQL driver. The host supplies its Tokio runtime;
+/// Qorvexa never creates or blocks an executor internally.
+pub struct QxAsyncPostgresDriver {
+    client: tokio_postgres::Client,
+    tls: tokio_native_tls::TlsConnector,
+    transaction_active: bool,
+}
+impl QxAsyncPostgresDriver {
+    /// Connect with certificate-validated TLS and attach the protocol task to
+    /// the caller's already-running Tokio runtime.
+    pub async fn connect(
+        connection_string: &str,
+        runtime: &tokio::runtime::Handle,
+    ) -> Result<Self, QxDbError> {
+        let mut config = connection_string.parse::<tokio_postgres::Config>()
+            .map_err(|error| QxDbError(format!("invalid PostgreSQL connection string: {error}")))?;
+        config.ssl_mode(tokio_postgres::config::SslMode::Require);
+        config.connect_timeout(std::time::Duration::from_secs(10));
+        config.application_name("Qorvexa");
+        let native = native_tls::TlsConnector::builder().build()
+            .map_err(|error| QxDbError(format!("cannot initialize PostgreSQL TLS: {error}")))?;
+        let tls = tokio_native_tls::TlsConnector::from(native);
+        let connector = tokio_native_tls::MakeTlsConnector::new(tls.clone());
+        let (client, connection) = config.connect(connector).await
+            .map_err(|error| QxDbError(format!("asynchronous PostgreSQL connection failed: {error}")))?;
+        runtime.spawn(async move {
+            if let Err(error) = connection.await {
+                eprintln!("Qorvexa PostgreSQL connection task ended: {error}");
+            }
+        });
+        Ok(Self { client, tls, transaction_active: false })
+    }
+
+    fn bound_parameters(
+        statement: &QxSqlStatement,
+    ) -> Result<Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>>, QxDbError> {
+        use tokio_postgres::types::ToSql;
+        statement.parameters.iter().map(|value| -> Result<Box<dyn ToSql + Sync + Send>, QxDbError> {
+            Ok(match value {
+                QxDbValue::Null => Box::new(None::<String>),
+                QxDbValue::Boolean(value) => Box::new(*value),
+                QxDbValue::Integer(value) => Box::new(*value),
+                QxDbValue::Decimal(value) => {
+                    if !value.is_finite() { return Err(QxDbError("non-finite decimal database parameter is not supported".into())); }
+                    Box::new(*value)
+                }
+                QxDbValue::Text(value) => Box::new(value.clone()),
+                QxDbValue::Json(value) => Box::new(serde_json::from_str::<serde_json::Value>(value)
+                    .map_err(|error| QxDbError(format!("invalid JSON database parameter: {error}")))?),
+                QxDbValue::Bytes(value) => Box::new(value.clone()),
+            })
+        }).collect()
+    }
+
+    fn decode_row(row: &tokio_postgres::Row) -> Result<QxDbRow, QxDbError> {
+        use tokio_postgres::types::Type;
+        let mut values = Vec::with_capacity(row.len());
+        for (index, column) in row.columns().iter().enumerate() {
+            let value = match *column.type_() {
+                Type::BOOL => row.try_get::<usize, Option<bool>>(index).map_err(db_decode_error)?
+                    .map(QxDbValue::Boolean).unwrap_or(QxDbValue::Null),
+                Type::INT2 => row.try_get::<usize, Option<i16>>(index).map_err(db_decode_error)?
+                    .map(|v| QxDbValue::Integer(v as i64)).unwrap_or(QxDbValue::Null),
+                Type::INT4 => row.try_get::<usize, Option<i32>>(index).map_err(db_decode_error)?
+                    .map(|v| QxDbValue::Integer(v as i64)).unwrap_or(QxDbValue::Null),
+                Type::INT8 => row.try_get::<usize, Option<i64>>(index).map_err(db_decode_error)?
+                    .map(QxDbValue::Integer).unwrap_or(QxDbValue::Null),
+                Type::FLOAT4 => row.try_get::<usize, Option<f32>>(index).map_err(db_decode_error)?
+                    .map(|v| QxDbValue::Decimal(v as f64)).unwrap_or(QxDbValue::Null),
+                Type::FLOAT8 => row.try_get::<usize, Option<f64>>(index).map_err(db_decode_error)?
+                    .map(QxDbValue::Decimal).unwrap_or(QxDbValue::Null),
+                Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME =>
+                    row.try_get::<usize, Option<String>>(index).map_err(db_decode_error)?
+                    .map(QxDbValue::Text).unwrap_or(QxDbValue::Null),
+                Type::BYTEA => row.try_get::<usize, Option<Vec<u8>>>(index).map_err(db_decode_error)?
+                    .map(QxDbValue::Bytes).unwrap_or(QxDbValue::Null),
+                Type::JSON | Type::JSONB =>
+                    row.try_get::<usize, Option<serde_json::Value>>(index).map_err(db_decode_error)?
+                    .map(|json| QxDbValue::Json(serde_json::to_string(&json).unwrap_or_else(|_| "null".into())))
+                    .unwrap_or(QxDbValue::Null),
+                _ => return Err(QxDbError(format!(
+                    "unsupported PostgreSQL result type '{}' for column '{}'",
+                    column.type_(), column.name()
+                ))),
+            };
+            values.push(value);
+        }
+        Ok(QxDbRow { values })
+    }
+
+    fn statement_returns_rows(sql: &str) -> bool {
+        let keyword = sql.trim_start().split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+        if matches!(keyword.as_str(), "SELECT" | "SHOW" | "VALUES" | "TABLE" | "EXPLAIN" | "WITH") {
+            return true;
+        }
+        matches!(keyword.as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE")
+            && sql.to_ascii_uppercase().contains(" RETURNING ")
+    }
+
+    async fn cancellable<T, F>(
+        future: F,
+        cancellation: &QxCancellationToken,
+        cancel_token: tokio_postgres::CancelToken,
+        tls: tokio_native_tls::TlsConnector,
+    ) -> Result<T, QxDbError>
+    where
+        F: std::future::Future<Output = Result<T, tokio_postgres::Error>>,
+    {
+        tokio::pin!(future);
+        loop {
+            if cancellation.is_cancelled() {
+                let cancel_result = cancel_token.cancel_query(
+                    tokio_native_tls::MakeTlsConnector::new(tls.clone())
+                ).await;
+                let operation_result = future.await;
+                return match operation_result {
+                    Err(error) => Err(QxDbError(format!("asynchronous PostgreSQL operation cancelled: {error}"))),
+                    Ok(_) => Err(QxDbError(match cancel_result {
+                        Ok(()) => "database operation was cancelled".into(),
+                        Err(error) => format!("database operation was cancelled; PostgreSQL cancel request failed: {error}"),
+                    })),
+                };
+            }
+            tokio::select! {
+                result = &mut future => {
+                    let value = result.map_err(|error| QxDbError(format!("asynchronous PostgreSQL operation failed: {error}")))?;
+                    cancellation.check()?;
+                    return Ok(value);
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(10)) => {}
+            }
+        }
+    }
+}
+
+impl QxAsyncDatabaseDriver for QxAsyncPostgresDriver {
+    fn execute_async<'a>(
+        &'a mut self,
+        statement: &'a QxSqlStatement,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<QxDbResult, QxDbError>> {
+        Box::pin(async move {
+            cancellation.check()?;
+            let owned = Self::bound_parameters(statement)?;
+            let parameters: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+                owned.iter().map(|value| value.as_ref()).collect();
+            let cancel_token = self.client.cancel_token();
+            let tls = self.tls.clone();
+            if Self::statement_returns_rows(&statement.sql) {
+                let rows = Self::cancellable(
+                    self.client.query(&statement.sql, &parameters),
+                    cancellation, cancel_token, tls
+                ).await?;
+                let rows = rows.iter().map(Self::decode_row).collect::<Result<Vec<_>, _>>()?;
+                let keyword = statement.sql.trim_start().split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+                let rows_affected = if matches!(keyword.as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE") {
+                    rows.len() as u64
+                } else { 0 };
+                Ok(QxDbResult { rows, rows_affected })
+            } else {
+                let affected = Self::cancellable(
+                    self.client.execute(&statement.sql, &parameters),
+                    cancellation, cancel_token, tls
+                ).await?;
+                Ok(QxDbResult { rows: vec![], rows_affected: affected })
+            }
+        })
+    }
+
+    fn begin_async<'a>(
+        &'a mut self,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<(), QxDbError>> {
+        Box::pin(async move {
+            cancellation.check()?;
+            if self.transaction_active { return Err(QxDbError("nested database transactions are not supported".into())); }
+            let cancel_token = self.client.cancel_token();
+            Self::cancellable(
+                self.client.batch_execute("BEGIN"), cancellation, cancel_token, self.tls.clone()
+            ).await?;
+            self.transaction_active = true;
+            Ok(())
+        })
+    }
+
+    fn commit_async<'a>(
+        &'a mut self,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<(), QxDbError>> {
+        Box::pin(async move {
+            cancellation.check()?;
+            if !self.transaction_active { return Err(QxDbError("no active database transaction to commit".into())); }
+            let cancel_token = self.client.cancel_token();
+            Self::cancellable(
+                self.client.batch_execute("COMMIT"), cancellation, cancel_token, self.tls.clone()
+            ).await?;
+            self.transaction_active = false;
+            Ok(())
+        })
+    }
+
+    /// Rollback deliberately ignores the cancelled token so transaction cleanup
+    /// can still reach PostgreSQL after an interrupted query.
+    fn rollback_async<'a>(
+        &'a mut self,
+        _cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<(), QxDbError>> {
+        Box::pin(async move {
+            if !self.transaction_active { return Err(QxDbError("no active database transaction to roll back".into())); }
+            self.client.batch_execute("ROLLBACK").await
+                .map_err(|error| QxDbError(format!("asynchronous PostgreSQL ROLLBACK failed: {error}")))?;
+            self.transaction_active = false;
+            Ok(())
+        })
+    }
+}
+
 /// Concrete synchronous PostgreSQL driver with TLS required by default.
 pub struct QxPostgresDriver {
     client: Option<postgres::Client>,
