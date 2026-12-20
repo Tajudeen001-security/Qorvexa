@@ -552,8 +552,8 @@ mod web_manifest_tests {
         assert_eq!(parsed["runtime"], "qorvexa-web");
         assert_eq!(parsed["component"], "Counter");
         assert_eq!(parsed["states"][0]["initial"]["value"], 0);
-        assert_eq!(parsed["root"]["children"][0]["children"][0]["events"][0]["operation"]["kind"], "increment");
-        assert_eq!(parsed["root"]["children"][0]["children"][1]["value"]["name"], "count");
+        assert_eq!(parsed["root"]["children"][0]["children"][0]["children"][0]["events"][0]["operation"]["kind"], "increment");
+        assert_eq!(parsed["root"]["children"][0]["children"][0]["children"][1]["value"]["name"], "count");
     }
 }
 
