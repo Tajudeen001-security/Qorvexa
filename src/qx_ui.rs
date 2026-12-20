@@ -487,6 +487,50 @@ mod tests {
     }
 
     #[test]
+    fn form_submission_lifecycle_tracks_rejection_ready_and_success() {
+        let source = r#"
+            component Signup {
+                state email: string = "invalid"
+                text_input("Email", "name@example.com", email) { required; email; }
+            }
+        "#;
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Idle);
+        assert!(!runtime.submit_form().unwrap());
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Rejected);
+        assert!(runtime.succeed_submission().is_err());
+
+        runtime.dispatch_path_with_value(
+            &[0], QxEventKind::Input, Some(QxValue::String("person@example.com".into()))
+        ).unwrap();
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Idle);
+        assert!(runtime.form_errors().is_empty());
+        assert!(runtime.submit_form().unwrap());
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Ready);
+        runtime.succeed_submission().unwrap();
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Succeeded);
+    }
+
+    #[test]
+    fn host_submission_failure_requires_validated_ready_state() {
+        let source = r#"
+            component Signup {
+                state email: string = "person@example.com"
+                text_input("Email", "name@example.com", email) { required; email; }
+            }
+        "#;
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        assert!(runtime.fail_submission("network unavailable").is_err());
+        assert!(runtime.submit_form().unwrap());
+        assert!(runtime.fail_submission("  ").is_err());
+        runtime.fail_submission("network unavailable").unwrap();
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Failed("network unavailable".into()));
+        runtime.reset_submission();
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Idle);
+        assert!(runtime.form_errors().is_empty());
+    }
+
+    #[test]
     fn form_submission_rejects_invalid_values_and_exposes_field_errors() {
         let source = r#"
             component Signup {
