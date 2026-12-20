@@ -29,7 +29,7 @@ Do not describe the whole public website as fully Qorvexa-native until those int
 
 The first-party browser adapter lives in `website/runtime/qorvexa-web.js` with presentation defaults in `website/runtime/qorvexa-web.css`.
 
-The compiler's `ui-manifest` command exports the platform-neutral UI document as typed JSON. The Academy's committed `academy_home.manifest.json` is checked against fresh compiler output in CI. The public homepage loads that manifest from the same origin and mounts it into `#qvx-academy-demo`.
+The compiler's `ui-manifest` command exports the platform-neutral UI document as typed JSON. CI is configured to compare the committed `academy_home.manifest.json` with fresh compiler output. The public homepage loads that manifest from the same origin and mounts it into `#qvx-academy-demo`; the compiler-to-manifest parity check still needs a successful CI runner.
 
 The runtime currently supports surface/layout nodes, text, buttons, images, text inputs, checkboxes, typed state, and the closed event operations emitted by the compiler. It uses DOM APIs and text nodes only; it does not evaluate source strings or inject HTML. Browser-side routing, server calls, hydration of arbitrary pages, and native mobile targets remain future milestones.
 
