@@ -343,10 +343,16 @@ fn run() -> Result<(), String> {
     if command == "ui-check" || command == "ui-tree" || command == "ui-html" || command == "ui-css" || command == "ui-css-dark" || command == "ui-manifest" {
         let component = ui_compile::compile_component_source(&source)
             .map_err(|error| format!("{path}: component compilation error: {error}"))?;
-        if command == "ui-tree" {
+        if command == "ui-tree" || command == "ui-manifest" {
             let document = qx_ui::lower_component(&ui_dsl::parse_component_source(&source)
                 .map_err(|error| format!("{path}:{}:{}: {}", error.line, error.column, error.message))?);
-            println!("{document:#?}");
+            if command == "ui-manifest" {
+                let manifest = qx_ui::document_to_json(&document)
+                    .map_err(|error| format!("{path}: manifest export error: {error}"))?;
+                println!("{manifest}");
+            } else {
+                println!("{document:#?}");
+            }
         } else if command == "ui-css" || command == "ui-css-dark" {
             let css = ui_compile::component_stylesheet(command == "ui-css-dark")
                 .map_err(|error| format!("{path}: stylesheet generation error: {error}"))?;
