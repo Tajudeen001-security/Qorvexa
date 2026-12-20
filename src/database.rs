@@ -211,7 +211,7 @@ impl QxPostgresDriver {
     pub fn connect(connection_string: &str) -> Result<Self,QxDbError> {
         let mut config=connection_string.parse::<postgres::Config>()
             .map_err(|error|QxDbError(format!("invalid PostgreSQL connection string: {error}")))?;
-        config.ssl_mode(postgres::config::SslMode::Require);
+        config.ssl_mode(postgres::config::SslMode::VerifyFull);
         let tls=native_tls::TlsConnector::builder().build()
             .map_err(|error|QxDbError(format!("cannot initialize PostgreSQL TLS: {error}")))?;
         let connector=postgres_native_tls::MakeTlsConnector::new(tls);
