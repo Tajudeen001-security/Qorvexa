@@ -9,6 +9,13 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 
 
 
+
+## Storage-neutral persistence planning
+
+`src/persistence.rs` adds persistence metadata without binding Qorvexa models to a specific database. A model can declare a required string or integer primary key and named single- or multi-field indexes, including unique indexes. Validation rejects unknown fields, duplicate index names/fields, and invalid primary-key types. The deterministic schema plan exposes column types, nullability, defaults, primary-key markers, and indexes for a future SQL or non-SQL adapter.
+
+This is metadata and planning only: it does not connect to a database, execute migrations, enforce uniqueness at runtime, or provide transactions. Database drivers and migration execution remain future work.
+
 ## Native JSON and typed API responses
 
 Qorvexa now parses and serializes JSON directly into its native runtime \`Value\` types. JSON objects become \`Struct\` values, arrays become \`List\` values, and primitive JSON values map to their matching Qorvexa types. The parser rejects duplicate object keys, malformed escapes, invalid number syntax, trailing data, and excessively deep input.
