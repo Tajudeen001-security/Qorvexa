@@ -2,7 +2,7 @@
 .qorvexa-component,.qorvexa-component *{box-sizing:border-box}
 .qorvexa-component{display:flex;flex-direction:column;gap:1rem;width:100%;min-width:0;color:var(--qvx-color-text,#f7f7fb);font:inherit}
 .qvx-surface{min-width:0}
-.qvx-layout-flow{display:contents}
+.qvx-layout-flow{display:flex;flex-direction:column;gap:1rem;min-width:0}
 .qvx-layout-row{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:.75rem;min-width:0}
 .qvx-layout-column{display:flex;flex-direction:column;gap:.75rem;min-width:0}
 .qvx-layout-overlay{display:grid;place-items:center;min-width:0}
