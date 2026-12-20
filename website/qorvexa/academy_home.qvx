@@ -1,6 +1,7 @@
 // Qorvexa Academy's first-party UI source.
 // Compile with: cargo run -- ui-check website/qorvexa/academy_home.qvx
 // Render with:  cargo run -- ui-html website/qorvexa/academy_home.qvx
+// Export:        cargo run -- ui-manifest website/qorvexa/academy_home.qvx
 
 component AcademyHome {
     state learners: integer = 0
