@@ -10,6 +10,12 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 
 
 
+## Versioned schema migrations
+
+`src/migration.rs` provides storage-neutral migration definitions with monotonically numbered versions, ordered pending-migration planning, applied-version history validation, and automatically generated rollback operations. Operations cover model creation/deletion, column addition/removal, and index creation/removal. Rollback metadata preserves the full schema, column, or index definition and reverses operation order.
+
+Migration planning does not execute SQL, connect to a database, or record applied versions. A database adapter must execute each operation transactionally where supported, persist migration history, and verify destructive-operation safety. The planner is not a substitute for backups or production migration review.
+
 ## Storage-neutral persistence planning
 
 `src/persistence.rs` adds persistence metadata without binding Qorvexa models to a specific database. A model can declare a required string or integer primary key and named single- or multi-field indexes, including unique indexes. Validation rejects unknown fields, duplicate index names/fields, and invalid primary-key types. The deterministic schema plan exposes column types, nullability, defaults, primary-key markers, and indexes for a future SQL or non-SQL adapter.
