@@ -167,10 +167,13 @@ impl<D: QxDatabaseDriver> QxDatabase<D> {
                     database.execute(&QxSqlStatement::new(sql,vec![])?)?;
                 }
             }
-            database.execute(&QxSqlStatement::new(
+            let deleted=database.execute(&QxSqlStatement::new(
                 "DELETE FROM \"qorvexa_migrations\" WHERE \"version\" = $1",
                 vec![QxDbValue::Integer(version)],
             )?)?;
+            if deleted.rows_affected != 1 {
+                return Err(QxDbError("cannot roll back a migration that is not recorded as applied".into()));
+            }
             Ok(())
         })
     }
@@ -205,7 +208,7 @@ mod migration_execution_tests {
     impl QxDatabaseDriver for RecordingDriver {
         fn execute(&mut self,s:&QxSqlStatement)->Result<QxDbResult,QxDbError>{
             self.statements.push(s.clone());
-            if self.fail{return Err(QxDbError("driver rejected statement".into()));}
+            if self.fail && !s.sql.contains("CREATE TABLE IF NOT EXISTS"){return Err(QxDbError("driver rejected statement".into()));}
             Ok(QxDbResult{rows:vec![],rows_affected:1})
         }
         fn begin(&mut self)->Result<(),QxDbError>{self.events.push("begin");Ok(())}
