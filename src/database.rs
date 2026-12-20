@@ -451,6 +451,15 @@ mod migration_execution_tests {
 mod postgres_driver_contract_tests {
     use super::*;
     #[test]
+    fn postgres_pool_rejects_invalid_bounds_without_connecting() {
+        assert!(QxPostgresPool::new("postgresql://localhost/qorvexa",0).is_err());
+        assert!(QxPostgresPool::new("postgresql://localhost/qorvexa",129).is_err());
+        let pool=QxPostgresPool::new("postgresql://localhost/qorvexa",4).unwrap();
+        assert_eq!(pool.max_size(),4);
+        assert_eq!(pool.idle_count().unwrap(),0);
+        assert_eq!(pool.total_count().unwrap(),0);
+    }
+    #[test]
     fn postgres_driver_classifies_row_queries() {
         assert!(QxPostgresDriver::statement_returns_rows(" SELECT 1"));
         assert!(QxPostgresDriver::statement_returns_rows("SHOW server_version"));
