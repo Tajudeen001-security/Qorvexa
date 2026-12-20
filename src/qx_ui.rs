@@ -4,6 +4,7 @@
 //! directly; HTML/CSS are optional adapters, never the source of truth.
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 
 use crate::form_validation::{validate_form, FieldRules, FormErrors, FormValues};
 use std::fmt;
@@ -83,6 +84,7 @@ pub enum QxSubmissionStatus {
     Idle,
     Rejected,
     Ready,
+    Submitting,
     Succeeded,
     Failed(String),
 }
@@ -231,6 +233,33 @@ impl QxUiRuntime {
     /// Current lifecycle state. `Ready` means validation passed and the host
     /// may now perform the actual application/network action.
     pub fn submission_status(&self) -> &QxSubmissionStatus { &self.submission_status }
+
+    /// Validate a form and await a host-provided application action. The host
+    /// may call the Qorvexa HTTP client from this closure. Qorvexa tracks the
+    /// Submitting state while the future is pending and records its outcome.
+    pub async fn submit_form_with<F, Fut>(&mut self, action: F) -> Result<(), QxUiError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        if !self.submit_form()? {
+            return Err(QxUiError("form validation failed".into()));
+        }
+        self.submission_status = QxSubmissionStatus::Submitting;
+        match action().await {
+            Ok(()) => {
+                self.submission_status = QxSubmissionStatus::Succeeded;
+                Ok(())
+            }
+            Err(message) => {
+                let message = if message.trim().is_empty() {
+                    "submission failed without an error detail".to_string()
+                } else { message };
+                self.submission_status = QxSubmissionStatus::Failed(message.clone());
+                Err(QxUiError(message))
+            }
+        }
+    }
 
     /// Report a successful host-side operation after a validated submission.
     pub fn succeed_submission(&mut self) -> Result<(), QxUiError> {
@@ -484,6 +513,76 @@ mod tests {
         let mut runtime = QxUiRuntime::new(document).unwrap();
         assert!(!runtime.submit_form().unwrap());
         assert!(runtime.form_errors().contains_key("email"));
+    }
+
+    #[test]
+    fn async_form_action_sets_success_and_failure_states() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Wake, Waker};
+        use std::sync::Arc;
+
+        struct NoopWake;
+        impl Wake for NoopWake { fn wake(self: Arc<Self>) {} }
+        fn block_on<F: Future>(future: F) -> F::Output {
+            let waker = Waker::from(Arc::new(NoopWake));
+            let mut context = Context::from_waker(&waker);
+            let mut future = Box::pin(future);
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(value) => value,
+                Poll::Pending => panic!("test future unexpectedly required an external executor"),
+            }
+        }
+
+        let source = r#"
+            component Signup {
+                state email: string = "person@example.com"
+                text_input("Email", "name@example.com", email) { required; email; }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut success = QxUiRuntime::new(document.clone()).unwrap();
+        assert!(block_on(success.submit_form_with(|| async { Ok(()) })).is_ok());
+        assert_eq!(success.submission_status(), &QxSubmissionStatus::Succeeded);
+
+        let mut failure = QxUiRuntime::new(document).unwrap();
+        let error = block_on(failure.submit_form_with(|| async { Err("server rejected request".into()) }));
+        assert!(error.unwrap_err().to_string().contains("server rejected"));
+        assert_eq!(failure.submission_status(), &QxSubmissionStatus::Failed("server rejected request".into()));
+    }
+
+    #[test]
+    fn async_form_action_does_not_run_when_validation_fails() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let source = r#"
+            component Signup {
+                state email: string = "invalid"
+                text_input("Email", "name@example.com", email) { required; email; }
+            }
+        "#;
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = called.clone();
+        let result = {
+            let future = runtime.submit_form_with(|| async move {
+                flag.store(true, Ordering::SeqCst);
+                Ok(())
+            });
+            use std::future::Future;
+            use std::task::{Context, Poll, Wake, Waker};
+            struct NoopWake;
+            impl Wake for NoopWake { fn wake(self: Arc<Self>) {} }
+            let waker = Waker::from(Arc::new(NoopWake));
+            let mut context = Context::from_waker(&waker);
+            let mut future = Box::pin(future);
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(value) => value,
+                Poll::Pending => panic!("test future unexpectedly required an external executor"),
+            }
+        };
+        assert!(result.is_err());
+        assert!(!called.load(Ordering::SeqCst));
+        assert_eq!(runtime.submission_status(), &QxSubmissionStatus::Rejected);
     }
 
     #[test]
