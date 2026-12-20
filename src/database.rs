@@ -22,7 +22,7 @@ pub struct QxDbRow { pub values: Vec<QxDbValue> }
 pub struct QxDbResult { pub rows: Vec<QxDbRow>, pub rows_affected: u64 }
 
 /// Host driver owns sockets, credentials, pooling and database wire protocol.
-pub trait QxDatabaseDriver: Send + Sync {
+pub trait QxDatabaseDriver: Send {
     fn execute(&mut self, statement: &QxSqlStatement) -> Result<QxDbResult, QxDbError>;
     fn begin(&mut self) -> Result<(), QxDbError>;
     fn commit(&mut self) -> Result<(), QxDbError>;
