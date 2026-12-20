@@ -305,7 +305,7 @@ impl<D: QxAsyncDatabaseDriver> QxAsyncDatabase<D> {
 /// Qorvexa never creates or blocks an executor internally.
 pub struct QxAsyncPostgresDriver {
     client: tokio_postgres::Client,
-    tls: tokio_native_tls::TlsConnector,
+    tls: native_tls::TlsConnector,
     transaction_active: bool,
 }
 impl QxAsyncPostgresDriver {
@@ -322,8 +322,8 @@ impl QxAsyncPostgresDriver {
         config.application_name("Qorvexa");
         let native = native_tls::TlsConnector::builder().build()
             .map_err(|error| QxDbError(format!("cannot initialize PostgreSQL TLS: {error}")))?;
-        let tls = tokio_native_tls::TlsConnector::from(native);
-        let connector = tokio_native_tls::MakeTlsConnector::new(tls.clone());
+        let tls = native;
+        let connector = postgres_native_tls::MakeTlsConnector::new(tls.clone());
         let (client, connection) = config.connect(connector).await
             .map_err(|error| QxDbError(format!("asynchronous PostgreSQL connection failed: {error}")))?;
         runtime.spawn(async move {
@@ -404,7 +404,7 @@ impl QxAsyncPostgresDriver {
         future: F,
         cancellation: &QxCancellationToken,
         cancel_token: tokio_postgres::CancelToken,
-        tls: tokio_native_tls::TlsConnector,
+        tls: native_tls::TlsConnector,
     ) -> Result<T, QxDbError>
     where
         F: std::future::Future<Output = Result<T, tokio_postgres::Error>>,
