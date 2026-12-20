@@ -201,6 +201,82 @@ impl<D: QxDatabaseDriver> QxDatabase<D> {
 }
 
 
+
+/// Cooperative cancellation signal shared with asynchronous database drivers.
+/// Drivers must observe this token while waiting for I/O and cancel the active
+/// database operation when cancellation is requested.
+#[derive(Clone, Default)]
+pub struct QxCancellationToken {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl QxCancellationToken {
+    pub fn new() -> Self { Self::default() }
+    pub fn cancel(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub fn check(&self) -> Result<(), QxDbError> {
+        if self.is_cancelled() { Err(QxDbError("database operation was cancelled".into())) } else { Ok(()) }
+    }
+}
+
+/// Fully asynchronous driver boundary. Implementations must not block the
+/// executor; they own protocol I/O, connection pooling and in-flight query
+/// cancellation. The synchronous PostgreSQL driver below does not implement it.
+pub trait QxAsyncDatabaseDriver: Send {
+    fn execute_async<'a>(
+        &'a mut self,
+        statement: &'a QxSqlStatement,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<QxDbResult, QxDbError>>;
+    fn begin_async<'a>(&'a mut self, cancellation: &'a QxCancellationToken)
+        -> crate::network::QxFuture<'a, Result<(), QxDbError>>;
+    fn commit_async<'a>(&'a mut self, cancellation: &'a QxCancellationToken)
+        -> crate::network::QxFuture<'a, Result<(), QxDbError>>;
+    fn rollback_async<'a>(&'a mut self, cancellation: &'a QxCancellationToken)
+        -> crate::network::QxFuture<'a, Result<(), QxDbError>>;
+}
+
+/// Async database facade with cancellation checks before and after each
+/// driver operation. Transactions are explicit so callers can guarantee
+/// rollback in their own async control flow, including cancellation paths.
+pub struct QxAsyncDatabase<D> {
+    driver: D,
+    cancellation: QxCancellationToken,
+}
+impl<D: QxAsyncDatabaseDriver> QxAsyncDatabase<D> {
+    pub fn new(driver: D) -> Self {
+        Self { driver, cancellation: QxCancellationToken::new() }
+    }
+    pub fn with_cancellation(driver: D, cancellation: QxCancellationToken) -> Self {
+        Self { driver, cancellation }
+    }
+    pub fn cancellation_token(&self) -> QxCancellationToken { self.cancellation.clone() }
+    pub async fn execute(&mut self, statement: &QxSqlStatement) -> Result<QxDbResult, QxDbError> {
+        self.cancellation.check()?;
+        let result = self.driver.execute_async(statement, &self.cancellation).await?;
+        self.cancellation.check()?;
+        Ok(result)
+    }
+    pub async fn begin(&mut self) -> Result<(), QxDbError> {
+        self.cancellation.check()?;
+        self.driver.begin_async(&self.cancellation).await?;
+        self.cancellation.check()
+    }
+    pub async fn commit(&mut self) -> Result<(), QxDbError> {
+        self.cancellation.check()?;
+        self.driver.commit_async(&self.cancellation).await?;
+        self.cancellation.check()
+    }
+    /// Rollback is deliberately allowed after cancellation so cleanup can run.
+    pub async fn rollback(&mut self) -> Result<(), QxDbError> {
+        self.driver.rollback_async(&self.cancellation).await
+    }
+    pub fn into_driver(self) -> D { self.driver }
+}
+
 /// Concrete synchronous PostgreSQL driver with TLS required by default.
 pub struct QxPostgresDriver {
     client: Option<postgres::Client>,
