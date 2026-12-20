@@ -1,0 +1,21 @@
+// Qorvexa Academy lessons page — compiler-owned source.
+component LearnQorvexa {
+    text("Learn Qorvexa")
+    text("A structured path through the language and its first-party framework.")
+    column {
+        text("01 · Language foundations")
+        text("Start with values, variables, types, functions, structures and control flow. Use the compiler to check every example.")
+    }
+    column {
+        text("02 · Application architecture")
+        text("Learn application declarations, route contracts, middleware, service dependencies and typed configuration.")
+    }
+    column {
+        text("03 · Qorvexa UI")
+        text("Describe components with typed state, layouts, events and platform-neutral UI trees.")
+    }
+    column {
+        text("04 · Build and verify")
+        text("Explore the compiler commands, diagnostics, manifest output and the current runtime capabilities.")
+    }
+}
