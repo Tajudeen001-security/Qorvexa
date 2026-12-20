@@ -4,6 +4,7 @@
 //! to the general-purpose language parser or an execution/rendering backend.
 
 use crate::lexer::{Lexer, Token, TokenKind};
+use crate::form_validation::FieldRules;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiLiteral {
@@ -51,7 +52,7 @@ pub enum UiElement {
     Button { label: String, handlers: Vec<UiEventHandler> },
     Text(UiLiteralOrBinding),
     Image { source: String, alt: String },
-    TextInput { label: String, placeholder: String, state: String },
+    TextInput { label: String, placeholder: String, state: String, rules: FieldRules },
     Checkbox { label: String, state: String },
     Container { layout: UiLayoutKind, children: Vec<UiElement> },
 }
@@ -285,7 +286,31 @@ impl Parser {
         self.consume(&TokenKind::Comma, "expected state binding after placeholder")?;
         let state = self.identifier("expected string state binding")?;
         self.consume(&TokenKind::RightParen, "expected ')' after text_input arguments")?;
-        Ok(UiElement::TextInput { label, placeholder, state })
+        let mut rules = FieldRules::default();
+        if self.matches(&TokenKind::LeftBrace) {
+            while !self.check(&TokenKind::RightBrace) && !self.check(&TokenKind::Eof) {
+                let rule = self.identifier("expected required, email, min_length, or max_length rule")?;
+                match rule.as_str() {
+                    "required" => rules.required = true,
+                    "email" => rules.email = true,
+                    "min_length" | "max_length" => {
+                        self.consume(&TokenKind::LeftParen, "expected '(' before validation length")?;
+                        let length = self.integer("expected non-negative validation length")?;
+                        if length < 0 { return Err(self.error("validation length cannot be negative")); }
+                        self.consume(&TokenKind::RightParen, "expected ')' after validation length")?;
+                        if rule == "min_length" { rules.min_length = Some(length as usize); }
+                        else { rules.max_length = Some(length as usize); }
+                    }
+                    _ => return Err(self.error(&format!("unknown text input validation rule '{rule}'"))),
+                }
+                self.matches(&TokenKind::Semicolon);
+            }
+            self.consume(&TokenKind::RightBrace, "expected '}' after text input validation rules")?;
+        }
+        if let (Some(minimum), Some(maximum)) = (rules.min_length, rules.max_length) {
+            if minimum > maximum { return Err(self.error("minimum length cannot exceed maximum length")); }
+        }
+        Ok(UiElement::TextInput { label, placeholder, state, rules })
     }
 
     fn checkbox_element(&mut self) -> Result<UiElement, UiDslError> {
