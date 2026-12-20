@@ -16,6 +16,7 @@ mod ui_library;
 mod form_validation;
 mod framework;
 mod network;
+mod json;
 mod config;
 mod vm;
 mod playground;
