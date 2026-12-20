@@ -175,10 +175,24 @@
     if (!root || root.nodeType !== 1) fail("mount target must be an element");
     const state = validateManifest(manifest);
     function render() {
+      const focused = root.contains(document.activeElement) ? document.activeElement : null;
+      const focusPath = focused && focused.getAttribute("data-qvx-path");
+      const selectionStart = focused && typeof focused.selectionStart === "number" ? focused.selectionStart : null;
+      const selectionEnd = focused && typeof focused.selectionEnd === "number" ? focused.selectionEnd : null;
       const tree = createNode(manifest.root, state, [], render);
       tree.classList.add("qorvexa-component");
       tree.setAttribute("data-qvx-component", manifest.component);
       root.replaceChildren(tree);
+      if (focusPath !== null) {
+        const nextFocus = Array.from(root.querySelectorAll("[data-qvx-path]"))
+          .find((node) => node.getAttribute("data-qvx-path") === focusPath);
+        if (nextFocus) {
+          nextFocus.focus();
+          if (selectionStart !== null && typeof nextFocus.setSelectionRange === "function") {
+            try { nextFocus.setSelectionRange(selectionStart, selectionEnd); } catch (_) {}
+          }
+        }
+      }
     }
     render();
     root.setAttribute("data-qvx-mounted", VERSION);
