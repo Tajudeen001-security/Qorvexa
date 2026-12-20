@@ -1,0 +1,17 @@
+// Qorvexa Academy playground page — compiler-owned source.
+component QorvexaPlayground {
+    text("Qorvexa Playground")
+    text("The interactive compiler playground remains available on the Academy home page while the standalone page runtime is being completed.")
+    column {
+        text("Open the compiler playground")
+        text("Return to the Academy homepage and use the isolated execution panel to submit a .qvx program.")
+    }
+    column {
+        text("What is supported")
+        text("The current browser UI runtime renders typed manifests and supports state updates for buttons, text inputs and checkboxes.")
+    }
+    column {
+        text("What is still in progress")
+        text("A full editor component, server execution bridge, streaming diagnostics and multi-target preview are not yet part of this page runtime.")
+    }
+}
