@@ -13,6 +13,7 @@ mod ui_dsl;
 mod ui_compile;
 mod qx_ui;
 mod ui_library;
+mod form_validation;
 mod framework;
 mod config;
 mod vm;
