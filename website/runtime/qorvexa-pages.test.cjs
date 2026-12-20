@@ -18,6 +18,7 @@ for (const [page, manifest] of Object.entries(pages)) {
 for (const path of ["website/learn/index.html", "website/playground/index.html"]) {
   const html = fs.readFileSync(path, "utf8");
   assert.match(html, /data-qvx-page-host/);
+  assert.match(html, /data-qvx-routes="\\/qorvexa\\/academy\\.routes\\.json"/);
   assert.match(html, /qorvexa-navigation\.js/);
   assert.match(html, /qorvexa-pages\.js/);
 }
