@@ -260,7 +260,8 @@ impl QxPostgresDriver {
     }
     fn statement_returns_rows(sql:&str)->bool {
         let keyword=sql.trim_start().split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-        matches!(keyword.as_str(),"SELECT"|"SHOW"|"VALUES"|"TABLE"|"EXPLAIN"|"WITH")
+        if matches!(keyword.as_str(),"SELECT"|"SHOW"|"VALUES"|"TABLE"|"EXPLAIN"|"WITH") { return true; }
+        matches!(keyword.as_str(),"INSERT"|"UPDATE"|"DELETE"|"MERGE") && sql.to_ascii_uppercase().contains(" RETURNING ")
     }
 }
 fn db_decode_error(error:impl std::fmt::Display)->QxDbError {
@@ -274,7 +275,9 @@ impl QxDatabaseDriver for QxPostgresDriver {
             let rows=self.client.query(&statement.sql,&parameters)
                 .map_err(|error|QxDbError(format!("PostgreSQL query failed: {error}")))?;
             let rows=rows.iter().map(Self::decode_row).collect::<Result<Vec<_>,_>>()?;
-            Ok(QxDbResult{rows,rows_affected:0})
+            let keyword=statement.sql.trim_start().split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+            let rows_affected=if matches!(keyword.as_str(),"INSERT"|"UPDATE"|"DELETE"|"MERGE"){rows.len() as u64}else{0};
+            Ok(QxDbResult{rows,rows_affected})
         } else {
             let rows_affected=self.client.execute(&statement.sql,&parameters)
                 .map_err(|error|QxDbError(format!("PostgreSQL command failed: {error}")))?;
@@ -360,6 +363,8 @@ mod postgres_driver_contract_tests {
         assert!(QxPostgresDriver::statement_returns_rows(" SELECT 1"));
         assert!(QxPostgresDriver::statement_returns_rows("SHOW server_version"));
         assert!(QxPostgresDriver::statement_returns_rows("WITH data AS (SELECT 1) SELECT * FROM data"));
+        assert!(QxPostgresDriver::statement_returns_rows("INSERT INTO accounts(id) VALUES ($1) RETURNING id"));
+        assert!(QxPostgresDriver::statement_returns_rows("UPDATE accounts SET active = true RETURNING id"));
         assert!(!QxPostgresDriver::statement_returns_rows("INSERT INTO accounts(id) VALUES ($1)"));
         assert!(!QxPostgresDriver::statement_returns_rows("CREATE TABLE accounts(id BIGINT)"));
     }
