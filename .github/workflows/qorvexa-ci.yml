@@ -34,6 +34,11 @@ jobs:
           cargo run -- check examples/hello.qvx
           cargo run -- vm examples/hello.qvx
           cargo run -- run examples/hello.qvx
+          cargo run -- ui-check website/qorvexa/academy_home.qvx
+          cargo run -- ui-tree website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-ui-tree.txt
+          cargo run -- ui-html website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-home.html
+          cargo run -- ui-css-dark website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-dark.css
+          cargo run -- app-check website/qorvexa/academy_app.qvx
 
       - name: Smoke-test machine-readable security reports
         run: |
