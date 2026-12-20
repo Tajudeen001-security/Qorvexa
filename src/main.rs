@@ -61,6 +61,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
+    eprintln!("  {program} ui-manifest <source.qvx> Export a typed JSON manifest for the Qorvexa Web Runtime");
     eprintln!("  {program} ui-event <source.qvx> <element-index> <click|input|change|submit> Dispatch an event through the Qorvexa UI runtime");
     eprintln!("  {program} ui-html <source.qvx>  Compile a component and render initial HTML");
     eprintln!("  {program} ui-css <source.qvx>   Emit responsive light-theme component CSS");
@@ -339,7 +340,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    if command == "ui-check" || command == "ui-tree" || command == "ui-html" || command == "ui-css" || command == "ui-css-dark" {
+    if command == "ui-check" || command == "ui-tree" || command == "ui-html" || command == "ui-css" || command == "ui-css-dark" || command == "ui-manifest" {
         let component = ui_compile::compile_component_source(&source)
             .map_err(|error| format!("{path}: component compilation error: {error}"))?;
         if command == "ui-tree" {
