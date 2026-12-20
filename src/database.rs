@@ -1,7 +1,7 @@
 //! Qorvexa-owned database API, parameterized SQL contracts and PostgreSQL dialect.
 use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
-pub enum QxDbValue { Null, Boolean(bool), Integer(i64), Decimal(f64), Text(String), Bytes(Vec<u8>) }
+pub enum QxDbValue { Null, Boolean(bool), Integer(i64), Decimal(f64), Text(String), Json(String), Bytes(Vec<u8>) }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxDbError(pub String);
 impl fmt::Display for QxDbError { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) } }
@@ -117,7 +117,6 @@ pub fn migration_operation_sql(operation: &crate::migration::QxMigrationOperatio
     }
 }
 
-const MIGRATION_HISTORY_TABLE: &str = "qorvexa_migrations";
 impl<D: QxDatabaseDriver> QxDatabase<D> {
     pub fn ensure_migration_history(&mut self) -> Result<(),QxDbError> {
         self.execute(&QxSqlStatement::new(
@@ -219,17 +218,19 @@ impl QxPostgresDriver {
             .map_err(|error|QxDbError(format!("PostgreSQL connection failed: {error}")))?;
         Ok(Self{client,transaction_active:false})
     }
-    fn bound_parameters(statement:&QxSqlStatement)->Vec<Box<dyn postgres::types::ToSql+Sync>> {
+    fn bound_parameters(statement:&QxSqlStatement)->Result<Vec<Box<dyn postgres::types::ToSql+Sync>>,QxDbError> {
         use postgres::types::ToSql;
-        statement.parameters.iter().map(|value| -> Box<dyn ToSql+Sync> {
+        statement.parameters.iter().map(|value| -> Result<Box<dyn ToSql+Sync>,QxDbError> {
             match value {
                 QxDbValue::Null=>Box::new(None::<String>),
                 QxDbValue::Boolean(value)=>Box::new(*value),
                 QxDbValue::Integer(value)=>Box::new(*value),
                 QxDbValue::Decimal(value)=>Box::new(*value),
                 QxDbValue::Text(value)=>Box::new(value.clone()),
+                QxDbValue::Json(value)=>Box::new(serde_json::from_str::<serde_json::Value>(value)
+                    .map_err(|error|QxDbError(format!("invalid JSON database parameter: {error}")))?),
                 QxDbValue::Bytes(value)=>Box::new(value.clone()),
-            }
+            })
         }).collect()
     }
     fn decode_row(row:&postgres::Row)->Result<QxDbRow,QxDbError> {
@@ -247,7 +248,7 @@ impl QxPostgresDriver {
                 Type::BYTEA=>QxDbValue::Bytes(row.try_get::<usize,Vec<u8>>(index).map_err(db_decode_error)?),
                 Type::JSON|Type::JSONB=>{
                     let json:serde_json::Value=row.try_get(index).map_err(db_decode_error)?;
-                    QxDbValue::Text(serde_json::to_string(&json).map_err(db_decode_error)?)
+                    QxDbValue::Json(serde_json::to_string(&json).map_err(db_decode_error)?)
                 }
                 _=>return Err(QxDbError(format!("unsupported PostgreSQL result type '{}' for column '{}'",column.type_(),column.name()))),
             };
@@ -265,7 +266,7 @@ fn db_decode_error(error:impl std::fmt::Display)->QxDbError {
 }
 impl QxDatabaseDriver for QxPostgresDriver {
     fn execute(&mut self,statement:&QxSqlStatement)->Result<QxDbResult,QxDbError>{
-        let owned=Self::bound_parameters(statement);
+        let owned=Self::bound_parameters(statement)?;
         let parameters:Vec<&(dyn postgres::types::ToSql+Sync)>=owned.iter().map(|value|value.as_ref()).collect();
         if Self::statement_returns_rows(&statement.sql) {
             let rows=self.client.query(&statement.sql,&parameters)
