@@ -203,11 +203,101 @@ impl<D: QxDatabaseDriver> QxDatabase<D> {
 
 /// Concrete synchronous PostgreSQL driver with TLS required by default.
 pub struct QxPostgresDriver {
-    client: postgres::Client,
+    client: Option<postgres::Client>,
     transaction_active: bool,
+    pool: Option<std::sync::Arc<QxPostgresPoolInner>>,
+}
+struct QxPostgresPoolState {
+    idle: Vec<postgres::Client>,
+    total: usize,
+}
+struct QxPostgresPoolInner {
+    state: std::sync::Mutex<QxPostgresPoolState>,
+    available: std::sync::Condvar,
+    connection_string: String,
+    max_size: usize,
+    acquire_timeout: std::time::Duration,
+}
+/// Bounded, lazy PostgreSQL connection pool. Each acquired driver exclusively
+/// leases one connection until it is dropped.
+#[derive(Clone)]
+pub struct QxPostgresPool {
+    inner: std::sync::Arc<QxPostgresPoolInner>,
+}
+impl QxPostgresPool {
+    pub fn new(connection_string: impl Into<String>, max_size: usize) -> Result<Self,QxDbError> {
+        if max_size == 0 || max_size > 128 {
+            return Err(QxDbError("PostgreSQL pool size must be between 1 and 128".into()));
+        }
+        Ok(Self{inner:std::sync::Arc::new(QxPostgresPoolInner{
+            state:std::sync::Mutex::new(QxPostgresPoolState{idle:Vec::new(),total:0}),
+            available:std::sync::Condvar::new(),
+            connection_string:connection_string.into(),
+            max_size,
+            acquire_timeout:std::time::Duration::from_secs(15),
+        })})
+    }
+    pub fn max_size(&self)->usize { self.inner.max_size }
+    pub fn acquire(&self)->Result<QxPostgresDriver,QxDbError> {
+        let deadline=std::time::Instant::now()+self.inner.acquire_timeout;
+        loop {
+            let mut state=self.inner.state.lock().map_err(|_|QxDbError("PostgreSQL pool state is poisoned".into()))?;
+            if let Some(client)=state.idle.pop() {
+                drop(state);
+                return Ok(QxPostgresDriver{client:Some(client),transaction_active:false,pool:Some(self.inner.clone())});
+            }
+            if state.total < self.inner.max_size {
+                state.total+=1;
+                drop(state);
+                match QxPostgresDriver::open_client(&self.inner.connection_string) {
+                    Ok(client)=>return Ok(QxPostgresDriver{client:Some(client),transaction_active:false,pool:Some(self.inner.clone())}),
+                    Err(error)=>{
+                        if let Ok(mut state)=self.inner.state.lock(){state.total=state.total.saturating_sub(1);}
+                        self.inner.available.notify_one();
+                        return Err(error);
+                    }
+                }
+            }
+            let now=std::time::Instant::now();
+            if now>=deadline { return Err(QxDbError("timed out waiting for a PostgreSQL pool connection".into())); }
+            let wait=deadline.saturating_duration_since(now);
+            let (next,result)=self.inner.available.wait_timeout(state,wait)
+                .map_err(|_|QxDbError("PostgreSQL pool wait failed because its state is poisoned".into()))?;
+            state=next;
+            if result.timed_out() && state.idle.is_empty() {
+                return Err(QxDbError("timed out waiting for a PostgreSQL pool connection".into()));
+            }
+        }
+    }
+    pub fn idle_count(&self)->Result<usize,QxDbError>{
+        self.inner.state.lock().map(|state|state.idle.len()).map_err(|_|QxDbError("PostgreSQL pool state is poisoned".into()))
+    }
+    pub fn total_count(&self)->Result<usize,QxDbError>{
+        self.inner.state.lock().map(|state|state.total).map_err(|_|QxDbError("PostgreSQL pool state is poisoned".into()))
+    }
+}
+impl Drop for QxPostgresDriver {
+    fn drop(&mut self) {
+        let Some(pool)=self.pool.take() else { return; };
+        if self.transaction_active {
+            if let Some(client)=self.client.as_mut() {
+                if client.batch_execute("ROLLBACK").is_err() { self.client.take(); }
+            }
+            self.transaction_active=false;
+        }
+        if let Some(client)=self.client.take() {
+            if let Ok(mut state)=pool.state.lock() {
+                state.idle.push(client);
+                pool.available.notify_one();
+            }
+        } else if let Ok(mut state)=pool.state.lock() {
+            state.total=state.total.saturating_sub(1);
+            pool.available.notify_one();
+        }
+    }
 }
 impl QxPostgresDriver {
-    pub fn connect(connection_string: &str) -> Result<Self,QxDbError> {
+    fn open_client(connection_string: &str) -> Result<postgres::Client,QxDbError> {
         let mut config=connection_string.parse::<postgres::Config>()
             .map_err(|error|QxDbError(format!("invalid PostgreSQL connection string: {error}")))?;
         config.ssl_mode(postgres::config::SslMode::Require);
@@ -216,9 +306,11 @@ impl QxPostgresDriver {
         let tls=native_tls::TlsConnector::builder().build()
             .map_err(|error|QxDbError(format!("cannot initialize PostgreSQL TLS: {error}")))?;
         let connector=postgres_native_tls::MakeTlsConnector::new(tls);
-        let client=config.connect(connector)
-            .map_err(|error|QxDbError(format!("PostgreSQL connection failed: {error}")))?;
-        Ok(Self{client,transaction_active:false})
+        config.connect(connector).map_err(|error|QxDbError(format!("PostgreSQL connection failed: {error}")))
+    }
+    pub fn connect(connection_string: &str) -> Result<Self,QxDbError> {
+        let client=Self::open_client(connection_string)?;
+        Ok(Self{client:Some(client),transaction_active:false,pool:None})
     }
     fn bound_parameters(statement:&QxSqlStatement)->Result<Vec<Box<dyn postgres::types::ToSql+Sync>>,QxDbError> {
         use postgres::types::ToSql;
@@ -272,31 +364,31 @@ impl QxDatabaseDriver for QxPostgresDriver {
         let owned=Self::bound_parameters(statement)?;
         let parameters:Vec<&(dyn postgres::types::ToSql+Sync)>=owned.iter().map(|value|value.as_ref()).collect();
         if Self::statement_returns_rows(&statement.sql) {
-            let rows=self.client.query(&statement.sql,&parameters)
+            let rows=self.client.as_mut().ok_or_else(||QxDbError("PostgreSQL connection is unavailable".into()))?.query(&statement.sql,&parameters)
                 .map_err(|error|QxDbError(format!("PostgreSQL query failed: {error}")))?;
             let rows=rows.iter().map(Self::decode_row).collect::<Result<Vec<_>,_>>()?;
             let keyword=statement.sql.trim_start().split_whitespace().next().unwrap_or("").to_ascii_uppercase();
             let rows_affected=if matches!(keyword.as_str(),"INSERT"|"UPDATE"|"DELETE"|"MERGE"){rows.len() as u64}else{0};
             Ok(QxDbResult{rows,rows_affected})
         } else {
-            let rows_affected=self.client.execute(&statement.sql,&parameters)
+            let rows_affected=self.client.as_mut().ok_or_else(||QxDbError("PostgreSQL connection is unavailable".into()))?.execute(&statement.sql,&parameters)
                 .map_err(|error|QxDbError(format!("PostgreSQL command failed: {error}")))?;
             Ok(QxDbResult{rows:vec![],rows_affected})
         }
     }
     fn begin(&mut self)->Result<(),QxDbError>{
         if self.transaction_active{return Err(QxDbError("nested database transactions are not supported".into()));}
-        self.client.batch_execute("BEGIN").map_err(|error|QxDbError(format!("PostgreSQL BEGIN failed: {error}")))?;
+        self.client.as_mut().ok_or_else(||QxDbError("PostgreSQL connection is unavailable".into()))?.batch_execute("BEGIN").map_err(|error|QxDbError(format!("PostgreSQL BEGIN failed: {error}")))?;
         self.transaction_active=true;Ok(())
     }
     fn commit(&mut self)->Result<(),QxDbError>{
         if !self.transaction_active{return Err(QxDbError("no active database transaction to commit".into()));}
-        self.client.batch_execute("COMMIT").map_err(|error|QxDbError(format!("PostgreSQL COMMIT failed: {error}")))?;
+        self.client.as_mut().ok_or_else(||QxDbError("PostgreSQL connection is unavailable".into()))?.batch_execute("COMMIT").map_err(|error|QxDbError(format!("PostgreSQL COMMIT failed: {error}")))?;
         self.transaction_active=false;Ok(())
     }
     fn rollback(&mut self)->Result<(),QxDbError>{
         if !self.transaction_active{return Err(QxDbError("no active database transaction to roll back".into()));}
-        self.client.batch_execute("ROLLBACK").map_err(|error|QxDbError(format!("PostgreSQL ROLLBACK failed: {error}")))?;
+        self.client.as_mut().ok_or_else(||QxDbError("PostgreSQL connection is unavailable".into()))?.batch_execute("ROLLBACK").map_err(|error|QxDbError(format!("PostgreSQL ROLLBACK failed: {error}")))?;
         self.transaction_active=false;Ok(())
     }
 }
