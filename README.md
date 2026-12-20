@@ -7,6 +7,28 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 
 > **Status: Experimental prototype.** The repository contains a lexer, parser, semantic and type checkers, a tree-walking interpreter, an intermediate representation (IR) lowerer, and an experimental bytecode virtual machine for a growing subset of Qorvexa. This is not a production-ready compiler, and most roadmap domains are not implemented. CI is configured to build and test the prototype; successful CI results must be checked before calling a revision verified.
 
+
+## First-party asynchronous networking
+
+The Qorvexa runtime exposes a transport-neutral asynchronous HTTP client in \`src/network.rs\`. Qorvexa owns request validation, response validation, and response-size policy; a platform host implements \`HttpTransport\` to provide the actual HTTP engine.
+
+\`\`\`rust
+use qorvexa::framework::{HttpMethod, HttpRequest};
+use qorvexa::network::{HttpClientPolicy, QxHttpClient};
+
+// Implement HttpTransport using the host's approved HTTP/TLS stack.
+let client = QxHttpClient::new(host_transport, HttpClientPolicy {
+    max_response_bytes: 1024 * 1024,
+})?;
+let mut request = HttpRequest::new(HttpMethod::Get, "/v1/profile");
+request.headers.push(("Accept".into(), "application/json".into()));
+let response = client.send(request).await?;
+\`\`\`
+
+The client rejects malformed paths/headers before transport execution and rejects responses above its configured byte limit. The transport adapter remains responsible for DNS, TLS certificate verification, connection pooling, redirect policy, cancellation, and hard request timeouts. No concrete socket implementation or default network permissions are silently enabled by the language.
+
+Validated UI forms can await a host action through \`QxUiRuntime::submit_form_with\`. The runtime moves through \`Rejected\`, \`Submitting\`, \`Succeeded\`, or \`Failed(message)\`; invalid forms never invoke the action. The host action can call the Qorvexa HTTP client and translate its response into the form action result. This is an integration contract, not a built-in production HTTP backend or server-side validation service.
+
 ## Project goals
 
 - A readable language with a carefully specified type system.
