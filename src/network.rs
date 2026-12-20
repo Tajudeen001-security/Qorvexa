@@ -155,6 +155,46 @@ mod tests {
     }
 
     #[test]
+    fn decodes_successful_json_and_validates_typed_response_schema() {
+        let transport = ImmediateTransport {
+            calls: Arc::new(AtomicUsize::new(0)),
+            response: HttpResponse::new(200, r#"{"id":42,"email":"person@example.com"}"#).unwrap(),
+        };
+        let client = QxHttpClient::new(transport, HttpClientPolicy::default()).unwrap();
+        let response = HttpResponse::new(200, r#"{"id":42,"email":"person@example.com"}"#).unwrap();
+        let schema = crate::json::JsonObjectSchema {
+            name: "Account".into(),
+            fields: vec![
+                crate::json::JsonField { name: "id".into(), kind: crate::json::JsonType::Integer, required: true },
+                crate::json::JsonField { name: "email".into(), kind: crate::json::JsonType::String, required: true },
+            ],
+            allow_unknown_fields: false,
+        };
+        let value = client.decode_typed_json(&response, &schema).unwrap();
+        assert!(matches!(value, crate::interpreter::Value::Struct { .. }));
+    }
+
+    #[test]
+    fn rejects_http_error_status_and_invalid_typed_json() {
+        let transport = ImmediateTransport {
+            calls: Arc::new(AtomicUsize::new(0)),
+            response: HttpResponse::new(200, "{}").unwrap(),
+        };
+        let client = QxHttpClient::new(transport, HttpClientPolicy::default()).unwrap();
+        let error_response = HttpResponse::new(422, r#"{"error":"invalid"}"#).unwrap();
+        assert!(client.decode_json(&error_response).unwrap_err().to_string().contains("status 422"));
+        let bad_response = HttpResponse::new(200, r#"{"id":"not-an-integer"}"#).unwrap();
+        let schema = crate::json::JsonObjectSchema {
+            name: "Record".into(),
+            fields: vec![crate::json::JsonField {
+                name: "id".into(), kind: crate::json::JsonType::Integer, required: true,
+            }],
+            allow_unknown_fields: false,
+        };
+        assert!(client.decode_typed_json(&bad_response, &schema).unwrap_err().to_string().contains("$.id"));
+    }
+
+    #[test]
     fn zero_response_limit_is_rejected_at_client_construction() {
         let transport = ImmediateTransport {
             calls: Arc::new(AtomicUsize::new(0)),
