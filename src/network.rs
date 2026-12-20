@@ -1,0 +1,145 @@
+//! Qorvexa first-party asynchronous networking contracts.
+//!
+//! The language owns request/response semantics and policy checks. A platform
+//! host supplies the actual socket/TLS/HTTP implementation through HttpTransport.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::framework::{FrameworkError, HttpRequest, HttpResponse};
+
+/// A boxed, sendable future used at host integration boundaries.
+pub type QxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Host adapter for a real HTTP implementation. Implementations are responsible
+/// for DNS, TLS certificate verification, connection pooling, redirects,
+/// cancellation and enforcing a wall-clock timeout.
+pub trait HttpTransport: Send + Sync {
+    fn execute<'a>(&'a self, request: HttpRequest) -> QxFuture<'a, Result<HttpResponse, FrameworkError>>;
+}
+
+/// Policy applied consistently before and after every transport operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HttpClientPolicy {
+    pub max_response_bytes: usize,
+}
+
+impl Default for HttpClientPolicy {
+    fn default() -> Self {
+        Self { max_response_bytes: 2 * 1024 * 1024 }
+    }
+}
+
+/// Qorvexa-owned asynchronous HTTP client facade.
+pub struct QxHttpClient<T> {
+    transport: T,
+    policy: HttpClientPolicy,
+}
+
+impl<T: HttpTransport> QxHttpClient<T> {
+    pub fn new(transport: T, policy: HttpClientPolicy) -> Result<Self, FrameworkError> {
+        if policy.max_response_bytes == 0 {
+            return Err(FrameworkError("HTTP response byte limit must be greater than zero".into()));
+        }
+        Ok(Self { transport, policy })
+    }
+
+    pub fn policy(&self) -> HttpClientPolicy { self.policy }
+
+    /// Validate a request, execute it through the host transport, then enforce
+    /// Qorvexa's response-size policy before returning it to application code.
+    pub async fn send(&self, request: HttpRequest) -> Result<HttpResponse, FrameworkError> {
+        request.validate()?;
+        let response = self.transport.execute(request).await?;
+        response.validate()?;
+        let response_bytes = response.body.len();
+        if response_bytes > self.policy.max_response_bytes {
+            return Err(FrameworkError(format!(
+                "HTTP response body is {response_bytes} bytes; limit is {} bytes",
+                self.policy.max_response_bytes
+            )));
+        }
+        Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct ImmediateTransport {
+        calls: Arc<AtomicUsize>,
+        response: HttpResponse,
+    }
+
+    impl HttpTransport for ImmediateTransport {
+        fn execute<'a>(&'a self, _request: HttpRequest) -> QxFuture<'a, Result<HttpResponse, FrameworkError>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let response = self.response.clone();
+            Box::pin(async move { Ok(response) })
+        }
+    }
+
+    struct NoopWake;
+    impl Wake for NoopWake { fn wake(self: Arc<Self>) {} }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let waker = Waker::from(Arc::new(NoopWake));
+        let mut context = Context::from_waker(&waker);
+        let mut future = Box::pin(future);
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("test future unexpectedly required an external executor"),
+        }
+    }
+
+    #[test]
+    fn async_http_client_executes_transport_and_returns_valid_response() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let transport = ImmediateTransport {
+            calls: calls.clone(),
+            response: HttpResponse::new(200, "created").unwrap(),
+        };
+        let client = QxHttpClient::new(transport, HttpClientPolicy { max_response_bytes: 32 }).unwrap();
+        let response = block_on(client.send(HttpRequest::new(crate::framework::HttpMethod::Post, "/accounts"))).unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "created");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn invalid_request_is_rejected_before_transport_execution() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let transport = ImmediateTransport {
+            calls: calls.clone(),
+            response: HttpResponse::new(200, "ok").unwrap(),
+        };
+        let client = QxHttpClient::new(transport, HttpClientPolicy::default()).unwrap();
+        let result = block_on(client.send(HttpRequest::new(crate::framework::HttpMethod::Get, "//evil.test/path")));
+        assert!(result.unwrap_err().to_string().contains("absolute clean path"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn response_size_limit_is_enforced_after_transport() {
+        let transport = ImmediateTransport {
+            calls: Arc::new(AtomicUsize::new(0)),
+            response: HttpResponse::new(200, "this response is too large").unwrap(),
+        };
+        let client = QxHttpClient::new(transport, HttpClientPolicy { max_response_bytes: 4 }).unwrap();
+        let result = block_on(client.send(HttpRequest::new(crate::framework::HttpMethod::Get, "/health")));
+        assert!(result.unwrap_err().to_string().contains("limit is 4 bytes"));
+    }
+
+    #[test]
+    fn zero_response_limit_is_rejected_at_client_construction() {
+        let transport = ImmediateTransport {
+            calls: Arc::new(AtomicUsize::new(0)),
+            response: HttpResponse::new(200, "ok").unwrap(),
+        };
+        assert!(QxHttpClient::new(transport, HttpClientPolicy { max_response_bytes: 0 }).is_err());
+    }
+}
