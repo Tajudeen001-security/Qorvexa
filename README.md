@@ -8,6 +8,15 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 > **Status: Experimental prototype.** The repository contains a lexer, parser, semantic and type checkers, a tree-walking interpreter, an intermediate representation (IR) lowerer, and an experimental bytecode virtual machine for a growing subset of Qorvexa. This is not a production-ready compiler, and most roadmap domains are not implemented. CI is configured to build and test the prototype; successful CI results must be checked before calling a revision verified.
 
 
+
+## Native JSON and typed API responses
+
+Qorvexa now parses and serializes JSON directly into its native runtime \`Value\` types. JSON objects become \`Struct\` values, arrays become \`List\` values, and primitive JSON values map to their matching Qorvexa types. The parser rejects duplicate object keys, malformed escapes, invalid number syntax, trailing data, and excessively deep input.
+
+Typed response contracts use \`JsonObjectSchema\` and explicit field declarations. Required fields, primitive/object/array types, and unknown-field policy are checked with a path-aware error such as \`$.account_id\`.
+
+The HTTP client exposes \`decode_json\` and \`decode_typed_json\`. These reject non-2xx responses before treating a body as application data. They do not infer a schema from untrusted server responses: applications declare the expected fields and types.
+
 ## First-party asynchronous networking
 
 The Qorvexa runtime exposes a transport-neutral asynchronous HTTP client in \`src/network.rs\`. Qorvexa owns request validation, response validation, and response-size policy; a platform host implements \`HttpTransport\` to provide the actual HTTP engine.
