@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "runtime": "qorvexa-web",
-  "component": "Qorvexa Playground",
+  "component": "QorvexaPlayground",
   "states": [],
   "root": {
     "kind": "surface",
@@ -53,7 +53,7 @@
         "role": "layout-container",
         "accessibility": {
           "role": "group",
-          "label": "Open the compiler playground",
+          "label": null,
           "focusable": false
         },
         "value": null,
@@ -99,7 +99,7 @@
         "role": "layout-container",
         "accessibility": {
           "role": "group",
-          "label": "What is supported",
+          "label": null,
           "focusable": false
         },
         "value": null,
@@ -145,7 +145,7 @@
         "role": "layout-container",
         "accessibility": {
           "role": "group",
-          "label": "What is still in progress",
+          "label": null,
           "focusable": false
         },
         "value": null,
