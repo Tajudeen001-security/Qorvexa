@@ -24,3 +24,22 @@ The component uses the currently implemented Qorvexa UI DSL: typed state, nested
 This is a real Qorvexa source component and application declaration, but the current public Academy pages are still served by the existing HTML/CSS/JavaScript shell. The current UI compiler emits initial markup and the platform-neutral runtime can dispatch typed events, but a browser hydration/event adapter and full page composition system are not yet connected to the public site. The route declaration is a framework contract, not a deployed HTTP server.
 
 Do not describe the whole public website as fully Qorvexa-native until those integration milestones are implemented and tested. The Qorvexa source is the language-owned starting point; the next milestone is a reproducible build step that compiles .qvx components and a browser adapter that connects Qorvexa state/events to rendered components without making HTML or JavaScript the source language.
+
+## Browser runtime v1
+
+The first-party browser adapter lives in `website/runtime/qorvexa-web.js` with presentation defaults in `website/runtime/qorvexa-web.css`.
+
+The compiler's `ui-manifest` command exports the platform-neutral UI document as typed JSON. The Academy's committed `academy_home.manifest.json` is checked against fresh compiler output in CI. The public homepage loads that manifest from the same origin and mounts it into `#qvx-academy-demo`.
+
+The runtime currently supports surface/layout nodes, text, buttons, images, text inputs, checkboxes, typed state, and the closed event operations emitted by the compiler. It uses DOM APIs and text nodes only; it does not evaluate source strings or inject HTML. Browser-side routing, server calls, hydration of arbitrary pages, and native mobile targets remain future milestones.
+
+To try the browser adapter in another page, add a mount element and a JSON manifest script:
+
+```html
+<div id="my-qorvexa-component"></div>
+<script type="application/json"
+        data-qvx-manifest
+        data-qvx-target="#my-qorvexa-component"
+        data-qvx-src="/qorvexa/my-component.manifest.json"></script>
+<script src="/runtime/qorvexa-web.js" defer></script>
+```
