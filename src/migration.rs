@@ -7,34 +7,27 @@ use std::collections::HashSet;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QxMigrationOperation {
     CreateModel { schema: QxSchemaPlan },
-    DropModel { model_name: String },
+    DropModel { schema: QxSchemaPlan },
     AddColumn { model_name: String, column: QxColumnPlan },
-    DropColumn { model_name: String, column_name: String },
+    DropColumn { model_name: String, column: QxColumnPlan },
     CreateIndex { model_name: String, index: QxIndexDefinition },
-    DropIndex { model_name: String, index_name: String },
+    DropIndex { model_name: String, index: QxIndexDefinition },
 }
 
 impl QxMigrationOperation {
     pub fn inverse(&self) -> Self {
         match self {
-            Self::CreateModel { schema } => Self::DropModel { model_name: schema.model_name.clone() },
-            Self::DropModel { model_name } => Self::CreateModel {
-                schema: QxSchemaPlan { model_name: model_name.clone(), columns: Vec::new(), indexes: Vec::new() }
-            },
-            Self::AddColumn { model_name, column } => Self::DropColumn {
-                model_name: model_name.clone(), column_name: column.name.clone()
-            },
-            Self::DropColumn { model_name, column_name } => Self::AddColumn {
-                model_name: model_name.clone(),
-                column: QxColumnPlan { name: column_name.clone(), kind: crate::json::JsonType::Null,
-                    nullable: true, has_default: false, primary_key: false }
+            Self::CreateModel { schema } => Self::DropModel { schema: schema.clone() },
+            Self::DropModel { schema } => Self::CreateModel { schema: schema.clone() },
+            Self::AddColumn { model_name, column } => Self::DropColumn { model_name: model_name.clone(), column: column.clone() },
+            Self::DropColumn { model_name, column } => Self::AddColumn {
+                model_name: model_name.clone(), column: column.clone()
             },
             Self::CreateIndex { model_name, index } => Self::DropIndex {
                 model_name: model_name.clone(), index_name: index.name.clone()
             },
-            Self::DropIndex { model_name, index_name } => Self::CreateIndex {
-                model_name: model_name.clone(),
-                index: QxIndexDefinition { name: index_name.clone(), fields: Vec::new(), unique: false }
+            Self::DropIndex { model_name, index } => Self::CreateIndex {
+                model_name: model_name.clone(), index: index.clone()
             },
         }
     }
@@ -170,7 +163,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_or_zero_version_migrations() {
-        assert!(QxMigration::new(0, "bad", vec![QxMigrationOperation::DropModel { model_name: "X".into() }]).is_err());
+        assert!(QxMigration::new(0, "bad", vec![QxMigrationOperation::DropModel { schema: QxSchemaPlan { model_name: "X".into(), columns: vec![], indexes: vec![] } }]).is_err());
         assert!(QxMigration::new(1, "empty", vec![]).is_err());
     }
 }
