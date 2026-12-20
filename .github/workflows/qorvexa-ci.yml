@@ -42,7 +42,9 @@ jobs:
           python3 -c 'import json; generated=json.load(open("/tmp/qorvexa-academy.manifest.json")); committed=json.load(open("website/qorvexa/academy_home.manifest.json")); assert generated == committed, "committed Academy manifest is stale"; print("Qorvexa browser manifest matches compiler output")'
           node --check website/runtime/qorvexa-web.js
           node --check website/runtime/qorvexa-navigation.js
+          node --check website/runtime/qorvexa-pages.js
           node website/runtime/qorvexa-navigation.test.cjs
+          node website/runtime/qorvexa-pages.test.cjs
           cargo run -- app-check website/qorvexa/academy_app.qvx
 
       - name: Smoke-test machine-readable security reports
