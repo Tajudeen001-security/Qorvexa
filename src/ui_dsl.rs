@@ -50,6 +50,7 @@ pub struct UiEventHandler {
 pub enum UiElement {
     Button { label: String, handlers: Vec<UiEventHandler> },
     Text(UiLiteralOrBinding),
+    Image { source: String, alt: String },
     Container { layout: UiLayoutKind, children: Vec<UiElement> },
 }
 
@@ -106,6 +107,8 @@ impl Parser {
                 elements.push(self.button()?);
             } else if self.matches(&TokenKind::Text) {
                 elements.push(self.text_element()?);
+            } else if self.matches(&TokenKind::Image) {
+                elements.push(self.image_element()?);
             } else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
                 elements.push(self.container()?);
             } else {
@@ -155,6 +158,10 @@ impl Parser {
                 }
             }
             UiElement::Text(UiLiteralOrBinding::Literal(_)) => {}
+            UiElement::Image { source, alt } => {
+                if source.trim().is_empty() { return Err(self.error("image source cannot be empty")); }
+                if alt.trim().is_empty() { return Err(self.error("image requires non-empty alternative text")); }
+            }
         }
         Ok(())
     }
@@ -174,6 +181,7 @@ impl Parser {
         while !self.check(&TokenKind::RightBrace) && !self.check(&TokenKind::Eof) {
             if self.matches(&TokenKind::Button) { children.push(self.button()?); }
             else if self.matches(&TokenKind::Text) { children.push(self.text_element()?); }
+            else if self.matches(&TokenKind::Image) { children.push(self.image_element()?); }
             else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
                 children.push(self.container()?);
             } else { return Err(self.error("expected button, text, or nested layout component")); }
@@ -236,6 +244,21 @@ impl Parser {
         };
         self.consume(&TokenKind::RightParen, "expected ')' after text value")?;
         Ok(UiElement::Text(value))
+    }
+
+    fn image_element(&mut self) -> Result<UiElement, UiDslError> {
+        self.consume(&TokenKind::LeftParen, "expected '(' after image")?;
+        let UiLiteral::String(source) = self.literal()? else {
+            return Err(self.error("image source must be a string literal"));
+        };
+        self.consume(&TokenKind::Comma, "expected ',' between image source and alternative text")?;
+        let UiLiteral::String(alt) = self.literal()? else {
+            return Err(self.error("image alternative text must be a string literal"));
+        };
+        self.consume(&TokenKind::RightParen, "expected ')' after image arguments")?;
+        if source.trim().is_empty() { return Err(self.error("image source cannot be empty")); }
+        if alt.trim().is_empty() { return Err(self.error("image requires non-empty alternative text")); }
+        Ok(UiElement::Image { source, alt })
     }
 
     fn action(&mut self) -> Result<UiAction, UiDslError> {
@@ -386,6 +409,14 @@ mod tests {
         let UiElement::Container { layout: UiLayoutKind::Row, children: row } = &children[1] else { panic!("expected row") };
         assert_eq!(row.len(), 3);
         assert!(parse_component_source("component Bad { column { text(missing) } }").unwrap_err().message.contains("unknown state"));
+    }
+
+    #[test]
+    fn parses_images_with_required_accessible_alternative_text() {
+        let component = parse_component_source(r#"component Gallery { image("https://example.test/a.png", "Mountain at sunrise") }"#).unwrap();
+        assert_eq!(component.elements[0], UiElement::Image { source: "https://example.test/a.png".into(), alt: "Mountain at sunrise".into() });
+        assert!(parse_component_source(r#"component Bad { image("photo.png", "") }"#).unwrap_err().message.contains("alternative text"));
+        assert!(parse_component_source(r#"component Bad { image("", "Photo") }"#).unwrap_err().message.contains("source"));
     }
 
     #[test]
