@@ -62,6 +62,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
     eprintln!("  {program} ui-manifest <source.qvx> Export a typed JSON manifest for the Qorvexa Web Runtime");
+    eprintln!("  {program} page-manifest <page.qvx> Compile a Qorvexa page component into a browser manifest");
     eprintln!("  {program} ui-event <source.qvx> <element-index> <click|input|change|submit> Dispatch an event through the Qorvexa UI runtime");
     eprintln!("  {program} ui-html <source.qvx>  Compile a component and render initial HTML");
     eprintln!("  {program} ui-css <source.qvx>   Emit responsive light-theme component CSS");
@@ -340,13 +341,13 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    if command == "ui-check" || command == "ui-tree" || command == "ui-html" || command == "ui-css" || command == "ui-css-dark" || command == "ui-manifest" {
+    if command == "ui-check" || command == "ui-tree" || command == "ui-html" || command == "ui-css" || command == "ui-css-dark" || command == "ui-manifest" || command == "page-manifest" {
         let component = ui_compile::compile_component_source(&source)
             .map_err(|error| format!("{path}: component compilation error: {error}"))?;
-        if command == "ui-tree" || command == "ui-manifest" {
+        if command == "ui-tree" || command == "ui-manifest" || command == "page-manifest" {
             let document = qx_ui::lower_component(&ui_dsl::parse_component_source(&source)
                 .map_err(|error| format!("{path}:{}:{}: {}", error.line, error.column, error.message))?);
-            if command == "ui-manifest" {
+            if command == "ui-manifest" || command == "page-manifest" {
                 let manifest = qx_ui::document_to_json(&document)
                     .map_err(|error| format!("{path}: manifest export error: {error}"))?;
                 println!("{manifest}");
