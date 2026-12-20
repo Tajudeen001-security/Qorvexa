@@ -13,3 +13,11 @@
 .qvx-checkbox{width:1.15rem;height:1.15rem;accent-color:var(--qvx-color-brand,#9b8cff)}
 .qorvexa-component img{display:block;max-width:100%;height:auto;object-fit:cover}
 @media(prefers-reduced-motion:no-preference){.qvx-button{transition:filter .15s ease,transform .15s ease}.qvx-button:hover{filter:brightness(1.08)}.qvx-button:active{transform:translateY(1px)}}
+
+/* Academy live component host */
+.qvx-academy-demo{margin:1.5rem 0 2rem;padding:clamp(1rem,3vw,2rem);border:1px solid #2a3850;border-radius:12px;background:linear-gradient(145deg,#101a2a,#0b111d)}
+.qvx-academy-demo .qorvexa-component{max-width:100%;padding:0;background:transparent;color:#e7edf8}
+.qvx-academy-demo .qvx-layout-column{gap:.7rem}
+.qvx-academy-demo .qvx-layout-column>.qvx-text:nth-child(odd){font-weight:650;color:#f2f5fb}
+.qvx-academy-demo .qvx-layout-row{margin-top:.5rem}
+.qvx-academy-demo .qvx-text{color:#aebbd0}
