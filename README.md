@@ -490,3 +490,11 @@ The Vercel HTTP gateway now uses a shared Upstash Redis sliding-window limiter (
 
 **Public execution remains disabled.** The gateway also requires `QORVEXA_FIREWALL_READY=true`, `QORVEXA_SANDBOX_IMAGE`, and a narrowly scoped read-only `GITHUB_TOKEN`; `QORVEXA_PLAYGROUND_ENABLED` must remain unset/false until all of those are verified. The Vercel Firewall connection currently denies configuration access, and the custom VCR runner image has not yet been built. Do not set the readiness flags to bypass these gates. See [Hosted Playground Setup](docs/PLAYGROUND_DEPLOYMENT.md) for the exact remaining steps.
 
+
+## Typed application data models
+
+`src/data_model.rs` adds storage-neutral model definitions on top of Qorvexa's native runtime values and JSON type contracts. A model declares named fields, primitive/object/array types, required or optional status, default values, string length bounds, numeric bounds, and whether unknown fields are accepted. Definitions reject duplicate fields, invalid ranges, and defaults with incompatible types.
+
+`QxModelDefinition::materialize` validates an incoming object, applies defaults, and returns a named native `Struct` value. `QxModelRegistry` registers models, rejects duplicate names, and resolves materialization by model name. The HTTP client also exposes `decode_model_json` to decode a successful response directly into a declared model.
+
+This is a model/validation layer, not yet a database engine or migration system. SQL schema generation, relations, indexes, transactions, persistence adapters, nested model validation, and a source-language model declaration syntax remain future work.
