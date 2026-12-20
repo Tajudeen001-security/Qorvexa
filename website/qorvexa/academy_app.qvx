@@ -1,0 +1,13 @@
+// Qorvexa Academy application contract.
+// The framework route declaration is validated by the Qorvexa CLI.
+
+application QorvexaAcademy {
+    use qx.server
+    use qx.api
+    use qx.data
+    use qx.identity
+
+    route GET "/" => academy_home
+    route GET "/learn" => academy_lessons
+    route GET "/playground" => academy_playground
+}
