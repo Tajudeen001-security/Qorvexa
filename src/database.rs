@@ -79,7 +79,7 @@ pub fn migration_operation_sql(operation: &crate::migration::QxMigrationOperatio
     let q = |name: &str| QxPostgresDialect::quote_identifier(name);
     let column_sql = |column: &crate::persistence::QxColumnPlan| -> Result<String,QxDbError> {
         let name=q(&column.name)?;
-        let kind=match column.kind {
+        let kind=match &column.kind {
             JsonType::String=> "TEXT", JsonType::Integer=> "BIGINT", JsonType::Number=> "DOUBLE PRECISION",
             JsonType::Boolean=> "BOOLEAN", JsonType::Object|JsonType::Array=> "JSONB", JsonType::Null=> "TEXT",
         };
