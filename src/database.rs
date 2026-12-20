@@ -611,3 +611,84 @@ mod tests{
   assert!(error.to_string().contains("query failed"));assert!(error.to_string().contains("rollback also failed"));
  }
 }
+
+
+#[cfg(test)]
+mod async_database_contract_tests {
+    use super::*;
+    use std::future::Future;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct NoopWake;
+    impl Wake for NoopWake { fn wake(self: Arc<Self>) {} }
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let waker=Waker::from(Arc::new(NoopWake));
+        let mut context=Context::from_waker(&waker);
+        let mut future=Box::pin(future);
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(value)=>value,
+            Poll::Pending=>panic!("test future unexpectedly required an executor"),
+        }
+    }
+
+    struct AsyncMock {
+        calls: Arc<AtomicUsize>,
+        cancel_during_execute: bool,
+        cancellation_seen_by_rollback: Arc<AtomicUsize>,
+    }
+    impl QxAsyncDatabaseDriver for AsyncMock {
+        fn execute_async<'a>(&'a mut self, _statement:&'a QxSqlStatement, token:&'a QxCancellationToken)
+            -> crate::network::QxFuture<'a,Result<QxDbResult,QxDbError>> {
+            self.calls.fetch_add(1,Ordering::SeqCst);
+            if self.cancel_during_execute { token.cancel(); }
+            Box::pin(async { Ok(QxDbResult{rows:vec![],rows_affected:1}) })
+        }
+        fn begin_async<'a>(&'a mut self,_:&'a QxCancellationToken)->crate::network::QxFuture<'a,Result<(),QxDbError>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn commit_async<'a>(&'a mut self,_:&'a QxCancellationToken)->crate::network::QxFuture<'a,Result<(),QxDbError>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn rollback_async<'a>(&'a mut self,token:&'a QxCancellationToken)->crate::network::QxFuture<'a,Result<(),QxDbError>> {
+            if token.is_cancelled(){self.cancellation_seen_by_rollback.fetch_add(1,Ordering::SeqCst);}
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[test]
+    fn cancelled_operation_is_rejected_before_driver_is_called() {
+        let calls=Arc::new(AtomicUsize::new(0));
+        let cleanup=Arc::new(AtomicUsize::new(0));
+        let token=QxCancellationToken::new();
+        token.cancel();
+        let driver=AsyncMock{calls:calls.clone(),cancel_during_execute:false,cancellation_seen_by_rollback:cleanup};
+        let mut db=QxAsyncDatabase::with_cancellation(driver,token);
+        let statement=QxSqlStatement::new("SELECT 1",vec![]).unwrap();
+        assert!(block_on(db.execute(&statement)).unwrap_err().to_string().contains("cancelled"));
+        assert_eq!(calls.load(Ordering::SeqCst),0);
+    }
+
+    #[test]
+    fn cancellation_during_driver_operation_is_reported_after_await() {
+        let calls=Arc::new(AtomicUsize::new(0));
+        let cleanup=Arc::new(AtomicUsize::new(0));
+        let driver=AsyncMock{calls:calls.clone(),cancel_during_execute:true,cancellation_seen_by_rollback:cleanup.clone()};
+        let mut db=QxAsyncDatabase::new(driver);
+        let statement=QxSqlStatement::new("SELECT 1",vec![]).unwrap();
+        assert!(block_on(db.execute(&statement)).unwrap_err().to_string().contains("cancelled"));
+        assert_eq!(calls.load(Ordering::SeqCst),1);
+        assert!(block_on(db.rollback()).is_ok());
+        assert_eq!(cleanup.load(Ordering::SeqCst),1);
+    }
+
+    #[test]
+    fn cancellation_token_is_shared_and_monotonic() {
+        let token=QxCancellationToken::new();
+        let clone=token.clone();
+        assert!(!clone.is_cancelled());
+        token.cancel();
+        assert!(clone.is_cancelled());
+        assert!(clone.check().is_err());
+    }
+}
