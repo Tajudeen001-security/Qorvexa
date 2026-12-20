@@ -991,3 +991,40 @@ mod async_transaction_tests {
         assert_eq!(*events.lock().unwrap(),vec!["begin","rollback"]);
     }
 }
+
+
+#[cfg(test)]
+mod async_postgres_contract_tests {
+    use super::*;
+
+    #[test]
+    fn async_postgres_detects_select_and_returning_statements() {
+        assert!(QxAsyncPostgresDriver::statement_returns_rows("SELECT 1"));
+        assert!(QxAsyncPostgresDriver::statement_returns_rows(
+            "INSERT INTO accounts (name) VALUES ($1) RETURNING id"
+        ));
+        assert!(!QxAsyncPostgresDriver::statement_returns_rows(
+            "UPDATE accounts SET active = $1"
+        ));
+    }
+
+    #[test]
+    fn async_postgres_rejects_non_finite_decimal_parameters() {
+        let statement = QxSqlStatement {
+            sql: "SELECT $1".into(),
+            parameters: vec![QxDbValue::Decimal(f64::NAN)],
+        };
+        assert!(QxAsyncPostgresDriver::bound_parameters(&statement)
+            .unwrap_err().to_string().contains("non-finite"));
+    }
+
+    #[test]
+    fn async_postgres_rejects_malformed_json_parameters() {
+        let statement = QxSqlStatement {
+            sql: "SELECT $1".into(),
+            parameters: vec![QxDbValue::Json("{not-json}".into())],
+        };
+        assert!(QxAsyncPostgresDriver::bound_parameters(&statement)
+            .unwrap_err().to_string().contains("invalid JSON"));
+    }
+}
