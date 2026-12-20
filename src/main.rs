@@ -19,6 +19,7 @@ mod network;
 mod json;
 mod data_model;
 mod persistence;
+mod migration;
 mod config;
 mod vm;
 mod playground;
