@@ -481,6 +481,34 @@ mod tests {
     }
 
     #[test]
+    fn parses_declarative_text_input_validation_rules() {
+        let component = parse_component_source(r#"
+            component Signup {
+                state email: string = ""
+                text_input("Email", "name@example.com", email) {
+                    required;
+                    email;
+                    min_length(5);
+                    max_length(100);
+                }
+            }
+        "#).unwrap();
+        let UiElement::TextInput { rules, .. } = &component.elements[0] else { panic!("expected text input"); };
+        assert!(rules.required);
+        assert!(rules.email);
+        assert_eq!(rules.min_length, Some(5));
+        assert_eq!(rules.max_length, Some(100));
+    }
+
+    #[test]
+    fn rejects_invalid_declarative_validation_ranges_and_unknown_rules() {
+        let range = r#"component A { state name: string = "" text_input("Name", "", name) { min_length(8); max_length(2); } }"#;
+        assert!(parse_component_source(range).unwrap_err().message.contains("minimum length"));
+        let unknown = r#"component A { state name: string = "" text_input("Name", "", name) { unique; } }"#;
+        assert!(parse_component_source(unknown).unwrap_err().message.contains("unknown text input validation rule"));
+    }
+
+    #[test]
     fn parses_and_type_checks_bound_text_inputs_and_checkboxes() {
         let component = parse_component_source(r#"component Signup {
             state email: string = ""
