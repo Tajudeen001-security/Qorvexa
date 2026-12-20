@@ -118,7 +118,7 @@ const MIGRATION_HISTORY_TABLE: &str = "qorvexa_migrations";
 impl<D: QxDatabaseDriver> QxDatabase<D> {
     pub fn ensure_migration_history(&mut self) -> Result<(),QxDbError> {
         self.execute(&QxSqlStatement::new(
-            "CREATE TABLE IF NOT EXISTS \"qorvexa_migrations\" (\"version\" BIGINT PRIMARY KEY, \"name\" TEXT NOT NULL, \"applied_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            "CREATE TABLE IF NOT EXISTS \"qorvexa_migrations\" (\"version\" BIGINT PRIMARY KEY, \"name\" TEXT NOT NULL, \"applied_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             vec![],
         )?)?;
         Ok(())
@@ -143,6 +143,7 @@ impl<D: QxDatabaseDriver> QxDatabase<D> {
 
     pub fn apply_migration(&mut self,migration:&crate::migration::QxMigration)->Result<(),QxDbError>{
         let version=i64::try_from(migration.version).map_err(|_|QxDbError("migration version exceeds PostgreSQL BIGINT".into()))?;
+        self.ensure_migration_history()?;
         self.transaction(|database|{
             for operation in &migration.up {
                 for sql in migration_operation_sql(operation)? {
@@ -159,6 +160,7 @@ impl<D: QxDatabaseDriver> QxDatabase<D> {
 
     pub fn rollback_migration(&mut self,migration:&crate::migration::QxMigration)->Result<(),QxDbError>{
         let version=i64::try_from(migration.version).map_err(|_|QxDbError("migration version exceeds PostgreSQL BIGINT".into()))?;
+        self.ensure_migration_history()?;
         self.transaction(|database|{
             for operation in &migration.down {
                 for sql in migration_operation_sql(operation)? {
@@ -229,9 +231,10 @@ mod migration_execution_tests {
         db.apply_migration(&migration()).unwrap();
         let driver=db.into_driver();
         assert_eq!(driver.events,vec!["begin","commit"]);
-        assert_eq!(driver.statements.len(),3);
-        assert!(driver.statements[2].sql.contains("INSERT INTO \"qorvexa_migrations\""));
-        assert_eq!(driver.statements[2].parameters,vec![QxDbValue::Integer(7),QxDbValue::Text("create_accounts".into())]);
+        assert_eq!(driver.statements.len(),4);
+        assert!(driver.statements[0].sql.contains("CREATE TABLE IF NOT EXISTS"));
+        assert!(driver.statements[3].sql.contains("INSERT INTO \"qorvexa_migrations\""));
+        assert_eq!(driver.statements[3].parameters,vec![QxDbValue::Integer(7),QxDbValue::Text("create_accounts".into())]);
     }
     #[test] fn failed_migration_rolls_back_without_history_insert(){
         let mut driver=RecordingDriver::default();driver.fail=true;
