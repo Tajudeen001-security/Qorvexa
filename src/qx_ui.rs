@@ -3,7 +3,9 @@
 //! This is the language-owned UI model. Platform backends consume this tree
 //! directly; HTML/CSS are optional adapters, never the source of truth.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+use crate::form_validation::{validate_form, FieldRules, FormErrors, FormValues};
 use std::fmt;
 
 use crate::ui_dsl::{Component, UiElement, UiLayoutKind, UiLiteral, UiLiteralOrBinding};
@@ -89,6 +91,7 @@ impl std::error::Error for QxUiError {}
 pub struct QxUiRuntime {
     document: QxUiDocument,
     state: HashMap<String, QxValue>,
+    form_errors: FormErrors,
 }
 
 impl QxUiRuntime {
@@ -100,7 +103,7 @@ impl QxUiRuntime {
             }
         }
         validate_widget(&document.root, &state)?;
-        Ok(Self { document, state })
+        Ok(Self { document, state, form_errors: FormErrors::new() })
     }
 
     pub fn component_name(&self) -> &str { &self.document.component_name }
@@ -161,6 +164,9 @@ impl QxUiRuntime {
             applied += 1;
         }
         self.state = candidate;
+        for binding in widget.event_bindings.iter().filter(|binding| binding.event == event) {
+            self.form_errors.remove(&binding.state_name);
+        }
         Ok(applied)
     }
 
@@ -175,6 +181,33 @@ impl QxUiRuntime {
         resolve_widget(&mut document.root, &self.state)?;
         Ok(document)
     }
+
+    /// Validate the current string states as a form submission.
+    /// Invalid submissions are rejected and their field errors remain available
+    /// to every platform adapter through form_errors().
+    pub fn validate_submission(&mut self, rules: &BTreeMap<String, FieldRules>) -> Result<bool, QxUiError> {
+        for name in rules.keys() {
+            match self.state.get(name) {
+                Some(QxValue::String(_)) => {}
+                Some(_) => return Err(QxUiError(format!("form field '{name}' must bind to string state"))),
+                None => return Err(QxUiError(format!("form validation references unknown state '{name}'"))),
+            }
+        }
+        let values: FormValues = rules.keys().filter_map(|name| {
+            self.state.get(name).and_then(|value| match value {
+                QxValue::String(text) => Some((name.clone(), text.clone())),
+                _ => None,
+            })
+        }).collect();
+        self.form_errors = validate_form(rules, &values);
+        Ok(self.form_errors.is_empty())
+    }
+
+    /// Field errors from the most recent validation attempt.
+    pub fn form_errors(&self) -> &FormErrors { &self.form_errors }
+
+    /// Clear validation feedback after a form is reset.
+    pub fn clear_form_errors(&mut self) { self.form_errors.clear(); }
 
     pub fn state_snapshot(&self) -> HashMap<String, QxValue> { self.state.clone() }
 }
@@ -355,6 +388,39 @@ mod tests {
         assert_eq!(resolved.root.children[1].value, Some(QxValue::Integer(1)));
         assert_eq!(resolved.states[0].initial, QxValue::Integer(1));
         assert_eq!(runtime.dispatch(0, QxEventKind::Input).unwrap(), 0);
+    }
+
+
+    #[test]
+    fn form_submission_rejects_invalid_values_and_exposes_field_errors() {
+        let source = r#"
+            component Signup {
+                state email: string = "bad"
+                state name: string = ""
+                text_input("Email", "name@example.com", email)
+                text_input("Name", "Your name", name)
+            }
+        "#;
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        let rules = BTreeMap::from([
+            ("email".into(), FieldRules { required: true, email: true, ..FieldRules::default() }),
+            ("name".into(), FieldRules { required: true, min_length: Some(2), ..FieldRules::default() }),
+        ]);
+        assert!(!runtime.validate_submission(&rules).unwrap());
+        assert_eq!(runtime.form_errors()["email"][0].code, "email");
+        assert_eq!(runtime.form_errors()["name"][0].code, "required");
+        assert!(runtime.validate_submission(&BTreeMap::new()).unwrap());
+        assert!(runtime.form_errors().is_empty());
+    }
+
+    #[test]
+    fn form_validation_rejects_unknown_or_non_string_state_bindings() {
+        let source = "component A { state enabled: boolean = true }";
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        let wrong_type = BTreeMap::from([("enabled".into(), FieldRules::default())]);
+        assert!(runtime.validate_submission(&wrong_type).unwrap_err().0.contains("string state"));
+        let unknown = BTreeMap::from([("missing".into(), FieldRules::default())]);
+        assert!(runtime.validate_submission(&unknown).unwrap_err().0.contains("unknown state"));
     }
 
     #[test]
