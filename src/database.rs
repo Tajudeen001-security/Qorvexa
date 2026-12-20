@@ -274,6 +274,30 @@ impl<D: QxAsyncDatabaseDriver> QxAsyncDatabase<D> {
     pub async fn rollback(&mut self) -> Result<(), QxDbError> {
         self.driver.rollback_async(&self.cancellation).await
     }
+    /// Run an async transaction. Any operation error (including cancellation)
+    /// triggers rollback; commit errors also attempt rollback before returning.
+    pub async fn transaction_async<T, F>(&mut self, operation: F) -> Result<T, QxDbError>
+    where
+        F: for<'a> FnOnce(&'a mut Self) -> crate::network::QxFuture<'a, Result<T, QxDbError>>,
+    {
+        self.begin().await?;
+        match operation(self).await {
+            Ok(value) => match self.commit().await {
+                Ok(()) => Ok(value),
+                Err(error) => {
+                    let rollback = self.rollback().await;
+                    match rollback {
+                        Ok(()) => Err(error),
+                        Err(cleanup) => Err(QxDbError(format!("{error}; rollback also failed: {cleanup}"))),
+                    }
+                }
+            },
+            Err(error) => match self.rollback().await {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(QxDbError(format!("{error}; rollback also failed: {cleanup}"))),
+            },
+        }
+    }
     pub fn into_driver(self) -> D { self.driver }
 }
 
