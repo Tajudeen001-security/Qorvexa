@@ -55,3 +55,14 @@ The runtime supports:
 - `qorvexa:navigate` and `qorvexa:not-found` DOM events so a page renderer can respond without coupling the language to a particular UI framework.
 
 The public Academy homepage loads its route manifest and exposes the active page identifier on `document.documentElement.dataset.qorvexaPage`. This milestone provides route resolution and navigation events; it does not yet compile page handlers into HTML, provide server-side route hosting, or automatically render the `academy_lessons` and `academy_playground` page identifiers. Direct static-page hosting and the existing site shell remain in place until page composition and server integration are completed.
+
+## Browser page composition v1
+
+Qorvexa now has a first-party page composition adapter in `website/runtime/qorvexa-pages.js`. The Academy declares page routes in `academy_app.qvx`, mirrors those route targets in `academy.routes.json`, and supplies typed page manifests for the lessons and playground pages.
+
+- `/learn` and `/playground` are static-hosted route shells that load the Qorvexa UI runtime, navigation runtime and page adapter.
+- The page adapter maps route page identifiers to same-origin manifest URLs, fetches the selected page manifest, and mounts it through `QorvexaWeb`.
+- Stale asynchronous page responses are ignored; load failures are shown as text in an accessible alert.
+- The homepage links into the Qorvexa routes using the History API. Static route folders provide refresh/deep-link entry points.
+
+This is an initial composition layer: page manifests are currently committed JSON snapshots, not yet generated from page-level `.qvx` component declarations. The next compiler milestone is a page-manifest command and source-to-manifest parity validation. The playground route currently explains and links to the existing isolated compiler panel; it is not yet a separate full editor implementation.
