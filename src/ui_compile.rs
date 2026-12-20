@@ -134,7 +134,7 @@ fn render_legacy_container(
                 UiNode::Element(HtmlElement::new(UiTag::Span).text(text))
             }
             UiElement::Image { source, alt } => UiNode::Element(HtmlElement::new(UiTag::Image).attr("src", source.clone()).attr("alt", alt.clone())),
-            UiElement::TextInput { label, placeholder, state } => {
+            UiElement::TextInput { label, placeholder, state, .. } => {
                 let id = state_ids.get(state).ok_or_else(|| UiCompileError::Runtime(format!("unknown state '{state}'")))?;
                 let value = value_to_string(store.get(*id).map_err(|error| UiCompileError::Runtime(error.to_string()))?);
                 UiNode::Element(HtmlElement::new(UiTag::Input).attr("type", "text").attr("aria-label", label.clone()).attr("placeholder", placeholder.clone()).attr("value", value))
