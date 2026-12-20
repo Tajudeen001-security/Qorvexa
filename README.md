@@ -16,6 +16,12 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 
 Migration planning does not execute SQL, connect to a database, or record applied versions. A database adapter must execute each operation transactionally where supported, persist migration history, and verify destructive-operation safety. The planner is not a substitute for backups or production migration review.
 
+## Qorvexa database API foundation
+
+`src/database.rs` introduces Qorvexa-owned database contracts: typed bound values, parameterized SQL statements, result rows, a host-driver interface, transaction orchestration, and a PostgreSQL SQL dialect for positional placeholders and validated identifiers. The PostgreSQL insert builder binds all values separately from SQL text. Transaction handling commits successful work, rolls back failed work, attempts rollback after commit failure, and reports rollback failures.
+
+This is the language/framework database API and SQL dialect foundation, not a bundled PostgreSQL wire-protocol driver or connection pool. A concrete host driver must still implement authentication, TLS, connection lifecycle/pooling, query encoding/decoding, cancellation and server error mapping. No database credentials or live database connections are embedded in Qorvexa.
+
 ## Storage-neutral persistence planning
 
 `src/persistence.rs` adds persistence metadata without binding Qorvexa models to a specific database. A model can declare a required string or integer primary key and named single- or multi-field indexes, including unique indexes. Validation rejects unknown fields, duplicate index names/fields, and invalid primary-key types. The deterministic schema plan exposes column types, nullability, defaults, primary-key markers, and indexes for a future SQL or non-SQL adapter.
