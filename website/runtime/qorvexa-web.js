@@ -204,7 +204,7 @@
     });
   }
 
-  function mountAll(scope) {
+  async function mountAll(scope) {
     const context = scope || document;
     const scripts = context.querySelectorAll('script[type="application/json"][data-qvx-manifest]');
     const mounted = [];
@@ -214,8 +214,20 @@
       const target = context.querySelector(selector);
       if (!target) fail("manifest target not found: " + selector);
       let manifest;
-      try { manifest = JSON.parse(script.textContent); }
-      catch { fail("manifest JSON is invalid"); }
+      const source = script.getAttribute("data-qvx-src");
+      try {
+        if (source) {
+          const url = new URL(source, document.baseURI);
+          if (url.origin !== global.location.origin) fail("manifest source must be same-origin");
+          const response = await fetch(url.href, { credentials: "same-origin" });
+          if (!response.ok) fail("manifest request failed with HTTP " + response.status);
+          manifest = await response.json();
+        } else {
+          manifest = JSON.parse(script.textContent);
+        }
+      } catch (error) {
+        fail(error && error.message ? error.message : "manifest JSON is invalid");
+      }
       mounted.push(mount(target, manifest));
     }
     return mounted;
