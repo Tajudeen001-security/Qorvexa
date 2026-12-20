@@ -72,6 +72,7 @@ pub struct QxStateDefinition {
 pub struct QxUiDocument {
     pub component_name: String,
     pub states: Vec<QxStateDefinition>,
+    pub form_rules: BTreeMap<String, FieldRules>,
     pub root: QxWidget,
 }
 
@@ -203,6 +204,13 @@ impl QxUiRuntime {
         Ok(self.form_errors.is_empty())
     }
 
+    /// Validate using rules declared directly in the Qorvexa component source.
+    /// This is the standard form submission entry point for platform hosts.
+    pub fn submit_form(&mut self) -> Result<bool, QxUiError> {
+        let rules = self.document.form_rules.clone();
+        self.validate_submission(&rules)
+    }
+
     /// Field errors from the most recent validation attempt.
     pub fn form_errors(&self) -> &FormErrors { &self.form_errors }
 
@@ -266,10 +274,25 @@ pub fn lower_component(component: &Component) -> QxUiDocument {
     }).collect();
     QxUiDocument {
         component_name: component.name.clone(), states,
+        form_rules: collect_form_rules(&component.elements),
         root: QxWidget { kind: WidgetKind::Surface, layout: LayoutMode::Column,
             role: "component-root", accessibility: QxAccessibility { role: AccessibilityRole::Application, label: Some(component.name.clone()), focusable: false }, value: None,
             children: lower_elements(&component.elements), event_bindings: Vec::new() },
     }
+}
+
+fn collect_form_rules(elements: &[UiElement]) -> BTreeMap<String, FieldRules> {
+    let mut rules = BTreeMap::new();
+    for element in elements {
+        match element {
+            UiElement::TextInput { state, rules: field_rules, .. } => {
+                if *field_rules != FieldRules::default() { rules.insert(state.clone(), field_rules.clone()); }
+            }
+            UiElement::Container { children, .. } => rules.extend(collect_form_rules(children)),
+            _ => {}
+        }
+    }
+    rules
 }
 
 fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
@@ -293,7 +316,7 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
             QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action", accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true },
                 value: Some(QxValue::String(label.clone())), children: Vec::new(), event_bindings }
         }
-        UiElement::TextInput { label, placeholder, state } => QxWidget {
+        UiElement::TextInput { label, placeholder, state, .. } => QxWidget {
             kind: WidgetKind::TextInput, layout: LayoutMode::Flow, role: "text-input",
             accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(label.clone()), focusable: true },
             value: Some(QxValue::Binding(state.clone())),
@@ -390,6 +413,29 @@ mod tests {
         assert_eq!(runtime.dispatch(0, QxEventKind::Input).unwrap(), 0);
     }
 
+
+    #[test]
+    fn declarative_text_input_rules_flow_into_native_form_submission() {
+        let source = r#"
+            component Signup {
+                state email: string = "not-an-email"
+                text_input("Email", "name@example.com", email) {
+                    required;
+                    email;
+                    min_length(6);
+                    max_length(80);
+                }
+            }
+        "#;
+        let component = parse_component_source(source).unwrap();
+        let document = lower_component(&component);
+        assert_eq!(document.form_rules["email"].required, true);
+        assert_eq!(document.form_rules["email"].email, true);
+        assert_eq!(document.form_rules["email"].min_length, Some(6));
+        let mut runtime = QxUiRuntime::new(document).unwrap();
+        assert!(!runtime.submit_form().unwrap());
+        assert!(runtime.form_errors().contains_key("email"));
+    }
 
     #[test]
     fn form_submission_rejects_invalid_values_and_exposes_field_errors() {
