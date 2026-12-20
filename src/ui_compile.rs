@@ -81,6 +81,9 @@ impl CompiledComponent {
                     };
                     root = root.child(UiNode::Element(HtmlElement::new(UiTag::Span).text(text)));
                 }
+                UiElement::Image { source, alt } => {
+                    root = root.child(UiNode::Element(HtmlElement::new(UiTag::Image).attr("src", source.clone()).attr("alt", alt.clone())));
+                }
                 UiElement::Container { layout, children } => {
                     root = root.child(render_legacy_container(*layout, children, &self.state_ids, &self.store)?);
                 }
@@ -117,6 +120,7 @@ fn render_legacy_container(
                 };
                 UiNode::Element(HtmlElement::new(UiTag::Span).text(text))
             }
+            UiElement::Image { source, alt } => UiNode::Element(HtmlElement::new(UiTag::Image).attr("src", source.clone()).attr("alt", alt.clone())),
             UiElement::Container { layout, children } => render_legacy_container(*layout, children, state_ids, store)?,
         };
         node = node.child(rendered);
@@ -259,6 +263,12 @@ mod tests {
         assert!(light.contains("--qvx-color-surface: #ffffff"));
         assert!(dark.contains("--qvx-color-surface: #171923"));
         assert!(dark.contains("--qvx-color-text: #f7f7fb"));
+    }
+
+    #[test]
+    fn legacy_html_adapter_renders_image_with_alt_text() {
+        let component = compile_component_source(r#"component Gallery { image("/hero.png", "Mountain") }"#).unwrap();
+        assert_eq!(component.render_html().unwrap(), "<div class=\\"qorvexa-component\\" data-qvx-component=\\"Gallery\\"><img src=\\"/hero.png\\" alt=\\"Mountain\\"></div>");
     }
 
     #[test]
