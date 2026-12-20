@@ -17,7 +17,7 @@ pub enum QxValue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WidgetKind { Surface, Button, Text }
+pub enum WidgetKind { Surface, Button, Text, Image }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutMode { Flow, Row, Column, Overlay }
@@ -246,6 +246,11 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
             QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action", accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true },
                 value: Some(QxValue::String(label.clone())), children: Vec::new(), event_bindings }
         }
+        UiElement::Image { source, alt } => QxWidget {
+            kind: WidgetKind::Image, layout: LayoutMode::Flow, role: "image",
+            accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(alt.clone()), focusable: false },
+            value: Some(QxValue::String(source.clone())), children: Vec::new(), event_bindings: Vec::new(),
+        },
         UiElement::Text(value) => {
             let value = match value {
                 UiLiteralOrBinding::Literal(value) => literal(value.clone()),
@@ -430,6 +435,19 @@ mod tests {
         let group = &document.root.children[2];
         assert_eq!(group.accessibility.role, AccessibilityRole::Group);
         assert!(!group.accessibility.focusable);
+    }
+
+    #[test]
+    fn image_elements_lower_to_accessible_platform_neutral_widgets() {
+        let component = parse_component_source(r#"component Gallery { column { image("assets/hero.png", "JagX landscape") } }"#).unwrap();
+        let document = lower_component(&component);
+        let image = &document.root.children[0].children[0];
+        assert_eq!(image.kind, WidgetKind::Image);
+        assert_eq!(image.role, "image");
+        assert_eq!(image.value, Some(QxValue::String("assets/hero.png".into())));
+        assert_eq!(image.accessibility.label.as_deref(), Some("JagX landscape"));
+        assert!(!image.accessibility.focusable);
+        assert!(QxUiRuntime::new(document).is_ok());
     }
 
     #[test]
