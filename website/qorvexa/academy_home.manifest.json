@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 1,
+  "runtime": "qorvexa-web",
+  "component": "AcademyHome",
+  "states": [
+    {
+      "name": "learners",
+      "initial": {
+        "type": "integer",
+        "value": 0
+      }
+    }
+  ],
+  "root": {
+    "kind": "surface",
+    "layout": "column",
+    "role": "component-root",
+    "accessibility": {
+      "role": "application",
+      "label": "AcademyHome",
+      "focusable": false
+    },
+    "value": null,
+    "events": [],
+    "children": [
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": null,
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "QORVEXA ACADEMY",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "QORVEXA ACADEMY"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "One language. Every layer.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "One language. Every layer."
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Learn the language. Explore the framework. Build your first application.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Learn the language. Explore the framework. Build your first application."
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "surface",
+            "layout": "row",
+            "role": "layout-container",
+            "accessibility": {
+              "role": "group",
+              "label": null,
+              "focusable": false
+            },
+            "value": null,
+            "events": [],
+            "children": [
+              {
+                "kind": "button",
+                "layout": "flow",
+                "role": "action",
+                "accessibility": {
+                  "role": "button",
+                  "label": "Start learning",
+                  "focusable": true
+                },
+                "value": {
+                  "type": "string",
+                  "value": "Start learning"
+                },
+                "events": [
+                  {
+                    "event": "activate",
+                    "state": "learners",
+                    "operation": {
+                      "kind": "increment",
+                      "amount": 1
+                    }
+                  }
+                ],
+                "children": []
+              },
+              {
+                "kind": "text",
+                "layout": "flow",
+                "role": "text",
+                "accessibility": {
+                  "role": "text",
+                  "label": "Learning actions:",
+                  "focusable": false
+                },
+                "value": {
+                  "type": "string",
+                  "value": "Learning actions:"
+                },
+                "events": [],
+                "children": []
+              },
+              {
+                "kind": "text",
+                "layout": "flow",
+                "role": "text",
+                "accessibility": {
+                  "role": "text",
+                  "label": null,
+                  "focusable": false
+                },
+                "value": {
+                  "type": "binding",
+                  "name": "learners"
+                },
+                "events": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": null,
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "01 / LANGUAGE FOUNDATIONS",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "01 / LANGUAGE FOUNDATIONS"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Values, variables, types, functions, structures and control flow.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Values, variables, types, functions, structures and control flow."
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "02 / QORVEXA FRAMEWORK",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "02 / QORVEXA FRAMEWORK"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Application services, routes, data contracts and typed configuration.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Application services, routes, data contracts and typed configuration."
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "03 / QORVEXA UI",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "03 / QORVEXA UI"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Components, state, layouts, events and platform-neutral UI trees.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Components, state, layouts, events and platform-neutral UI trees."
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "04 / BUILD AND EXPLORE",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "04 / BUILD AND EXPLORE"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Use the compiler, inspect diagnostics and experiment with Qorvexa programs.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Use the compiler, inspect diagnostics and experiment with Qorvexa programs."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}
