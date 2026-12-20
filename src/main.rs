@@ -15,6 +15,7 @@ mod qx_ui;
 mod ui_library;
 mod form_validation;
 mod framework;
+mod network;
 mod config;
 mod vm;
 mod playground;
