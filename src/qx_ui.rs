@@ -17,7 +17,7 @@ pub enum QxValue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WidgetKind { Surface, Button, Text, Image }
+pub enum WidgetKind { Surface, Button, Text, Image, TextInput, Checkbox }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutMode { Flow, Row, Column, Overlay }
@@ -56,6 +56,7 @@ pub struct QxEventBinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QxStateOperation {
     Set(QxValue),
+    SetFromEvent,
     Increment(i64),
 }
 
@@ -114,6 +115,11 @@ impl QxUiRuntime {
     /// Dispatch an event to a nested widget using child indexes from the root.
     /// The full event is applied atomically, even when the target is deeply nested.
     pub fn dispatch_path(&mut self, path: &[usize], event: QxEventKind) -> Result<usize, QxUiError> {
+        self.dispatch_path_with_value(path, event, None)
+    }
+
+    /// Dispatch a control event with its typed input payload.
+    pub fn dispatch_path_with_value(&mut self, path: &[usize], event: QxEventKind, event_value: Option<QxValue>) -> Result<usize, QxUiError> {
         if path.is_empty() {
             return Err(QxUiError("UI event path cannot be empty".into()));
         }
@@ -135,6 +141,13 @@ impl QxUiRuntime {
                 QxStateOperation::Set(value) => {
                     if !same_value_type(&current, &value) {
                         return Err(QxUiError(format!("event assignment type does not match state '{}'", binding.state_name)));
+                    }
+                    value
+                }
+                QxStateOperation::SetFromEvent => {
+                    let value = event_value.clone().ok_or_else(|| QxUiError("event requires a value payload".into()))?;
+                    if !same_value_type(&current, &value) {
+                        return Err(QxUiError(format!("event value type does not match state '{}'", binding.state_name)));
                     }
                     value
                 }
@@ -179,6 +192,7 @@ fn validate_widget(widget: &QxWidget, state: &HashMap<String, QxValue>) -> Resul
             QxStateOperation::Set(value) if !same_value_type(initial, value) => {
                 return Err(QxUiError(format!("event assignment type does not match state '{}'", binding.state_name)));
             }
+            QxStateOperation::SetFromEvent => {}
             QxStateOperation::Increment(_) if !matches!(initial, QxValue::Integer(_)) => {
                 return Err(QxUiError(format!("increment requires integer state '{}'", binding.state_name)));
             }
@@ -246,6 +260,23 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
             QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action", accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true },
                 value: Some(QxValue::String(label.clone())), children: Vec::new(), event_bindings }
         }
+        UiElement::TextInput { label, placeholder, state } => QxWidget {
+            kind: WidgetKind::TextInput, layout: LayoutMode::Flow, role: "text-input",
+            accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(label.clone()), focusable: true },
+            value: Some(QxValue::Binding(state.clone())),
+            children: vec![QxWidget {
+                kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "placeholder",
+                accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(placeholder.clone()), focusable: false },
+                value: Some(QxValue::String(placeholder.clone())), children: Vec::new(), event_bindings: Vec::new(),
+            }],
+            event_bindings: vec![QxEventBinding { event: QxEventKind::Input, state_name: state.clone(), operation: QxStateOperation::SetFromEvent }],
+        },
+        UiElement::Checkbox { label, state } => QxWidget {
+            kind: WidgetKind::Checkbox, layout: LayoutMode::Flow, role: "checkbox",
+            accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true },
+            value: Some(QxValue::Binding(state.clone())), children: Vec::new(),
+            event_bindings: vec![QxEventBinding { event: QxEventKind::Change, state_name: state.clone(), operation: QxStateOperation::SetFromEvent }],
+        },
         UiElement::Image { source, alt } => QxWidget {
             kind: WidgetKind::Image, layout: LayoutMode::Flow, role: "image",
             accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(alt.clone()), focusable: false },
@@ -448,6 +479,25 @@ mod tests {
         assert_eq!(image.accessibility.label.as_deref(), Some("JagX landscape"));
         assert!(!image.accessibility.focusable);
         assert!(QxUiRuntime::new(document).is_ok());
+    }
+
+    #[test]
+    fn text_input_and_checkbox_events_update_bound_state_with_type_safety() {
+        let source = r#"component Signup {
+            state email: string = ""
+            state accepted: boolean = false
+            text_input("Email", "name@example.com", email)
+            checkbox("I agree", accepted)
+            text(email)
+            text(accepted)
+        }"#;
+        let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
+        assert_eq!(runtime.dispatch_path_with_value(&[0], QxEventKind::Input, Some(QxValue::String("person@example.com".into()))).unwrap(), 1);
+        assert_eq!(runtime.dispatch_path_with_value(&[1], QxEventKind::Change, Some(QxValue::Boolean(true))).unwrap(), 1);
+        assert_eq!(runtime.state("email"), Some(&QxValue::String("person@example.com".into())));
+        assert_eq!(runtime.state("accepted"), Some(&QxValue::Boolean(true)));
+        assert!(runtime.dispatch_path_with_value(&[0], QxEventKind::Input, Some(QxValue::Boolean(false))).is_err());
+        assert_eq!(runtime.state("email"), Some(&QxValue::String("person@example.com".into())));
     }
 
     #[test]
