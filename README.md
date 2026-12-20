@@ -20,7 +20,9 @@ Migration planning does not execute SQL, connect to a database, or record applie
 
 `src/persistence.rs` adds persistence metadata without binding Qorvexa models to a specific database. A model can declare a required string or integer primary key and named single- or multi-field indexes, including unique indexes. Validation rejects unknown fields, duplicate index names/fields, and invalid primary-key types. The deterministic schema plan exposes column types, nullability, defaults, primary-key markers, and indexes for a future SQL or non-SQL adapter.
 
-This is metadata and planning only: it does not connect to a database, execute migrations, enforce uniqueness at runtime, or provide transactions. Database drivers and migration execution remain future work.
+The migration layer in `src/migration.rs` adds versioned up/down operations, automatically derives inverse operations in reverse order, validates migration history, plans pending migrations, and plans rollback in reverse applied order. Schema snapshots can be diffed into ordered index/column operations; implicit column alterations are rejected until an explicit safe operation is implemented.
+
+This remains a driver-neutral planning contract. It does not connect to a database, execute DDL, persist migration history, guarantee transactional DDL, or run rollback against a live store. A database adapter must execute each plan and record history atomically where the backend supports it.
 
 ## Native JSON and typed API responses
 
