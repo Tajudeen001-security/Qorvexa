@@ -55,7 +55,7 @@ pub struct QxPostgresDialect;
 impl QxSqlDialect for QxPostgresDialect {
     fn placeholder(index:usize)->Result<String,QxDbError>{
         if index==0{return Err(QxDbError("SQL parameter indexes start at one".into()));}
-        Ok(format!("$\{index}"))
+        Ok(format!("${}", index))
     }
     fn quote_identifier(identifier:&str)->Result<String,QxDbError>{
         if identifier.is_empty()||identifier.len()>63||!identifier.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'){
