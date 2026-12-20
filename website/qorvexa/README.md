@@ -4,6 +4,7 @@ The Academy now has Qorvexa source files alongside its existing public website:
 
 - academy_home.qvx — first-party Qorvexa component source for the Academy landing experience.
 - academy_app.qvx — Qorvexa full-stack application and route declaration.
+- academy_lessons.qvx and academy_playground.qvx — source components compiled into the `/learn` and `/playground` browser manifests.
 
 ## Validate and inspect
 
@@ -14,6 +15,8 @@ cargo run -- ui-check website/qorvexa/academy_home.qvx
 cargo run -- ui-tree website/qorvexa/academy_home.qvx
 cargo run -- ui-html website/qorvexa/academy_home.qvx
 cargo run -- ui-css-dark website/qorvexa/academy_home.qvx
+cargo run -- page-manifest website/qorvexa/academy_lessons.qvx
+cargo run -- page-manifest website/qorvexa/academy_playground.qvx
 cargo run -- app-check website/qorvexa/academy_app.qvx
 ```
 
@@ -65,4 +68,4 @@ Qorvexa now has a first-party page composition adapter in `website/runtime/qorve
 - Stale asynchronous page responses are ignored; load failures are shown as text in an accessible alert.
 - The homepage links into the Qorvexa routes using the History API. Static route folders provide refresh/deep-link entry points.
 
-This is an initial composition layer: page manifests are currently committed JSON snapshots, not yet generated from page-level `.qvx` component declarations. The next compiler milestone is a page-manifest command and source-to-manifest parity validation. The playground route currently explains and links to the existing isolated compiler panel; it is not yet a separate full editor implementation.
+This is an initial composition layer: page manifests are committed build artifacts, but are now generated reproducibly from page-level `.qvx` component declarations using `qorvexa page-manifest`. CI checks that the committed artifacts match compiler output. The playground route currently explains and links to the existing isolated compiler panel; it is not yet a separate full editor implementation.
