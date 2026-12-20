@@ -39,13 +39,31 @@ jobs:
           cargo run -- ui-html website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-home.html
           cargo run -- ui-css-dark website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-dark.css
           cargo run -- ui-manifest website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy.manifest.json
+          cargo run -- page-manifest website/qorvexa/academy_lessons.qvx > /tmp/qorvexa-academy-lessons.manifest.json
+          cargo run -- page-manifest website/qorvexa/academy_playground.qvx > /tmp/qorvexa-academy-playground.manifest.json
           python3 -c 'import json; generated=json.load(open("/tmp/qorvexa-academy.manifest.json")); committed=json.load(open("website/qorvexa/academy_home.manifest.json")); assert generated == committed, "committed Academy manifest is stale"; print("Qorvexa browser manifest matches compiler output")'
+          python3 - <<'PY'
+          import json
+          pairs = [
+              ("/tmp/qorvexa-academy-lessons.manifest.json", "website/qorvexa/academy_lessons.manifest.json"),
+              ("/tmp/qorvexa-academy-playground.manifest.json", "website/qorvexa/academy_playground.manifest.json"),
+          ]
+          for generated_path, committed_path in pairs:
+              with open(generated_path, encoding="utf-8") as generated_file:
+                  generated = json.load(generated_file)
+              with open(committed_path, encoding="utf-8") as committed_file:
+                  committed = json.load(committed_file)
+              assert generated == committed, f"{committed_path} is stale; regenerate it with qorvexa page-manifest"
+          print("Qorvexa page manifests match .qvx compiler output")
+          PY
           node --check website/runtime/qorvexa-web.js
           node --check website/runtime/qorvexa-navigation.js
           node --check website/runtime/qorvexa-pages.js
           node website/runtime/qorvexa-navigation.test.cjs
           node website/runtime/qorvexa-pages.test.cjs
           cargo run -- app-check website/qorvexa/academy_app.qvx
+          cargo run -- ui-check website/qorvexa/academy_lessons.qvx
+          cargo run -- ui-check website/qorvexa/academy_playground.qvx
 
       - name: Smoke-test machine-readable security reports
         run: |
