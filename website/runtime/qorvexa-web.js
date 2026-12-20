@@ -157,6 +157,7 @@
       default:
         fail("unsupported widget kind");
     }
+    element.setAttribute("data-qvx-path", path.join("."));
     if (widget.accessibility && widget.accessibility.role) {
       element.setAttribute("role", widget.accessibility.role);
     }
