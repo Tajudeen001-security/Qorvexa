@@ -9,7 +9,7 @@
     "role": "component-root",
     "accessibility": {
       "role": "main",
-      "label": "Learn Qorvexa",
+      "label": "LearnQorvexa",
       "focusable": false
     },
     "value": null,
