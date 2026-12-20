@@ -9,7 +9,7 @@
     "role": "component-root",
     "accessibility": {
       "role": "main",
-      "label": "Qorvexa Playground",
+      "label": "QorvexaPlayground",
       "focusable": false
     },
     "value": null,
