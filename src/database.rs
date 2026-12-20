@@ -83,6 +83,9 @@ pub fn migration_operation_sql(operation: &crate::migration::QxMigrationOperatio
             JsonType::String=> "TEXT", JsonType::Integer=> "BIGINT", JsonType::Number=> "DOUBLE PRECISION",
             JsonType::Boolean=> "BOOLEAN", JsonType::Object|JsonType::Array=> "JSONB", JsonType::Null=> "TEXT",
         };
+        if column.has_default {
+            return Err(QxDbError(format!("column '{}' declares a default, but the schema plan does not yet carry a typed default value",column.name)));
+        }
         let mut sql=format!("{name} {kind}");
         if !column.nullable { sql.push_str(" NOT NULL"); }
         if column.primary_key { sql.push_str(" PRIMARY KEY"); }
@@ -198,6 +201,99 @@ impl<D: QxDatabaseDriver> QxDatabase<D> {
     }
 }
 
+
+/// Concrete synchronous PostgreSQL driver with TLS required by default.
+pub struct QxPostgresDriver {
+    client: postgres::Client,
+    transaction_active: bool,
+}
+impl QxPostgresDriver {
+    pub fn connect(connection_string: &str) -> Result<Self,QxDbError> {
+        let mut config=connection_string.parse::<postgres::Config>()
+            .map_err(|error|QxDbError(format!("invalid PostgreSQL connection string: {error}")))?;
+        config.ssl_mode(postgres::config::SslMode::Require);
+        let tls=native_tls::TlsConnector::builder().build()
+            .map_err(|error|QxDbError(format!("cannot initialize PostgreSQL TLS: {error}")))?;
+        let connector=postgres_native_tls::MakeTlsConnector::new(tls);
+        let client=config.connect(connector)
+            .map_err(|error|QxDbError(format!("PostgreSQL connection failed: {error}")))?;
+        Ok(Self{client,transaction_active:false})
+    }
+    fn bound_parameters(statement:&QxSqlStatement)->Vec<Box<dyn postgres::types::ToSql+Sync>> {
+        use postgres::types::ToSql;
+        statement.parameters.iter().map(|value| -> Box<dyn ToSql+Sync> {
+            match value {
+                QxDbValue::Null=>Box::new(None::<String>),
+                QxDbValue::Boolean(value)=>Box::new(*value),
+                QxDbValue::Integer(value)=>Box::new(*value),
+                QxDbValue::Decimal(value)=>Box::new(*value),
+                QxDbValue::Text(value)=>Box::new(value.clone()),
+                QxDbValue::Bytes(value)=>Box::new(value.clone()),
+            }
+        }).collect()
+    }
+    fn decode_row(row:&postgres::Row)->Result<QxDbRow,QxDbError> {
+        use postgres::types::Type;
+        let mut values=Vec::with_capacity(row.len());
+        for (index,column) in row.columns().iter().enumerate() {
+            let value=match *column.type_() {
+                Type::BOOL=>QxDbValue::Boolean(row.try_get::<usize,bool>(index).map_err(db_decode_error)?),
+                Type::INT2=>QxDbValue::Integer(row.try_get::<usize,i16>(index).map_err(db_decode_error)? as i64),
+                Type::INT4=>QxDbValue::Integer(row.try_get::<usize,i32>(index).map_err(db_decode_error)? as i64),
+                Type::INT8=>QxDbValue::Integer(row.try_get::<usize,i64>(index).map_err(db_decode_error)?),
+                Type::FLOAT4=>QxDbValue::Decimal(row.try_get::<usize,f32>(index).map_err(db_decode_error)? as f64),
+                Type::FLOAT8=>QxDbValue::Decimal(row.try_get::<usize,f64>(index).map_err(db_decode_error)?),
+                Type::TEXT|Type::VARCHAR|Type::BPCHAR|Type::NAME=>QxDbValue::Text(row.try_get::<usize,String>(index).map_err(db_decode_error)?),
+                Type::BYTEA=>QxDbValue::Bytes(row.try_get::<usize,Vec<u8>>(index).map_err(db_decode_error)?),
+                Type::JSON|Type::JSONB=>{
+                    let json:serde_json::Value=row.try_get(index).map_err(db_decode_error)?;
+                    QxDbValue::Text(serde_json::to_string(&json).map_err(db_decode_error)?)
+                }
+                _=>return Err(QxDbError(format!("unsupported PostgreSQL result type '{}' for column '{}'",column.type_(),column.name()))),
+            };
+            values.push(value);
+        }
+        Ok(QxDbRow{values})
+    }
+    fn statement_returns_rows(sql:&str)->bool {
+        let keyword=sql.trim_start().split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+        matches!(keyword.as_str(),"SELECT"|"SHOW"|"VALUES"|"TABLE"|"EXPLAIN"|"WITH")
+    }
+}
+fn db_decode_error(error:impl std::fmt::Display)->QxDbError {
+    QxDbError(format!("PostgreSQL value decoding failed: {error}"))
+}
+impl QxDatabaseDriver for QxPostgresDriver {
+    fn execute(&mut self,statement:&QxSqlStatement)->Result<QxDbResult,QxDbError>{
+        let owned=Self::bound_parameters(statement);
+        let parameters:Vec<&(dyn postgres::types::ToSql+Sync)>=owned.iter().map(|value|value.as_ref()).collect();
+        if Self::statement_returns_rows(&statement.sql) {
+            let rows=self.client.query(&statement.sql,&parameters)
+                .map_err(|error|QxDbError(format!("PostgreSQL query failed: {error}")))?;
+            let rows=rows.iter().map(Self::decode_row).collect::<Result<Vec<_>,_>>()?;
+            Ok(QxDbResult{rows,rows_affected:0})
+        } else {
+            let rows_affected=self.client.execute(&statement.sql,&parameters)
+                .map_err(|error|QxDbError(format!("PostgreSQL command failed: {error}")))?;
+            Ok(QxDbResult{rows:vec![],rows_affected})
+        }
+    }
+    fn begin(&mut self)->Result<(),QxDbError>{
+        if self.transaction_active{return Err(QxDbError("nested database transactions are not supported".into()));}
+        self.client.batch_execute("BEGIN").map_err(|error|QxDbError(format!("PostgreSQL BEGIN failed: {error}")))?;
+        self.transaction_active=true;Ok(())
+    }
+    fn commit(&mut self)->Result<(),QxDbError>{
+        if !self.transaction_active{return Err(QxDbError("no active database transaction to commit".into()));}
+        self.client.batch_execute("COMMIT").map_err(|error|QxDbError(format!("PostgreSQL COMMIT failed: {error}")))?;
+        self.transaction_active=false;Ok(())
+    }
+    fn rollback(&mut self)->Result<(),QxDbError>{
+        if !self.transaction_active{return Err(QxDbError("no active database transaction to roll back".into()));}
+        self.client.batch_execute("ROLLBACK").map_err(|error|QxDbError(format!("PostgreSQL ROLLBACK failed: {error}")))?;
+        self.transaction_active=false;Ok(())
+    }
+}
 #[cfg(test)]
 mod migration_execution_tests {
     use super::*;
