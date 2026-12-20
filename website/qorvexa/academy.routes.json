@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "application": "QorvexaAcademy",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/",
+      "page": "academy_home"
+    },
+    {
+      "method": "GET",
+      "path": "/learn",
+      "page": "academy_lessons"
+    },
+    {
+      "method": "GET",
+      "path": "/playground",
+      "page": "academy_playground"
+    }
+  ]
+}
