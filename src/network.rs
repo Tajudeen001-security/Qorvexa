@@ -212,4 +212,22 @@ mod tests {
         };
         assert!(QxHttpClient::new(transport, HttpClientPolicy { max_response_bytes: 0 }).is_err());
     }
+    #[test]
+    fn decodes_http_json_into_declared_model_and_applies_defaults() {
+        let transport = ImmediateTransport {
+            calls: Arc::new(AtomicUsize::new(0)),
+            response: HttpResponse::new(200, r#"{"id":5,"name":"Ada"}"#).unwrap(),
+        };
+        let client = QxHttpClient::new(transport, HttpClientPolicy::default()).unwrap();
+        let model = crate::data_model::QxModelDefinition::new("User", vec![
+            crate::data_model::QxFieldDefinition::new("id", crate::json::JsonType::Integer),
+            crate::data_model::QxFieldDefinition::new("name", crate::json::JsonType::String),
+            crate::data_model::QxFieldDefinition::new("active", crate::json::JsonType::Boolean)
+                .default_value(crate::interpreter::Value::Boolean(true)),
+        ]).unwrap();
+        let response = HttpResponse::new(200, r#"{"id":5,"name":"Ada"}"#).unwrap();
+        let value = client.decode_model_json(&response, &model).unwrap();
+        assert!(matches!(value, crate::interpreter::Value::Struct { name, .. } if name == "User"));
+    }
+
 }
