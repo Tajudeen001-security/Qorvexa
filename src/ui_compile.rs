@@ -84,6 +84,19 @@ impl CompiledComponent {
                 UiElement::Image { source, alt } => {
                     root = root.child(UiNode::Element(HtmlElement::new(UiTag::Image).attr("src", source.clone()).attr("alt", alt.clone())));
                 }
+                UiElement::TextInput { label, placeholder, state } => {
+                    let id = self.state_ids.get(state).ok_or_else(|| UiCompileError::Runtime(format!("unknown state '{state}'")))?;
+                    let value = value_to_string(self.store.get(*id).map_err(|error| UiCompileError::Runtime(error.to_string()))?);
+                    let field = HtmlElement::new(UiTag::Input).attr("type", "text").attr("aria-label", label.clone()).attr("placeholder", placeholder.clone()).attr("value", value);
+                    root = root.child(UiNode::Element(field));
+                }
+                UiElement::Checkbox { label, state } => {
+                    let id = self.state_ids.get(state).ok_or_else(|| UiCompileError::Runtime(format!("unknown state '{state}'")))?;
+                    let checked = matches!(self.store.get(*id).map_err(|error| UiCompileError::Runtime(error.to_string()))?, UiValue::Boolean(true));
+                    let mut field = HtmlElement::new(UiTag::Input).attr("type", "checkbox").attr("aria-label", label.clone());
+                    if checked { field = field.attr("checked", ""); }
+                    root = root.child(UiNode::Element(field));
+                }
                 UiElement::Container { layout, children } => {
                     root = root.child(render_legacy_container(*layout, children, &self.state_ids, &self.store)?);
                 }
@@ -121,6 +134,18 @@ fn render_legacy_container(
                 UiNode::Element(HtmlElement::new(UiTag::Span).text(text))
             }
             UiElement::Image { source, alt } => UiNode::Element(HtmlElement::new(UiTag::Image).attr("src", source.clone()).attr("alt", alt.clone())),
+            UiElement::TextInput { label, placeholder, state } => {
+                let id = state_ids.get(state).ok_or_else(|| UiCompileError::Runtime(format!("unknown state '{state}'")))?;
+                let value = value_to_string(store.get(*id).map_err(|error| UiCompileError::Runtime(error.to_string()))?);
+                UiNode::Element(HtmlElement::new(UiTag::Input).attr("type", "text").attr("aria-label", label.clone()).attr("placeholder", placeholder.clone()).attr("value", value))
+            }
+            UiElement::Checkbox { label, state } => {
+                let id = state_ids.get(state).ok_or_else(|| UiCompileError::Runtime(format!("unknown state '{state}'")))?;
+                let checked = matches!(store.get(*id).map_err(|error| UiCompileError::Runtime(error.to_string()))?, UiValue::Boolean(true));
+                let mut field = HtmlElement::new(UiTag::Input).attr("type", "checkbox").attr("aria-label", label.clone());
+                if checked { field = field.attr("checked", ""); }
+                UiNode::Element(field)
+            },
             UiElement::Container { layout, children } => render_legacy_container(*layout, children, state_ids, store)?,
         };
         node = node.child(rendered);
@@ -269,6 +294,22 @@ mod tests {
     fn legacy_html_adapter_renders_image_with_alt_text() {
         let component = compile_component_source(r#"component Gallery { image("/hero.png", "Mountain") }"#).unwrap();
         assert_eq!(component.render_html().unwrap(), "<div class=\\"qorvexa-component\\" data-qvx-component=\\"Gallery\\"><img src=\\"/hero.png\\" alt=\\"Mountain\\"></div>");
+    }
+
+    #[test]
+    fn legacy_adapter_renders_bound_input_and_checkbox_state() {
+        let source = r#"component Signup {
+            state email: string = "person@example.com"
+            state accepted: boolean = true
+            text_input("Email", "name@example.com", email)
+            checkbox("I agree", accepted)
+        }"#;
+        let component = compile_component_source(source).unwrap();
+        let html = component.render_html().unwrap();
+        assert!(html.contains("aria-label=\\"Email\\""));
+        assert!(html.contains("value=\\"person@example.com\\""));
+        assert!(html.contains("type=\\"checkbox\\""));
+        assert!(html.contains("checked=\\"\\""));
     }
 
     #[test]
