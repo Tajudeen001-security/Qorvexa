@@ -21,7 +21,7 @@ pub struct QxDbRow { pub values: Vec<QxDbValue> }
 #[derive(Debug, Clone, PartialEq)]
 pub struct QxDbResult { pub rows: Vec<QxDbRow>, pub rows_affected: u64 }
 
-/// Host driver owns sockets, credentials, pooling and database wire protocol.
+/// Host driver owns sockets, credentials and database wire protocol; pooling is optional.
 pub trait QxDatabaseDriver: Send {
     fn execute(&mut self, statement: &QxSqlStatement) -> Result<QxDbResult, QxDbError>;
     fn begin(&mut self) -> Result<(), QxDbError>;
@@ -242,9 +242,16 @@ impl QxPostgresPool {
         let deadline=std::time::Instant::now()+self.inner.acquire_timeout;
         loop {
             let mut state=self.inner.state.lock().map_err(|_|QxDbError("PostgreSQL pool state is poisoned".into()))?;
-            if let Some(client)=state.idle.pop() {
+            if let Some(mut client)=state.idle.pop() {
                 drop(state);
-                return Ok(QxPostgresDriver{client:Some(client),transaction_active:false,pool:Some(self.inner.clone())});
+                if client.simple_query("SELECT 1").is_ok() {
+                    return Ok(QxPostgresDriver{client:Some(client),transaction_active:false,pool:Some(self.inner.clone())});
+                }
+                if let Ok(mut state)=self.inner.state.lock() {
+                    state.total=state.total.saturating_sub(1);
+                }
+                self.inner.available.notify_one();
+                continue;
             }
             if state.total < self.inner.max_size {
                 state.total+=1;
