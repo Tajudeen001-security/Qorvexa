@@ -2,7 +2,7 @@
 pub enum TokenKind {
     Identifier(String), Integer(String), Decimal(String), StringLiteral(String),
     Fn, Struct, Enum, Match, Let, Mut, Return, If, Else, While, True, False, Null, Print,
-    Component, State, On, Click, Input, Change, Submit, Button, Text, Image,
+    Component, State, On, Click, Input, Change, Submit, Button, Text, Image, TextInput, Checkbox,
     LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Dot, Arrow, FatArrow,
     Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
     Greater, GreaterEqual, Eof,
@@ -113,7 +113,7 @@ impl Lexer {
             "null" => TokenKind::Null, "print" => TokenKind::Print,
             "component" => TokenKind::Component, "state" => TokenKind::State, "on" => TokenKind::On,
             "click" => TokenKind::Click, "input" => TokenKind::Input, "change" => TokenKind::Change,
-            "submit" => TokenKind::Submit, "button" => TokenKind::Button, "text" => TokenKind::Text, "image" => TokenKind::Image,
+            "submit" => TokenKind::Submit, "button" => TokenKind::Button, "text" => TokenKind::Text, "image" => TokenKind::Image, "text_input" => TokenKind::TextInput, "checkbox" => TokenKind::Checkbox,
             _ => TokenKind::Identifier(text),
         };
         self.token(kind)
