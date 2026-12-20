@@ -1,0 +1,34 @@
+// Qorvexa Academy's first-party UI source.
+// Compile with: cargo run -- ui-check website/qorvexa/academy_home.qvx
+// Render with:  cargo run -- ui-html website/qorvexa/academy_home.qvx
+
+component AcademyHome {
+    state learners: integer = 0
+
+    surface {
+        column {
+            text("QORVEXA ACADEMY")
+            text("One language. Every layer.")
+            text("Learn the language. Explore the framework. Build your first application.")
+            row {
+                button("Start learning") {
+                    on click {
+                        learners = learners + 1
+                    }
+                }
+                text("Learning actions:")
+                text(learners)
+            }
+        }
+        column {
+            text("01 / LANGUAGE FOUNDATIONS")
+            text("Values, variables, types, functions, structures and control flow.")
+            text("02 / QORVEXA FRAMEWORK")
+            text("Application services, routes, data contracts and typed configuration.")
+            text("03 / QORVEXA UI")
+            text("Components, state, layouts, events and platform-neutral UI trees.")
+            text("04 / BUILD AND EXPLORE")
+            text("Use the compiler, inspect diagnostics and experiment with Qorvexa programs.")
+        }
+    }
+}
