@@ -446,6 +446,117 @@ fn literal(value: UiLiteral) -> QxValue {
     }
 }
 
+
+/// Export a typed UI document for the Qorvexa browser adapter.
+/// This is a data contract, not executable JavaScript or HTML.
+pub fn document_to_json(document: &QxUiDocument) -> Result<String, QxUiError> {
+    fn value(value: &QxValue) -> serde_json::Value {
+        match value {
+            QxValue::Integer(number) => serde_json::json!({"type":"integer","value":number}),
+            QxValue::Boolean(boolean) => serde_json::json!({"type":"boolean","value":boolean}),
+            QxValue::String(text) => serde_json::json!({"type":"string","value":text}),
+            QxValue::Binding(name) => serde_json::json!({"type":"binding","name":name}),
+        }
+    }
+    fn event_name(event: QxEventKind) -> &'static str {
+        match event {
+            QxEventKind::Activate => "activate",
+            QxEventKind::Input => "input",
+            QxEventKind::Change => "change",
+            QxEventKind::Submit => "submit",
+        }
+    }
+    fn widget(node: &QxWidget) -> serde_json::Value {
+        let kind = match node.kind {
+            WidgetKind::Surface => "surface",
+            WidgetKind::Button => "button",
+            WidgetKind::Text => "text",
+            WidgetKind::Image => "image",
+            WidgetKind::TextInput => "textInput",
+            WidgetKind::Checkbox => "checkbox",
+        };
+        let layout = match node.layout {
+            LayoutMode::Flow => "flow",
+            LayoutMode::Row => "row",
+            LayoutMode::Column => "column",
+            LayoutMode::Overlay => "overlay",
+        };
+        let accessibility_role = match node.accessibility.role {
+            AccessibilityRole::Application => "application",
+            AccessibilityRole::Group => "group",
+            AccessibilityRole::Button => "button",
+            AccessibilityRole::Text => "text",
+        };
+        let events = node.event_bindings.iter().map(|binding| {
+            let operation = match &binding.operation {
+                QxStateOperation::Set(value_to_set) => serde_json::json!({"kind":"set","value":value(value_to_set)}),
+                QxStateOperation::SetFromEvent => serde_json::json!({"kind":"eventValue"}),
+                QxStateOperation::Increment(amount) => serde_json::json!({"kind":"increment","amount":amount}),
+            };
+            serde_json::json!({
+                "event": event_name(binding.event),
+                "state": binding.state_name,
+                "operation": operation
+            })
+        }).collect::<Vec<_>>();
+        serde_json::json!({
+            "kind": kind,
+            "layout": layout,
+            "role": node.role,
+            "accessibility": {
+                "role": accessibility_role,
+                "label": node.accessibility.label,
+                "focusable": node.accessibility.focusable
+            },
+            "value": node.value.as_ref().map(value),
+            "events": events,
+            "children": node.children.iter().map(widget).collect::<Vec<_>>()
+        })
+    }
+    let manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "runtime": "qorvexa-web",
+        "component": document.component_name,
+        "states": document.states.iter().map(|state| serde_json::json!({
+            "name": state.name,
+            "initial": value(&state.initial)
+        })).collect::<Vec<_>>(),
+        "root": widget(&document.root)
+    });
+    serde_json::to_string_pretty(&manifest)
+        .map_err(|error| QxUiError(format!("could not serialize Qorvexa UI manifest: {error}")))
+}
+
+#[cfg(test)]
+mod web_manifest_tests {
+    use super::*;
+    use crate::ui_dsl::parse_component_source;
+
+    #[test]
+    fn exports_typed_manifest_with_nested_events_and_state_bindings() {
+        let source = r#"
+            component Counter {
+                state count: integer = 0
+                surface {
+                    row {
+                        button("Increase") { on click { count = count + 1 } }
+                        text(count)
+                    }
+                }
+            }
+        "#;
+        let component = parse_component_source(source).unwrap();
+        let manifest = document_to_json(&lower_component(&component)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(parsed["schemaVersion"], 1);
+        assert_eq!(parsed["runtime"], "qorvexa-web");
+        assert_eq!(parsed["component"], "Counter");
+        assert_eq!(parsed["states"][0]["initial"]["value"], 0);
+        assert_eq!(parsed["root"]["children"][0]["children"][0]["events"][0]["operation"]["kind"], "increment");
+        assert_eq!(parsed["root"]["children"][0]["children"][1]["value"]["name"], "count");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
