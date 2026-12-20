@@ -43,3 +43,15 @@ To try the browser adapter in another page, add a mount element and a JSON manif
         data-qvx-src="/qorvexa/my-component.manifest.json"></script>
 <script src="/runtime/qorvexa-web.js" defer></script>
 ```
+
+## Browser navigation runtime v1
+
+`website/runtime/qorvexa-navigation.js` adds a Qorvexa-owned browser route resolver and History API adapter. The Academy route manifest is stored in `academy.routes.json` and mirrors the route declarations in `academy_app.qvx`.
+
+The runtime supports:
+- Exact GET/POST/PUT/PATCH/DELETE route matching and named path parameters such as `/users/:userId`.
+- Duplicate-route and malformed-parameter validation.
+- Query-string access, same-origin programmatic navigation, browser back/forward handling, and optional interception of anchors marked `data-qx-link`.
+- `qorvexa:navigate` and `qorvexa:not-found` DOM events so a page renderer can respond without coupling the language to a particular UI framework.
+
+The public Academy homepage loads its route manifest and exposes the active page identifier on `document.documentElement.dataset.qorvexaPage`. This milestone provides route resolution and navigation events; it does not yet compile page handlers into HTML, provide server-side route hosting, or automatically render the `academy_lessons` and `academy_playground` page identifiers. Direct static-page hosting and the existing site shell remain in place until page composition and server integration are completed.
