@@ -51,6 +51,8 @@ pub enum UiElement {
     Button { label: String, handlers: Vec<UiEventHandler> },
     Text(UiLiteralOrBinding),
     Image { source: String, alt: String },
+    TextInput { label: String, placeholder: String, state: String },
+    Checkbox { label: String, state: String },
     Container { layout: UiLayoutKind, children: Vec<UiElement> },
 }
 
@@ -109,6 +111,10 @@ impl Parser {
                 elements.push(self.text_element()?);
             } else if self.matches(&TokenKind::Image) {
                 elements.push(self.image_element()?);
+            } else if self.matches(&TokenKind::TextInput) {
+                elements.push(self.text_input_element()?);
+            } else if self.matches(&TokenKind::Checkbox) {
+                elements.push(self.checkbox_element()?);
             } else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
                 elements.push(self.container()?);
             } else {
@@ -158,6 +164,14 @@ impl Parser {
                 }
             }
             UiElement::Text(UiLiteralOrBinding::Literal(_)) => {}
+            UiElement::TextInput { label, state, .. } => {
+                if label.trim().is_empty() { return Err(self.error("text input label cannot be empty")); }
+                if !states.iter().any(|item| item.name == *state && item.value_type == UiStateType::String) { return Err(self.error("text input must bind to a declared string state")); }
+            }
+            UiElement::Checkbox { label, state } => {
+                if label.trim().is_empty() { return Err(self.error("checkbox label cannot be empty")); }
+                if !states.iter().any(|item| item.name == *state && item.value_type == UiStateType::Boolean) { return Err(self.error("checkbox must bind to a declared boolean state")); }
+            }
             UiElement::Image { source, alt } => {
                 if source.trim().is_empty() { return Err(self.error("image source cannot be empty")); }
                 if alt.trim().is_empty() { return Err(self.error("image requires non-empty alternative text")); }
@@ -182,6 +196,8 @@ impl Parser {
             if self.matches(&TokenKind::Button) { children.push(self.button()?); }
             else if self.matches(&TokenKind::Text) { children.push(self.text_element()?); }
             else if self.matches(&TokenKind::Image) { children.push(self.image_element()?); }
+            else if self.matches(&TokenKind::TextInput) { children.push(self.text_input_element()?); }
+            else if self.matches(&TokenKind::Checkbox) { children.push(self.checkbox_element()?); }
             else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
                 children.push(self.container()?);
             } else { return Err(self.error("expected button, text, or nested layout component")); }
@@ -259,6 +275,26 @@ impl Parser {
         if source.trim().is_empty() { return Err(self.error("image source cannot be empty")); }
         if alt.trim().is_empty() { return Err(self.error("image requires non-empty alternative text")); }
         Ok(UiElement::Image { source, alt })
+    }
+
+    fn text_input_element(&mut self) -> Result<UiElement, UiDslError> {
+        self.consume(&TokenKind::LeftParen, "expected '(' after text_input")?;
+        let UiLiteral::String(label) = self.literal()? else { return Err(self.error("text input label must be a string")); };
+        self.consume(&TokenKind::Comma, "expected placeholder after label")?;
+        let UiLiteral::String(placeholder) = self.literal()? else { return Err(self.error("text input placeholder must be a string")); };
+        self.consume(&TokenKind::Comma, "expected state binding after placeholder")?;
+        let state = self.identifier("expected string state binding")?;
+        self.consume(&TokenKind::RightParen, "expected ')' after text_input arguments")?;
+        Ok(UiElement::TextInput { label, placeholder, state })
+    }
+
+    fn checkbox_element(&mut self) -> Result<UiElement, UiDslError> {
+        self.consume(&TokenKind::LeftParen, "expected '(' after checkbox")?;
+        let UiLiteral::String(label) = self.literal()? else { return Err(self.error("checkbox label must be a string")); };
+        self.consume(&TokenKind::Comma, "expected boolean state binding")?;
+        let state = self.identifier("expected boolean state binding")?;
+        self.consume(&TokenKind::RightParen, "expected ')' after checkbox arguments")?;
+        Ok(UiElement::Checkbox { label, state })
     }
 
     fn action(&mut self) -> Result<UiAction, UiDslError> {
@@ -417,6 +453,20 @@ mod tests {
         assert_eq!(component.elements[0], UiElement::Image { source: "https://example.test/a.png".into(), alt: "Mountain at sunrise".into() });
         assert!(parse_component_source(r#"component Bad { image("photo.png", "") }"#).unwrap_err().message.contains("alternative text"));
         assert!(parse_component_source(r#"component Bad { image("", "Photo") }"#).unwrap_err().message.contains("source"));
+    }
+
+    #[test]
+    fn parses_and_type_checks_bound_text_inputs_and_checkboxes() {
+        let component = parse_component_source(r#"component Signup {
+            state email: string = ""
+            state accepted: boolean = false
+            text_input("Email address", "name@example.com", email)
+            checkbox("I agree", accepted)
+        }"#).unwrap();
+        assert!(matches!(&component.elements[0], UiElement::TextInput { state, .. } if state == "email"));
+        assert!(matches!(&component.elements[1], UiElement::Checkbox { state, .. } if state == "accepted"));
+        assert!(parse_component_source(r#"component Bad { state email: integer = 0 text_input("Email", "", email) }"#).unwrap_err().message.contains("string state"));
+        assert!(parse_component_source(r#"component Bad { state ok: string = "" checkbox("Agree", ok) }"#).unwrap_err().message.contains("boolean state"));
     }
 
     #[test]
