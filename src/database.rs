@@ -71,6 +71,182 @@ pub fn build_insert_postgres(table:&str,columns:&[&str],values:Vec<QxDbValue>)->
     let placeholders=(1..=values.len()).map(QxPostgresDialect::placeholder).collect::<Result<Vec<_>,_>>()?;
     QxSqlStatement::new(format!("INSERT INTO {table} ({}) VALUES ({})",quoted.join(", "),placeholders.join(", ")),values)
 }
+
+/// Translate one schema operation into validated PostgreSQL DDL.
+pub fn migration_operation_sql(operation: &crate::migration::QxMigrationOperation) -> Result<Vec<String>, QxDbError> {
+    use crate::migration::QxMigrationOperation as Op;
+    use crate::json::JsonType;
+    let q = |name: &str| QxPostgresDialect::quote_identifier(name);
+    let column_sql = |column: &crate::persistence::QxColumnPlan| -> Result<String,QxDbError> {
+        let name=q(&column.name)?;
+        let kind=match column.kind {
+            JsonType::String=> "TEXT", JsonType::Integer=> "BIGINT", JsonType::Number=> "DOUBLE PRECISION",
+            JsonType::Boolean=> "BOOLEAN", JsonType::Object|JsonType::Array=> "JSONB", JsonType::Null=> "TEXT",
+        };
+        let mut sql=format!("{name} {kind}");
+        if !column.nullable { sql.push_str(" NOT NULL"); }
+        if column.primary_key { sql.push_str(" PRIMARY KEY"); }
+        Ok(sql)
+    };
+    match operation {
+        Op::CreateModel{schema}=>{
+            let table=q(&schema.model_name)?;
+            if schema.columns.is_empty(){return Err(QxDbError("cannot create a model table without columns".into()));}
+            let columns=schema.columns.iter().map(column_sql).collect::<Result<Vec<_>,_>>()?;
+            let mut statements=vec![format!("CREATE TABLE {table} ({})",columns.join(", "))];
+            for index in &schema.indexes {
+                let idx=q(&index.name)?;
+                let fields=index.fields.iter().map(|field|q(field)).collect::<Result<Vec<_>,_>>()?;
+                if fields.is_empty(){return Err(QxDbError("index requires at least one field".into()));}
+                statements.push(format!("CREATE {}INDEX {idx} ON {table} ({})",if index.unique{"UNIQUE "}else{""},fields.join(", ")));
+            }
+            Ok(statements)
+        }
+        Op::DropModel{schema}=>Ok(vec![format!("DROP TABLE {}",q(&schema.model_name)?)]),
+        Op::AddColumn{model_name,column}=>Ok(vec![format!("ALTER TABLE {} ADD COLUMN {}",q(model_name)?,column_sql(column)?)]),
+        Op::DropColumn{model_name,column}=>Ok(vec![format!("ALTER TABLE {} DROP COLUMN {}",q(model_name)?,q(&column.name)?)]),
+        Op::CreateIndex{model_name,index}=>{
+            let fields=index.fields.iter().map(|field|q(field)).collect::<Result<Vec<_>,_>>()?;
+            if fields.is_empty(){return Err(QxDbError("index requires at least one field".into()));}
+            Ok(vec![format!("CREATE {}INDEX {} ON {} ({})",if index.unique{"UNIQUE "}else{""},q(&index.name)?,q(model_name)?,fields.join(", "))])
+        }
+        Op::DropIndex{index,..}=>Ok(vec![format!("DROP INDEX {}",q(&index.name)?)]),
+    }
+}
+
+const MIGRATION_HISTORY_TABLE: &str = "qorvexa_migrations";
+impl<D: QxDatabaseDriver> QxDatabase<D> {
+    pub fn ensure_migration_history(&mut self) -> Result<(),QxDbError> {
+        self.execute(&QxSqlStatement::new(
+            "CREATE TABLE IF NOT EXISTS \"qorvexa_migrations\" (\"version\" BIGINT PRIMARY KEY, \"name\" TEXT NOT NULL, \"applied_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            vec![],
+        )?)?;
+        Ok(())
+    }
+
+    pub fn migration_history(&mut self) -> Result<crate::migration::QxMigrationHistory,QxDbError> {
+        self.ensure_migration_history()?;
+        let result=self.execute(&QxSqlStatement::new(
+            "SELECT \"version\" FROM \"qorvexa_migrations\" ORDER BY \"version\" ASC",vec![]
+        )?)?;
+        let mut applied_versions=Vec::with_capacity(result.rows.len());
+        for (row_index,row) in result.rows.iter().enumerate() {
+            match row.values.first() {
+                Some(QxDbValue::Integer(version)) if *version>0=>applied_versions.push(*version as u64),
+                _=>return Err(QxDbError(format!("invalid migration version returned in row {row_index}"))),
+            }
+        }
+        let history=crate::migration::QxMigrationHistory{applied_versions};
+        history.validate().map_err(|error|QxDbError(error.to_string()))?;
+        Ok(history)
+    }
+
+    pub fn apply_migration(&mut self,migration:&crate::migration::QxMigration)->Result<(),QxDbError>{
+        let version=i64::try_from(migration.version).map_err(|_|QxDbError("migration version exceeds PostgreSQL BIGINT".into()))?;
+        self.transaction(|database|{
+            for operation in &migration.up {
+                for sql in migration_operation_sql(operation)? {
+                    database.execute(&QxSqlStatement::new(sql,vec![])?)?;
+                }
+            }
+            database.execute(&QxSqlStatement::new(
+                "INSERT INTO \"qorvexa_migrations\" (\"version\", \"name\") VALUES ($1, $2)",
+                vec![QxDbValue::Integer(version),QxDbValue::Text(migration.name.clone())],
+            )?)?;
+            Ok(())
+        })
+    }
+
+    pub fn rollback_migration(&mut self,migration:&crate::migration::QxMigration)->Result<(),QxDbError>{
+        let version=i64::try_from(migration.version).map_err(|_|QxDbError("migration version exceeds PostgreSQL BIGINT".into()))?;
+        self.transaction(|database|{
+            for operation in &migration.down {
+                for sql in migration_operation_sql(operation)? {
+                    database.execute(&QxSqlStatement::new(sql,vec![])?)?;
+                }
+            }
+            database.execute(&QxSqlStatement::new(
+                "DELETE FROM \"qorvexa_migrations\" WHERE \"version\" = $1",
+                vec![QxDbValue::Integer(version)],
+            )?)?;
+            Ok(())
+        })
+    }
+
+    pub fn apply_migration_plan(&mut self,plan:&crate::migration::QxMigrationPlan)->Result<usize,QxDbError>{
+        self.ensure_migration_history()?;
+        let mut applied=0;
+        for migration in &plan.migrations {
+            self.apply_migration(migration)?;
+            applied+=1;
+        }
+        Ok(applied)
+    }
+
+    pub fn rollback_migration_plan(&mut self,migrations:&[crate::migration::QxMigration])->Result<usize,QxDbError>{
+        let mut rolled_back=0;
+        for migration in migrations {
+            self.rollback_migration(migration)?;
+            rolled_back+=1;
+        }
+        Ok(rolled_back)
+    }
+}
+
+#[cfg(test)]
+mod migration_execution_tests {
+    use super::*;
+    use crate::migration::{QxMigration,QxMigrationOperation};
+    use crate::persistence::{QxColumnPlan,QxIndexDefinition,QxSchemaPlan};
+    use crate::json::JsonType;
+    #[derive(Default)] struct RecordingDriver { statements:Vec<QxSqlStatement>, events:Vec<&'static str>, fail:bool }
+    impl QxDatabaseDriver for RecordingDriver {
+        fn execute(&mut self,s:&QxSqlStatement)->Result<QxDbResult,QxDbError>{
+            self.statements.push(s.clone());
+            if self.fail{return Err(QxDbError("driver rejected statement".into()));}
+            Ok(QxDbResult{rows:vec![],rows_affected:1})
+        }
+        fn begin(&mut self)->Result<(),QxDbError>{self.events.push("begin");Ok(())}
+        fn commit(&mut self)->Result<(),QxDbError>{self.events.push("commit");Ok(())}
+        fn rollback(&mut self)->Result<(),QxDbError>{self.events.push("rollback");Ok(())}
+    }
+    fn migration()->QxMigration{
+        QxMigration::new(7,"create_accounts",vec![QxMigrationOperation::CreateModel{schema:QxSchemaPlan{
+            model_name:"Account".into(),
+            columns:vec![QxColumnPlan{name:"id".into(),kind:JsonType::Integer,nullable:false,has_default:false,primary_key:true},
+                         QxColumnPlan{name:"email".into(),kind:JsonType::String,nullable:false,has_default:false,primary_key:false}],
+            indexes:vec![QxIndexDefinition::new("account_email_idx",vec!["email".into()],true)],
+        }}]).unwrap()
+    }
+    #[test] fn schema_operation_compiles_to_safe_postgres_ddl(){
+        let sql=migration_operation_sql(&migration().up[0]).unwrap();
+        assert_eq!(sql.len(),2);
+        assert!(sql[0].contains("\"id\" BIGINT NOT NULL PRIMARY KEY"));
+        assert!(sql[1].contains("CREATE UNIQUE INDEX"));
+    }
+    #[test] fn migration_executes_ddl_and_persists_history_in_one_transaction(){
+        let mut db=QxDatabase::new(RecordingDriver::default());
+        db.apply_migration(&migration()).unwrap();
+        let driver=db.into_driver();
+        assert_eq!(driver.events,vec!["begin","commit"]);
+        assert_eq!(driver.statements.len(),3);
+        assert!(driver.statements[2].sql.contains("INSERT INTO \"qorvexa_migrations\""));
+        assert_eq!(driver.statements[2].parameters,vec![QxDbValue::Integer(7),QxDbValue::Text("create_accounts".into())]);
+    }
+    #[test] fn failed_migration_rolls_back_without_history_insert(){
+        let mut driver=RecordingDriver::default();driver.fail=true;
+        let mut db=QxDatabase::new(driver);
+        assert!(db.apply_migration(&migration()).is_err());
+        let driver=db.into_driver();
+        assert_eq!(driver.events,vec!["begin","rollback"]);
+        assert!(!driver.statements.iter().any(|s|s.sql.contains("INSERT INTO")));
+    }
+    #[test] fn identifiers_in_schema_are_validated_before_ddl(){
+        let operation=QxMigrationOperation::DropModel{schema:QxSchemaPlan{model_name:"accounts; DROP".into(),columns:vec![],indexes:vec![]}};
+        assert!(migration_operation_sql(&operation).is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;
