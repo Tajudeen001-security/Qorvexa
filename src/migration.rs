@@ -24,7 +24,7 @@ impl QxMigrationOperation {
                 model_name: model_name.clone(), column: column.clone()
             },
             Self::CreateIndex { model_name, index } => Self::DropIndex {
-                model_name: model_name.clone(), index_name: index.name.clone()
+                model_name: model_name.clone(), index: index.clone()
             },
             Self::DropIndex { model_name, index } => Self::CreateIndex {
                 model_name: model_name.clone(), index: index.clone()
