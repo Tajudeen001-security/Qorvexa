@@ -66,6 +66,16 @@ impl<T: HttpTransport> QxHttpClient<T> {
         Ok(value)
     }
 
+    /// Decode a successful JSON response directly into a declared Qorvexa model.
+    pub fn decode_model_json(
+        &self,
+        response: &HttpResponse,
+        model: &crate::data_model::QxModelDefinition,
+    ) -> Result<crate::interpreter::Value, FrameworkError> {
+        let value = self.decode_json(response)?;
+        model.materialize(&value).map_err(|error| FrameworkError(error.to_string()))
+    }
+
     /// Validate a request, execute it through the host transport, then enforce
     /// Qorvexa's response-size policy before returning it to application code.
     pub async fn send(&self, request: HttpRequest) -> Result<HttpResponse, FrameworkError> {
