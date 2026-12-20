@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "runtime": "qorvexa-web",
-  "component": "Learn Qorvexa",
+  "component": "LearnQorvexa",
   "states": [],
   "root": {
     "kind": "surface",
@@ -53,7 +53,7 @@
         "role": "layout-container",
         "accessibility": {
           "role": "group",
-          "label": "01 · Language foundations",
+          "label": null,
           "focusable": false
         },
         "value": null,
@@ -99,7 +99,7 @@
         "role": "layout-container",
         "accessibility": {
           "role": "group",
-          "label": "02 · Application architecture",
+          "label": null,
           "focusable": false
         },
         "value": null,
@@ -145,7 +145,7 @@
         "role": "layout-container",
         "accessibility": {
           "role": "group",
-          "label": "03 · Qorvexa UI",
+          "label": null,
           "focusable": false
         },
         "value": null,
@@ -191,7 +191,7 @@
         "role": "layout-container",
         "accessibility": {
           "role": "group",
-          "label": "04 · Build and verify",
+          "label": null,
           "focusable": false
         },
         "value": null,
