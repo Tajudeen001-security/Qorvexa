@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "runtime": "qorvexa-web",
+  "component": "Qorvexa Playground",
+  "states": [],
+  "root": {
+    "kind": "surface",
+    "layout": "column",
+    "role": "component-root",
+    "accessibility": {
+      "role": "main",
+      "label": "Qorvexa Playground",
+      "focusable": false
+    },
+    "value": null,
+    "events": [],
+    "children": [
+      {
+        "kind": "text",
+        "layout": "flow",
+        "role": "text",
+        "accessibility": {
+          "role": "text",
+          "label": "Qorvexa Playground",
+          "focusable": false
+        },
+        "value": {
+          "type": "string",
+          "value": "Qorvexa Playground"
+        },
+        "events": [],
+        "children": []
+      },
+      {
+        "kind": "text",
+        "layout": "flow",
+        "role": "text",
+        "accessibility": {
+          "role": "text",
+          "label": "The interactive compiler playground remains available on the Academy home page while the standalone page runtime is being completed.",
+          "focusable": false
+        },
+        "value": {
+          "type": "string",
+          "value": "The interactive compiler playground remains available on the Academy home page while the standalone page runtime is being completed."
+        },
+        "events": [],
+        "children": []
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": "Open the compiler playground",
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "heading",
+              "label": "Open the compiler playground",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Open the compiler playground"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "Return to the Academy homepage and use the isolated execution panel to submit a .qvx program.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "Return to the Academy homepage and use the isolated execution panel to submit a .qvx program."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": "What is supported",
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "heading",
+              "label": "What is supported",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "What is supported"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "The current browser UI runtime renders typed manifests and supports state updates for buttons, text inputs and checkboxes.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "The current browser UI runtime renders typed manifests and supports state updates for buttons, text inputs and checkboxes."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      },
+      {
+        "kind": "surface",
+        "layout": "column",
+        "role": "layout-container",
+        "accessibility": {
+          "role": "group",
+          "label": "What is still in progress",
+          "focusable": false
+        },
+        "value": null,
+        "events": [],
+        "children": [
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "heading",
+              "label": "What is still in progress",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "What is still in progress"
+            },
+            "events": [],
+            "children": []
+          },
+          {
+            "kind": "text",
+            "layout": "flow",
+            "role": "text",
+            "accessibility": {
+              "role": "text",
+              "label": "A full editor component, server execution bridge, streaming diagnostics and multi-target preview are not yet part of this page runtime.",
+              "focusable": false
+            },
+            "value": {
+              "type": "string",
+              "value": "A full editor component, server execution bridge, streaming diagnostics and multi-target preview are not yet part of this page runtime."
+            },
+            "events": [],
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}
