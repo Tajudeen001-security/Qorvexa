@@ -46,6 +46,26 @@ impl<T: HttpTransport> QxHttpClient<T> {
 
     pub fn policy(&self) -> HttpClientPolicy { self.policy }
 
+    /// Decode a successful HTTP response body into Qorvexa's native Value model.
+    /// Non-2xx responses are returned as errors instead of being mistaken for data.
+    pub fn decode_json(&self, response: &HttpResponse) -> Result<crate::interpreter::Value, FrameworkError> {
+        if !(200..=299).contains(&response.status) {
+            return Err(FrameworkError(format!("HTTP request returned status {}", response.status)));
+        }
+        crate::json::parse(&response.body).map_err(|error| FrameworkError(error.to_string()))
+    }
+
+    /// Decode JSON and validate its object fields against a declared Qorvexa schema.
+    pub fn decode_typed_json(
+        &self,
+        response: &HttpResponse,
+        schema: &crate::json::JsonObjectSchema,
+    ) -> Result<crate::interpreter::Value, FrameworkError> {
+        let value = self.decode_json(response)?;
+        schema.validate(&value).map_err(|error| FrameworkError(error.to_string()))?;
+        Ok(value)
+    }
+
     /// Validate a request, execute it through the host transport, then enforce
     /// Qorvexa's response-size policy before returning it to application code.
     pub async fn send(&self, request: HttpRequest) -> Result<HttpResponse, FrameworkError> {
