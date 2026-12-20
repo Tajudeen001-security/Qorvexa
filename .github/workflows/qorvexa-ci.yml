@@ -38,6 +38,9 @@ jobs:
           cargo run -- ui-tree website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-ui-tree.txt
           cargo run -- ui-html website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-home.html
           cargo run -- ui-css-dark website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-dark.css
+          cargo run -- ui-manifest website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy.manifest.json
+          python3 -c 'import json; generated=json.load(open("/tmp/qorvexa-academy.manifest.json")); committed=json.load(open("website/qorvexa/academy_home.manifest.json")); assert generated == committed, "committed Academy manifest is stale"; print("Qorvexa browser manifest matches compiler output")'
+          node --check website/runtime/qorvexa-web.js
           cargo run -- app-check website/qorvexa/academy_app.qvx
 
       - name: Smoke-test machine-readable security reports
