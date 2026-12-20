@@ -21,3 +21,13 @@
 .qvx-academy-demo .qvx-layout-column>.qvx-text:nth-child(odd){font-weight:650;color:#f2f5fb}
 .qvx-academy-demo .qvx-layout-row{margin-top:.5rem}
 .qvx-academy-demo .qvx-text{color:#aebbd0}
+
+/* Qorvexa page composition surfaces */
+.qvx-page-shell{max-width:1050px;min-height:58vh;margin:0 auto;padding:clamp(2.5rem,7vw,5rem) 6vw}
+.qvx-page-shell>[data-qvx-page-host]{margin-top:1.5rem;padding:clamp(1.2rem,4vw,2.5rem);border:1px solid #293951;border-radius:14px;background:linear-gradient(145deg,#101a2a,#0b111d)}
+.qvx-page-shell .qorvexa-component{gap:1.25rem}
+.qvx-page-shell .qvx-text:first-child{font-size:clamp(1.8rem,4vw,2.8rem);font-weight:750;letter-spacing:-.04em;color:#f3f6fc}
+.qvx-page-shell .qvx-text:nth-child(2){max-width:680px;color:#aab8cc;font-size:1rem}
+.qvx-page-shell .qvx-layout-column>.qvx-surface{padding:1.1rem 0;border-top:1px solid #26364d}
+.qvx-page-shell .qvx-layout-column>.qvx-surface .qvx-text:first-child{font-size:1.05rem;letter-spacing:0;color:#dce6f5}
+.qvx-page-shell .qvx-layout-column>.qvx-surface .qvx-text:nth-child(2){font-size:.92rem;line-height:1.8;color:#aab8cc}
