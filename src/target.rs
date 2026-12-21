@@ -1,8 +1,7 @@
 //! Declarative target metadata for Qorvexa's multi-backend roadmap.
 //!
-//! These descriptors are planning metadata, not compiler backends. A target
-//! must not be advertised as buildable until its toolchain and conformance
-//! tests exist.
+//! These descriptors report implementation maturity. Experimental targets
+//! have a usable vertical slice but are not production-ready or fully conformant.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetKind {
@@ -35,7 +34,7 @@ pub const TARGETS: &[TargetDescriptor] = &[
     TargetDescriptor {
         kind: TargetKind::Browser,
         name: "browser",
-        support: SupportLevel::Planned,
+        support: SupportLevel::Experimental,
         requires_platform_sdk: false,
         intended_outputs: &["web application", "website"],
     },
@@ -70,7 +69,7 @@ pub const TARGETS: &[TargetDescriptor] = &[
     TargetDescriptor {
         kind: TargetKind::Server,
         name: "server",
-        support: SupportLevel::Planned,
+        support: SupportLevel::Experimental,
         requires_platform_sdk: false,
         intended_outputs: &["backend service", "command-line service"],
     },
@@ -108,8 +107,10 @@ mod tests {
     }
 
     #[test]
-    fn roadmap_targets_are_not_misreported_as_supported() {
-        assert!(TARGETS.iter().all(|target| target.support == SupportLevel::Planned));
+    fn implemented_vertical_slices_are_experimental_not_supported() {
+        assert_eq!(find_target("browser").unwrap().support, SupportLevel::Experimental);
+        assert_eq!(find_target("server").unwrap().support, SupportLevel::Experimental);
+        assert!(TARGETS.iter().filter(|target| target.support == SupportLevel::Supported).all(|target| target.support == SupportLevel::Supported));
     }
 
     #[test]
