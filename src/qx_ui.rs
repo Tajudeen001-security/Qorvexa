@@ -2241,6 +2241,44 @@ mod tests {
     }
 
     #[test]
+    fn accessibility_actions_focus_activate_set_text_and_emit_events() {
+        struct RecordingBackend;
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"
+            component AccessibleActions {
+                state email: string = "old"
+                state accepted: boolean = false
+                text_input("Email", "name@example.com", email)
+                checkbox("Accept terms", accepted)
+                button("Continue") {}
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(document, QxRect {
+            x: 0.0, y: 0.0, width: 320.0, height: 180.0,
+        }, QxLayoutConfig::default()).unwrap();
+        let mut backend = RecordingBackend;
+        assert!(session.dispatch_accessibility_action(&[0], QxAccessibilityAction::Focus, &mut backend).unwrap());
+        assert_eq!(session.focused_path(), Some(&[0][..]));
+        let focused = session.take_accessibility_events();
+        assert_eq!(focused[0].kind, QxAccessibilityEventKind::Focused);
+        assert_eq!(focused[0].label.as_deref(), Some("Email"));
+
+        assert!(session.dispatch_accessibility_action(&[0], QxAccessibilityAction::SetText("new@example.com".into()), &mut backend).unwrap());
+        assert_eq!(session.runtime().state("email"), Some(&QxValue::String("new@example.com".into())));
+        assert_eq!(session.take_accessibility_events()[0].kind, QxAccessibilityEventKind::ValueChanged);
+
+        assert!(session.dispatch_accessibility_action(&[1], QxAccessibilityAction::SetChecked(true), &mut backend).unwrap());
+        assert_eq!(session.runtime().state("accepted"), Some(&QxValue::Boolean(true)));
+        assert_eq!(session.take_accessibility_events()[0].value.as_deref(), Some("checked"));
+
+        assert!(session.dispatch_accessibility_action(&[2], QxAccessibilityAction::Activate, &mut backend).unwrap());
+        assert_eq!(session.take_accessibility_events()[0].kind, QxAccessibilityEventKind::Activated);
+    }
+
+    #[test]
     fn accessibility_metadata_survives_semantic_frame_lowering() {
         let source = r#"
             component AccessibleForm {
