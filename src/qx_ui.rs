@@ -2356,6 +2356,45 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_dispatcher_handles_selection_editing_and_history_shortcuts() {
+        struct CaptureBackend;
+        impl QxRenderBackend for CaptureBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"
+            component Form {
+                state value: string = "hello"
+                text_input("Value", "Type", value)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 240.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let mut backend = CaptureBackend;
+        session.focus_next(false);
+        let ctrl = QxKeyModifiers { control: true, ..QxKeyModifiers::default() };
+        let shift = QxKeyModifiers { shift: true, ..QxKeyModifiers::default() };
+        let key = |key, modifiers| QxKeyEvent { key, modifiers };
+
+        assert!(session.dispatch_key(key(QxKey::A, ctrl), &mut backend).unwrap());
+        assert_eq!(session.text_selection(), Some(0..5));
+        assert!(session.dispatch_key(key(QxKey::Character("world".into()), QxKeyModifiers::default()), &mut backend).unwrap());
+        assert_eq!(session.focused_text_value().as_deref(), Some("world"));
+        assert!(session.dispatch_key(key(QxKey::Z, ctrl), &mut backend).unwrap());
+        assert_eq!(session.focused_text_value().as_deref(), Some("hello"));
+        assert!(session.dispatch_key(key(QxKey::Y, ctrl), &mut backend).unwrap());
+        assert_eq!(session.focused_text_value().as_deref(), Some("world"));
+        assert!(session.dispatch_key(key(QxKey::Home, QxKeyModifiers::default()), &mut backend).unwrap());
+        assert!(session.dispatch_key(key(QxKey::ArrowRight, shift), &mut backend).unwrap());
+        assert_eq!(session.text_selection(), Some(0..1));
+        assert!(session.dispatch_key(key(QxKey::C, ctrl), &mut backend).unwrap());
+        assert_eq!(session.clipboard_contents(), Some("w"));
+        assert!(!session.dispatch_key(key(QxKey::Escape, QxKeyModifiers { alt: true, ..QxKeyModifiers::default() }), &mut backend).unwrap());
+    }
+
+    #[test]
     fn focused_text_wheel_scrolls_and_clamps_to_content() {
         struct CaptureBackend { frame: Option<QxRenderFrame> }
         impl QxRenderBackend for CaptureBackend {
