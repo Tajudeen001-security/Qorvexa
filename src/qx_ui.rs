@@ -2072,6 +2072,12 @@ mod tests {
         assert!(frame.commands.iter().any(|command| matches!(
             &command.primitive, QxRenderPrimitive::Checkbox { checked: true, .. }
         )));
+        let email_node = frame.accessibility_nodes.iter().find(|node| node.label.as_deref() == Some("Email")).unwrap();
+        assert_eq!(email_node.role, AccessibilityRole::TextInput);
+        assert_eq!(email_node.value.as_deref(), Some("a@b.com"));
+        assert!(email_node.focusable);
+        let checkbox_node = frame.accessibility_nodes.iter().find(|node| node.label.as_deref() == Some("Accept")).unwrap();
+        assert_eq!(checkbox_node.value.as_deref(), Some("checked"));
     }
 
     #[test]
