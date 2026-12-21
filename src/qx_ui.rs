@@ -930,9 +930,9 @@ impl QxUiSession {
         Ok(frame)
     }
 
-    /// Hit-test a logical pointer release against the current layout. Buttons
-    /// activate and checkboxes toggle; other widgets are left to host-specific
-    /// focus/text-input adapters. Returns None when no actionable control is hit.
+    /// Hit-test a logical pointer release. Buttons activate, checkboxes toggle,
+    /// and text inputs receive focus with a caret placed at the nearest character.
+    /// Returns None when no actionable control is hit.
     pub fn dispatch_pointer_release<B: QxRenderBackend>(
         &mut self, x: f32, y: f32, backend: &mut B,
     ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
@@ -948,6 +948,23 @@ impl QxUiSession {
             }
             let widget = widget_at_path(&self.runtime.document.root, &item.path)
                 .ok_or_else(|| QxUiError("layout path does not exist in UI document".into()))?;
+            if widget.kind == WidgetKind::TextInput {
+                let name = match widget.value.as_ref() {
+                    Some(QxValue::Binding(name)) => name,
+                    _ => return Err(QxUiError("text input has no string state binding".into())),
+                };
+                let text = match self.runtime.state(name) {
+                    Some(QxValue::String(value)) => value,
+                    _ => return Err(QxUiError("text input state is not a string".into())),
+                };
+                self.focused_path = Some(item.path.clone());
+                self.cursor_byte = text_byte_at_pointer(text, bounds, x);
+                self.selection_anchor = None;
+                self.undo_stack.retain(|(path, _, _, _)| path != &item.path);
+                self.redo_stack.retain(|(path, _, _, _)| path != &item.path);
+                let frame = self.present(backend)?;
+                return Ok(Some((0, frame)));
+            }
             let (event, value) = match widget.kind {
                 WidgetKind::Button => (QxEventKind::Activate, None),
                 WidgetKind::Checkbox => {
@@ -981,6 +998,15 @@ impl QxUiSession {
         let frame = self.present(backend)?;
         Ok((applied, frame))
     }
+}
+
+fn text_byte_at_pointer(text: &str, bounds: QxRect, x: f32) -> usize {
+    let relative = ((x - bounds.x - 6.0) / 6.0).max(0.0);
+    let target = (relative + 0.5).floor() as usize;
+    text.char_indices()
+        .nth(target)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
 }
 
 fn previous_char_boundary(value: &str, cursor: usize) -> usize {
@@ -1921,6 +1947,41 @@ mod tests {
         assert_eq!(backend.frames, 2);
         assert!(session.dispatch_pointer_release(-1.0, -1.0, &mut backend).unwrap().is_none());
         assert!(session.dispatch_pointer_release(f32::NAN, 0.0, &mut backend).is_err());
+    }
+
+    #[test]
+    fn pointer_release_focuses_text_input_and_places_unicode_safe_caret() {
+        struct CaptureBackend { frame: Option<QxRenderFrame> }
+        impl QxRenderBackend for CaptureBackend {
+            fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String> {
+                self.frame = Some(frame.clone());
+                Ok(())
+            }
+        }
+        let source = r#"
+            component Form {
+                state email: string = "a😀bc"
+                text_input("Email", "Type email", email)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 220.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let layout = layout_document_with_config(
+            &session.runtime().resolved_document().unwrap(), session.viewport(),
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let input = layout.boxes.iter().find(|item| item.path == vec![0]).unwrap().bounds;
+        let mut backend = CaptureBackend { frame: None };
+        let result = session.dispatch_pointer_release(
+            input.x + 6.0 + 12.0, input.y + input.height / 2.0, &mut backend,
+        ).unwrap();
+        assert!(result.is_some());
+        assert_eq!(session.focused_path(), Some(&[0][..]));
+        assert_eq!(backend.frame.unwrap().cursor_byte, Some(5));
+        assert_eq!(session.text_selection(), None);
     }
 
     fn ui_session_rejects_invalid_resize_without_losing_previous_viewport() {
