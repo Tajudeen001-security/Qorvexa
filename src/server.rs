@@ -178,6 +178,31 @@ mod tests {
     }
 
     #[test]
+    fn serves_a_real_http_request_through_the_qorvexa_handler() {
+        use std::net::TcpListener;
+        use std::thread;
+        let app = framework::parse_application_source(
+            "application TestApp {\n route GET \"/\" => hello\n}"
+        ).unwrap();
+        let handlers = "fn hello(request) { return \"Hello from Qorvexa\"; }";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let app_thread = app.clone();
+        let handlers_thread = handlers.to_string();
+        let worker = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle_connection(stream, &app_thread, &handlers_thread).unwrap();
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        client.write_all(b"GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n").unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        worker.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.ends_with("Hello from Qorvexa"));
+    }
+
+    #[test]
     fn rejects_duplicate_or_oversized_content_length() {
         assert_eq!(parse_head("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n").unwrap_err().0, 400);
         assert_eq!(parse_head(&format!("POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1)).unwrap_err().0, 413);
