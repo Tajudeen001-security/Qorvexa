@@ -82,7 +82,7 @@ pub fn build_application(
     files.push(routes_path);
 
     let relative_files = files.iter().map(|path| {
-        path.strip_prefix(output_dir).unwrap_or(path).to_string_lossy().replace('\\\\', "/")
+        path.strip_prefix(output_dir).unwrap_or(path).to_string_lossy().replace('\\', "/")
     }).collect::<Vec<_>>();
     let build_manifest = serde_json::json!({
         "schemaVersion": 1,
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn builder_rejects_missing_route_component_without_reporting_success() {
-        let app = framework::parse_application_source("application Missing { route GET \\\"/\\\" => missing_page }").unwrap();
+        let app = framework::parse_application_source(r#"application Missing { route GET "/" => missing_page }"#).unwrap();
         let base = std::env::temp_dir().join(format!("qorvexa-build-missing-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
