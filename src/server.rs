@@ -564,6 +564,7 @@ mod tests {
 
         let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
         client.write_all(request).await.unwrap();
+        client.shutdown().await.unwrap();
         let mut response = Vec::new();
         tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut response))
             .await.unwrap().unwrap();
@@ -573,7 +574,7 @@ mod tests {
 
     #[tokio::test]
     async fn async_host_times_out_slow_request_headers_with_408() {
-        use tokio::io::AsyncReadExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
         let app = framework::parse_application_source(
