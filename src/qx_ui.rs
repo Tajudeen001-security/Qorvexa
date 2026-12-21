@@ -2330,6 +2330,59 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_keyboard_and_pointer_interactions_emit_accessibility_events() {
+        struct RecordingBackend;
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"
+            component NativeAccessibility {
+                state email: string = ""
+                state accepted: boolean = false
+                text_input("Email", "name@example.com", email)
+                checkbox("Accept terms", accepted)
+                button("Continue") {}
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(document, QxRect {
+            x: 0.0, y: 0.0, width: 320.0, height: 180.0,
+        }, QxLayoutConfig::default()).unwrap();
+        let mut backend = RecordingBackend;
+
+        assert_eq!(session.focus_next(false), Some(vec![0]));
+        assert_eq!(session.take_accessibility_events()[0].kind, QxAccessibilityEventKind::Focused);
+        session.dispatch_focused_text("a", &mut backend).unwrap();
+        let changed = session.take_accessibility_events();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].kind, QxAccessibilityEventKind::ValueChanged);
+        assert_eq!(changed[0].value.as_deref(), Some("a"));
+
+        assert_eq!(session.focus_next(false), Some(vec![1]));
+        session.take_accessibility_events();
+        assert!(session.dispatch_key(QxKeyEvent {
+            key: QxKey::Enter,
+            modifiers: QxKeyModifiers { control: false, shift: false, alt: false },
+        }, &mut backend).unwrap());
+        let toggled = session.take_accessibility_events();
+        assert_eq!(toggled.len(), 1);
+        assert_eq!(toggled[0].kind, QxAccessibilityEventKind::ValueChanged);
+        assert_eq!(toggled[0].value.as_deref(), Some("checked"));
+
+        let document = session.runtime().resolved_document().unwrap();
+        let layout = layout_document_with_config(&document, session.viewport(), QxLayoutConfig::default()).unwrap();
+        let button = layout.boxes.iter().find(|item| item.path == vec![2]).unwrap().bounds;
+        let x = button.x + button.width / 2.0;
+        let y = button.y + button.height / 2.0;
+        session.dispatch_pointer_release(x, y, &mut backend).unwrap();
+        let activated = session.take_accessibility_events();
+        assert_eq!(activated.len(), 1);
+        assert_eq!(activated[0].kind, QxAccessibilityEventKind::Activated);
+        assert_eq!(activated[0].label.as_deref(), Some("Continue"));
+    }
+
+    #[test]
+    #[test]
     fn accessibility_metadata_survives_semantic_frame_lowering() {
         let source = r#"
             component AccessibleForm {
