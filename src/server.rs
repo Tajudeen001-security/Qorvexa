@@ -93,9 +93,11 @@ fn reason_phrase(status: u16) -> &'static str {
 }
 
 fn validated_or_internal_error(response: HttpResponse) -> HttpResponse {
-    match response.validate().and_then(|_| validate_wire_response(&response).map_err(|error| framework::FrameworkError(error.to_string()))) {
-        Ok(()) => response,
-        Err(error) => {
+    let validation_error = response.validate().err().map(|error| error.to_string())
+        .or_else(|| validate_wire_response(&response).err().map(|error| error.to_string()));
+    match validation_error {
+        None => response,
+        Some(error) => {
             eprintln!("Qorvexa rejected an invalid handler response: {error}");
             plain(500, "Internal Server Error")
         }
@@ -136,7 +138,9 @@ fn write_response(stream: &mut TcpStream, response: HttpResponse) -> std::io::Re
     if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
         headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
     }
-    headers.push(("Content-Length".into(), response.body.as_bytes().len().to_string()));
+    if !matches!(response.status, 204 | 304) {
+        headers.push(("Content-Length".into(), response.body.as_bytes().len().to_string()));
+    }
     headers.push(("Connection".into(), "close".into()));
     headers.push(("X-Content-Type-Options".into(), "nosniff".into()));
     write!(stream, "HTTP/1.1 {} {}\r\n", response.status, reason)?;
@@ -553,7 +557,9 @@ async fn write_async_response(
     if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
         headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
     }
-    headers.push(("Content-Length".into(), response.body.len().to_string()));
+    if !matches!(response.status, 204 | 304) {
+        headers.push(("Content-Length".into(), response.body.len().to_string()));
+    }
     headers.push(("Connection".into(), "close".into()));
     headers.push(("X-Content-Type-Options".into(), "nosniff".into()));
     stream.write_all(format!("HTTP/1.1 {} {}\r\n", response.status, reason).as_bytes()).await?;
@@ -903,6 +909,14 @@ mod tests {
         assert_eq!(safe.status, 500);
         assert_eq!(safe.body, "Internal Server Error");
         assert!(safe.headers.is_empty());
+    }
+
+    #[test]
+    fn no_content_and_not_modified_responses_omit_content_length() {
+        for status in [204, 304] {
+            let response = HttpResponse::new(status, "").unwrap();
+            assert!(!matches!(response.status, 204 | 304) || response.body.is_empty());
+        }
     }
 
     #[test]
