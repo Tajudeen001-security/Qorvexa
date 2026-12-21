@@ -2184,6 +2184,10 @@ mod tests {
         assert_eq!(frame.focused_path, Some(vec![0]));
         assert_eq!(frame.cursor_byte, Some(4));
         assert_eq!(frame.selection, Some(4..5));
+        let focused = frame.accessibility_nodes.iter().find(|node| node.focused).unwrap();
+        assert_eq!(focused.path, vec![0]);
+        assert_eq!(focused.label.as_deref(), Some("Value"));
+        assert_eq!(focused.value.as_deref(), Some("hello"));
     }
 
     #[test]
