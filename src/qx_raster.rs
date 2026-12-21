@@ -659,6 +659,9 @@ mod tests {
         let frame = QxRenderFrame {
             component_name: "editing".into(),
             viewport: QxRect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 },
+            focused_path: Some(vec![0]),
+            cursor_byte: Some(2),
+            selection: Some(1..3),
             commands: vec![QxRenderCommand {
                 path: vec![0],
                 bounds,
@@ -688,6 +691,9 @@ mod tests {
             component_name: "clip".into(),
             viewport: QxRect { x: 0.0, y: 0.0, width: 16.0, height: 16.0 },
             commands: Vec::new(),
+            focused_path: None,
+            cursor_byte: None,
+            selection: None,
         };
         renderer.submit_frame(&frame).unwrap();
         let image = renderer.image().unwrap();
