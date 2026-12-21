@@ -106,6 +106,20 @@ The browser target extends the core bundle with:
 The page runtime now accepts a same-origin page map generated from the application route declarations, so the root route and additional Qorvexa pages can resolve to manifests in the compiled bundle. This is a static browser target, not a server runtime: API route execution, authentication, persistence and server-side rendering are not bundled as executable services. Hosting still requires deploying the generated output to a static host with history fallback configured. Browser end-to-end testing and CI success are still required before calling this production-ready.
 
 
+## Tokio async HTTP host v1
+
+The CLI HTTP server now uses a Tokio multi-thread runtime and a non-blocking TCP listener. Per-connection request parsing and response writing use Tokio asynchronous socket I/O. A semaphore applies backpressure before accepting more connections, with the connection limit capped at eight. Handler execution is dispatched to Tokio's blocking pool because the current Qorvexa interpreter is synchronous; this prevents interpreter work from blocking the async network reactor.
+
+Run it with the same command:
+
+```sh
+cargo run -- serve examples/http_app.qvx examples/http_handlers.qvx
+```
+
+This is a hybrid async host, not yet an async language interpreter or a complete production server. It still handles one request per connection and has no TLS, chunked transfer decoding, multipart support, persistent connections, authentication/session store, or host-managed external service lifecycle. The async CLI host currently has no signal-driven graceful shutdown; the earlier synchronous host API retains an explicit shutdown-flag entry point for embedding and tests. Do not expose it directly to untrusted public traffic.
+
+A Tokio TCP integration test exercises the async socket path. Rust CI must pass before describing this milestone as verified.
+
 ## HTTP server host v1
 
 Qorvexa now includes an experimental TCP/HTTP host adapter that connects real HTTP/1.x requests to the existing in-process framework executor. It parses a bounded request, resolves the declared application route, constructs a Qorvexa request value, runs declared middleware and the selected handler, then serializes the resulting Qorvexa HTTP response.
