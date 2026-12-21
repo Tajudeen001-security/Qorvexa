@@ -1004,12 +1004,35 @@ impl QxUiSession {
         Ok(())
     }
 
+    /// Scroll the focused text input by visual lines. Positive values move
+    /// toward later content; negative values move toward the beginning.
+    /// The caret is kept visible if scrolling would otherwise hide it.
+    pub fn scroll_focused_text_lines<B: QxRenderBackend>(
+        &mut self, delta: i32, backend: &mut B,
+    ) -> Result<Option<QxRenderFrame>, QxUiError> {
+        if delta == 0 { return Ok(None); }
+        let Some(path) = self.focused_path.clone() else { return Ok(None); };
+        let Some(value) = self.focused_text_value() else { return Ok(None); };
+        let document = self.runtime.resolved_document()?;
+        let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
+        let Some((bounds, visual)) = self.text_layout_for_path(&path, &value, &layout) else {
+            return Ok(None);
+        };
+        let visible = ((bounds.height - 8.0).max(0.0) / visual.line_height).floor().max(1.0) as usize;
+        let maximum = visual.lines.len().saturating_sub(visible);
+        self.text_scroll_lines = if delta < 0 {
+            self.text_scroll_lines.saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            self.text_scroll_lines.saturating_add(delta as usize).min(maximum)
+        }.min(maximum);
+        self.present(backend).map(Some)
+    }
+
     /// Resolve state, calculate layout, build a frame and submit it to a host.
     pub fn present<B: QxRenderBackend>(&mut self, backend: &mut B) -> Result<QxRenderFrame, QxUiError> {
         let document = self.runtime.resolved_document()?;
         let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
         let mut frame = build_render_frame(&document, &layout)?;
-        self.text_scroll_lines = 0;
         if let Some(path) = self.focused_path.as_ref() {
             if widget_at_path(&self.runtime.document.root, path)
                 .is_some_and(|widget| widget.kind == WidgetKind::TextInput)
