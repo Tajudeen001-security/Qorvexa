@@ -63,6 +63,8 @@ pub struct QxLayoutConfig {
     pub cross_alignment: QxCrossAlignment,
     /// Optional fixed cross-axis size; `None` stretches to the available space.
     pub cross_size: Option<f32>,
+    /// Optional fixed size along the row/column direction.
+    pub main_size: Option<f32>,
 }
 
 impl Default for QxLayoutConfig {
@@ -73,6 +75,7 @@ impl Default for QxLayoutConfig {
             main_alignment: QxMainAlignment::Start,
             cross_alignment: QxCrossAlignment::Stretch,
             cross_size: None,
+            main_size: None,
         }
     }
 }
@@ -98,6 +101,7 @@ pub fn layout_document_with_config(
     if !config.padding.is_finite() || config.padding < 0.0
         || !config.gap.is_finite() || config.gap < 0.0
         || config.cross_size.is_some_and(|size| !size.is_finite() || size < 0.0)
+        || config.main_size.is_some_and(|size| !size.is_finite() || size < 0.0)
     {
         return Err(QxUiError("layout padding and gap must be finite and non-negative".into()));
     }
@@ -137,7 +141,7 @@ fn layout_widget(
     let cross_extent = if horizontal { inner.height } else { inner.width };
     let gaps = config.gap * count.saturating_sub(1) as f32;
     let available = (extent - gaps).max(0.0);
-    let slot = available / count as f32;
+    let slot = config.main_size.unwrap_or(available / count as f32).min(extent);
     let used = slot * count as f32 + gaps;
     let leading = match config.main_alignment {
         QxMainAlignment::Start | QxMainAlignment::SpaceBetween => 0.0,
@@ -778,6 +782,7 @@ mod tests {
             main_alignment: QxMainAlignment::SpaceBetween,
             cross_alignment: QxCrossAlignment::Center,
             cross_size: Some(40.0),
+            main_size: Some(60.0),
         };
         let result = layout_document_with_config(&document, QxRect {
             x: 0.0, y: 0.0, width: 300.0, height: 100.0,
@@ -785,9 +790,11 @@ mod tests {
         let first = result.boxes.iter().find(|item| item.path == vec![0]).unwrap();
         let second = result.boxes.iter().find(|item| item.path == vec![1]).unwrap();
         assert_eq!(first.bounds.x, 10.0);
+        assert_eq!(first.bounds.width, 60.0);
         assert_eq!(first.bounds.y, 30.0);
         assert_eq!(first.bounds.height, 40.0);
-        assert_eq!(second.bounds.x, 160.0);
+        assert_eq!(second.bounds.x, 230.0);
+        assert_eq!(second.bounds.width, 60.0);
         assert_eq!(second.bounds.y, 30.0);
     }
 
