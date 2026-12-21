@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn builder_rejects_missing_route_component_without_reporting_success() {
-        let app = framework::parse_application_source(r#"application Missing { route GET "/" => missing_page }"#).unwrap();
+        let app = framework::parse_application_source(r#"application Missing {\n route GET "/" => missing_page\n}"#).unwrap();
         let base = std::env::temp_dir().join(format!("qorvexa-build-missing-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
