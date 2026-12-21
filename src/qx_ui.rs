@@ -292,7 +292,35 @@ pub enum AccessibilityRole { Application, Group, Button, Text, TextInput, Checkb
 pub struct QxAccessibility {
     pub role: AccessibilityRole,
     pub label: Option<String>,
+    pub description: Option<String>,
+    pub hint: Option<String>,
+    pub required: bool,
+    pub invalid: bool,
+    pub live_region: QxLiveRegion,
     pub focusable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QxLiveRegion {
+    #[default]
+    Off,
+    Polite,
+    Assertive,
+}
+
+impl Default for QxAccessibility {
+    fn default() -> Self {
+        Self {
+            role: AccessibilityRole::Generic,
+            label: None,
+            description: None,
+            hint: None,
+            required: false,
+            invalid: false,
+            live_region: QxLiveRegion::Off,
+            focusable: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1436,7 +1464,7 @@ pub fn lower_component(component: &Component) -> QxUiDocument {
         component_name: component.name.clone(), states,
         form_rules: collect_form_rules(&component.elements),
         root: QxWidget { kind: WidgetKind::Surface, layout: LayoutMode::Column,
-            role: "component-root", accessibility: QxAccessibility { role: AccessibilityRole::Application, label: Some(component.name.clone()), focusable: false }, value: None,
+            role: "component-root", accessibility: QxAccessibility { role: AccessibilityRole::Application, label: Some(component.name.clone()), focusable: false, ..QxAccessibility::default() }, value: None,
             children: lower_elements(&component.elements), event_bindings: Vec::new() },
     }
 }
@@ -1473,29 +1501,29 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
                     crate::ui_dsl::UiAction::Increment { amount, .. } => QxStateOperation::Increment(*amount),
                 },
             }).collect();
-            QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action", accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true },
+            QxWidget { kind: WidgetKind::Button, layout: LayoutMode::Flow, role: "action", accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true, ..QxAccessibility::default() },
                 value: Some(QxValue::String(label.clone())), children: Vec::new(), event_bindings }
         }
         UiElement::TextInput { label, placeholder, state, .. } => QxWidget {
             kind: WidgetKind::TextInput, layout: LayoutMode::Flow, role: "text-input",
-            accessibility: QxAccessibility { role: AccessibilityRole::TextInput, label: Some(label.clone()), focusable: true },
+            accessibility: QxAccessibility { role: AccessibilityRole::TextInput, label: Some(label.clone()), focusable: true, ..QxAccessibility::default() },
             value: Some(QxValue::Binding(state.clone())),
             children: vec![QxWidget {
                 kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "placeholder",
-                accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(placeholder.clone()), focusable: false },
+                accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(placeholder.clone()), focusable: false, ..QxAccessibility::default() },
                 value: Some(QxValue::String(placeholder.clone())), children: Vec::new(), event_bindings: Vec::new(),
             }],
             event_bindings: vec![QxEventBinding { event: QxEventKind::Input, state_name: state.clone(), operation: QxStateOperation::SetFromEvent }],
         },
         UiElement::Checkbox { label, state } => QxWidget {
             kind: WidgetKind::Checkbox, layout: LayoutMode::Flow, role: "checkbox",
-            accessibility: QxAccessibility { role: AccessibilityRole::Checkbox, label: Some(label.clone()), focusable: true },
+            accessibility: QxAccessibility { role: AccessibilityRole::Checkbox, label: Some(label.clone()), focusable: true, ..QxAccessibility::default() },
             value: Some(QxValue::Binding(state.clone())), children: Vec::new(),
             event_bindings: vec![QxEventBinding { event: QxEventKind::Change, state_name: state.clone(), operation: QxStateOperation::SetFromEvent }],
         },
         UiElement::Image { source, alt } => QxWidget {
             kind: WidgetKind::Image, layout: LayoutMode::Flow, role: "image",
-            accessibility: QxAccessibility { role: AccessibilityRole::Image, label: Some(alt.clone()), focusable: false },
+            accessibility: QxAccessibility { role: AccessibilityRole::Image, label: Some(alt.clone()), focusable: false, ..QxAccessibility::default() },
             value: Some(QxValue::String(source.clone())), children: Vec::new(), event_bindings: Vec::new(),
         },
         UiElement::Text(value) => {
@@ -1503,7 +1531,7 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
                 UiLiteralOrBinding::Literal(value) => literal(value.clone()),
                 UiLiteralOrBinding::Binding(name) => QxValue::Binding(name.clone()),
             };
-            QxWidget { kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "text", accessibility: QxAccessibility { role: AccessibilityRole::Text, label: match &value { QxValue::String(text) => Some(text.clone()), _ => None }, focusable: false },
+            QxWidget { kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "text", accessibility: QxAccessibility { role: AccessibilityRole::Text, label: match &value { QxValue::String(text) => Some(text.clone()), _ => None }, focusable: false, ..QxAccessibility::default() },
                 value: Some(value), children: Vec::new(), event_bindings: Vec::new() }
         }
         UiElement::Container { layout, children } => QxWidget {
@@ -1514,7 +1542,7 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
                 UiLayoutKind::Column => LayoutMode::Column,
                 UiLayoutKind::Overlay => LayoutMode::Overlay,
             },
-            role: "layout-container", accessibility: QxAccessibility { role: AccessibilityRole::Group, label: None, focusable: false }, value: None,
+            role: "layout-container", accessibility: QxAccessibility { role: AccessibilityRole::Group, label: None, focusable: false, ..QxAccessibility::default() }, value: None,
             children: lower_elements(children), event_bindings: Vec::new(),
         },
     }).collect()
@@ -1557,7 +1585,12 @@ pub struct QxAccessibilityNode {
     pub path: Vec<usize>,
     pub role: AccessibilityRole,
     pub label: Option<String>,
+    pub description: Option<String>,
+    pub hint: Option<String>,
     pub value: Option<String>,
+    pub required: bool,
+    pub invalid: bool,
+    pub live_region: QxLiveRegion,
     pub focusable: bool,
     pub focused: bool,
     pub enabled: bool,
@@ -1693,7 +1726,12 @@ pub fn build_render_frame(
             path: command.path.clone(),
             role: command.accessibility.role,
             label: command.accessibility.label.clone(),
+            description: command.accessibility.description.clone(),
+            hint: command.accessibility.hint.clone(),
             value,
+            required: command.accessibility.required,
+            invalid: command.accessibility.invalid,
+            live_region: command.accessibility.live_region,
             focusable: command.accessibility.focusable,
             focused: false,
             enabled: true,
