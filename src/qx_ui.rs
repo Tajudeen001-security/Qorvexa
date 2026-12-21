@@ -2251,6 +2251,38 @@ mod tests {
     }
 
     #[test]
+    fn focused_text_wheel_scrolls_and_clamps_to_content() {
+        struct CaptureBackend { frame: Option<QxRenderFrame> }
+        impl QxRenderBackend for CaptureBackend {
+            fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String> {
+                self.frame = Some(frame.clone());
+                Ok(())
+            }
+        }
+        let source = r#"
+            component Form {
+                state value: string = "abcdefghijklmnopqrstuvwx"
+                text_input("Value", "Type", value)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 54.0, height: 27.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let mut backend = CaptureBackend { frame: None };
+        session.focus_next(false);
+        session.cursor_byte = 0;
+        session.present(&mut backend).unwrap();
+        let frame = session.scroll_focused_text_lines(2, &mut backend).unwrap().unwrap();
+        assert_eq!(frame.text_scroll_lines, 2);
+        let frame = session.scroll_focused_text_lines(100, &mut backend).unwrap().unwrap();
+        assert!(frame.text_scroll_lines <= 6);
+        let frame = session.scroll_focused_text_lines(-100, &mut backend).unwrap().unwrap();
+        assert_eq!(frame.text_scroll_lines, 0);
+    }
+
+    #[test]
     fn visual_wrapping_drives_pointer_caret_vertical_navigation_and_scroll_metadata() {
         struct CaptureBackend { frame: Option<QxRenderFrame> }
         impl QxRenderBackend for CaptureBackend {
