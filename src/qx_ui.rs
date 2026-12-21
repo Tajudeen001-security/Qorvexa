@@ -56,7 +56,7 @@ pub fn measure_text(text: &str, metrics: QxTextMetrics) -> Result<QxSize, QxUiEr
     let mut widest = 0usize;
     for line in text.split('\n') {
         let columns = line.chars().count();
-        let wrapped_lines = max_columns.map(|limit| columns.max(1).div_ceil(limit)).unwrap_or(1);
+        let wrapped_lines = max_columns.map(|limit| (columns.max(1) + limit - 1) / limit).unwrap_or(1);
         lines += wrapped_lines;
         widest = widest.max(columns.min(max_columns.unwrap_or(usize::MAX)));
     }
@@ -177,6 +177,11 @@ pub fn layout_document_with_config(
     {
         return Err(QxUiError("layout padding and gap must be finite and non-negative".into()));
     }
+    if config.intrinsic_sizes.values().any(|size| {
+        !size.width.is_finite() || !size.height.is_finite() || size.width < 0.0 || size.height < 0.0
+    }) {
+        return Err(QxUiError("intrinsic sizes must be finite and non-negative".into()));
+    }
     let mut boxes = Vec::new();
     layout_widget(&document.root, viewport, &config, &mut Vec::new(), &mut boxes)?;
     Ok(QxLayoutResult { viewport, boxes })
@@ -228,11 +233,6 @@ fn layout_widget(
         child_path.push(index);
         config.intrinsic_sizes.get(&child_path).map(|size| if horizontal { size.width } else { size.height })
     }).collect();
-    if config.intrinsic_sizes.values().any(|size| {
-        !size.width.is_finite() || !size.height.is_finite() || size.width < 0.0 || size.height < 0.0
-    }) {
-        return Err(QxUiError("intrinsic sizes must be finite and non-negative".into()));
-    }
     let sizes: Vec<f32> = if let Some(items) = weights {
         (0..count).map(|index| available * items[index] / weight_total).collect()
     } else if let Some(fixed) = config.main_size {
