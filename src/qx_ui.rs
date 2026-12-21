@@ -566,6 +566,7 @@ pub struct QxUiSession {
     layout: QxLayoutConfig,
     focused_path: Option<Vec<usize>>,
     cursor_byte: usize,
+    preferred_column: Option<usize>,
     selection_anchor: Option<usize>,
     clipboard: Option<String>,
     undo_stack: Vec<(Vec<usize>, String, usize, Option<usize>)>,
@@ -575,7 +576,7 @@ pub struct QxUiSession {
 impl QxUiSession {
     pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
         layout_document_with_config(&document, viewport, layout.clone())?;
-        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, preferred_column: None, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
     }
 
     pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
@@ -617,6 +618,69 @@ impl QxUiSession {
         self.focused_path.clone()
     }
 
+    /// Move vertically by one explicit text line, preserving the preferred column.
+    pub fn move_cursor_up(&mut self, extend_selection: bool) {
+        self.move_cursor_vertical(true, extend_selection);
+    }
+
+    pub fn move_cursor_down(&mut self, extend_selection: bool) {
+        self.move_cursor_vertical(false, extend_selection);
+    }
+
+    fn move_cursor_vertical(&mut self, upward: bool, extend_selection: bool) {
+        let previous = self.cursor_byte;
+        if let Some(value) = self.focused_text_value() {
+            let column = *self.preferred_column.get_or_insert_with(|| {
+                text_line_column(&value, self.cursor_byte)
+            });
+            if let Some(target) = vertical_text_cursor(&value, self.cursor_byte, column, upward) {
+                self.cursor_byte = target;
+            }
+        }
+        self.update_selection_anchor(extend_selection, previous);
+    }
+
+    /// Move to the start/end of the current explicit line.
+    pub fn move_cursor_line_home(&mut self, extend_selection: bool) {
+        let previous = self.cursor_byte;
+        if let Some(value) = self.focused_text_value() {
+            self.cursor_byte = value[..self.cursor_byte.min(value.len())]
+                .rfind('\n').map(|index| index + 1).unwrap_or(0);
+        }
+        self.preferred_column = None;
+        self.update_selection_anchor(extend_selection, previous);
+    }
+
+    pub fn move_cursor_line_end(&mut self, extend_selection: bool) {
+        let previous = self.cursor_byte;
+        if let Some(value) = self.focused_text_value() {
+            let cursor = self.cursor_byte.min(value.len());
+            self.cursor_byte = value[cursor..]
+                .find('\n').map(|offset| cursor + offset).unwrap_or(value.len());
+        }
+        self.preferred_column = None;
+        self.update_selection_anchor(extend_selection, previous);
+    }
+
+    /// Move across whitespace-delimited words without splitting UTF-8 characters.
+    pub fn move_cursor_word_left(&mut self, extend_selection: bool) {
+        let previous = self.cursor_byte;
+        if let Some(value) = self.focused_text_value() {
+            self.cursor_byte = previous_word_boundary(&value, self.cursor_byte);
+        }
+        self.preferred_column = None;
+        self.update_selection_anchor(extend_selection, previous);
+    }
+
+    pub fn move_cursor_word_right(&mut self, extend_selection: bool) {
+        let previous = self.cursor_byte;
+        if let Some(value) = self.focused_text_value() {
+            self.cursor_byte = next_word_boundary(&value, self.cursor_byte);
+        }
+        self.preferred_column = None;
+        self.update_selection_anchor(extend_selection, previous);
+    }
+
     /// Current text selection as a UTF-8 byte range, if non-empty.
     pub fn text_selection(&self) -> Option<std::ops::Range<usize>> {
         let anchor = self.selection_anchor?;
@@ -626,6 +690,7 @@ impl QxUiSession {
     /// Move the focused text cursor by one Unicode scalar value.
     pub fn move_cursor_left(&mut self, extend_selection: bool) {
         let previous_cursor = self.cursor_byte;
+        self.preferred_column = None;
         if let Some(path) = self.focused_path.as_ref() {
             if let Some(widget) = widget_at_path(&self.runtime.document.root, path) {
                 if let Some(QxValue::Binding(name)) = widget.value.as_ref() {
@@ -640,6 +705,7 @@ impl QxUiSession {
 
     pub fn move_cursor_right(&mut self, extend_selection: bool) {
         let previous_cursor = self.cursor_byte;
+        self.preferred_column = None;
         if let Some(path) = self.focused_path.as_ref() {
             if let Some(widget) = widget_at_path(&self.runtime.document.root, path) {
                 if let Some(QxValue::Binding(name)) = widget.value.as_ref() {
@@ -679,6 +745,7 @@ impl QxUiSession {
     pub fn move_cursor_home(&mut self, extend_selection: bool) {
         let previous = self.cursor_byte;
         self.cursor_byte = 0;
+        self.preferred_column = None;
         self.update_selection_anchor(extend_selection, previous);
     }
 
@@ -688,6 +755,7 @@ impl QxUiSession {
         if let Some(value) = self.focused_text_value() {
             self.cursor_byte = value.len();
         }
+        self.preferred_column = None;
         self.update_selection_anchor(extend_selection, previous);
     }
 
@@ -773,6 +841,7 @@ impl QxUiSession {
         let mut updated = current;
         updated.replace_range(range.clone(), "");
         self.cursor_byte = range.start;
+        self.preferred_column = None;
         self.selection_anchor = None;
         self.dispatch_and_present(&path, QxEventKind::Input, Some(QxValue::String(updated)), backend).map(Some)
     }
@@ -866,6 +935,7 @@ impl QxUiSession {
         updated.replace_range(range.clone(), text);
         self.record_undo(&path, &current);
         self.cursor_byte = range.start + text.len();
+        self.preferred_column = None;
         self.selection_anchor = None;
         let next = QxValue::String(updated);
         self.dispatch_and_present(&path, QxEventKind::Input, Some(next), backend).map(Some)
@@ -1033,6 +1103,52 @@ impl QxUiSession {
         let frame = self.present(backend)?;
         Ok((applied, frame))
     }
+}
+
+fn text_line_column(text: &str, cursor: usize) -> usize {
+    let cursor = cursor.min(text.len());
+    let start = text[..cursor].rfind('\n').map(|index| index + 1).unwrap_or(0);
+    text[start..cursor].chars().count()
+}
+
+fn vertical_text_cursor(text: &str, cursor: usize, column: usize, upward: bool) -> Option<usize> {
+    let cursor = cursor.min(text.len());
+    let current_start = text[..cursor].rfind('\n').map(|index| index + 1).unwrap_or(0);
+    let current_end = text[cursor..].find('\n').map(|offset| cursor + offset).unwrap_or(text.len());
+    let target_start = if upward {
+        if current_start == 0 { return None; }
+        text[..current_start - 1].rfind('\n').map(|index| index + 1).unwrap_or(0)
+    } else {
+        if current_end == text.len() { return None; }
+        current_end + 1
+    };
+    let target_end = text[target_start..].find('\n')
+        .map(|offset| target_start + offset).unwrap_or(text.len());
+    text[target_start..target_end].char_indices()
+        .nth(column)
+        .map(|(offset, _)| target_start + offset)
+        .or(Some(target_end))
+}
+
+fn previous_word_boundary(text: &str, cursor: usize) -> usize {
+    let prefix = &text[..cursor.min(text.len())];
+    let mut boundaries: Vec<(usize, char)> = prefix.char_indices().collect();
+    while boundaries.last().is_some_and(|(_, ch)| ch.is_whitespace()) {
+        boundaries.pop();
+    }
+    while boundaries.last().is_some_and(|(_, ch)| !ch.is_whitespace()) {
+        boundaries.pop();
+    }
+    boundaries.last().map(|(index, ch)| index + ch.len_utf8()).unwrap_or(0)
+}
+
+fn next_word_boundary(text: &str, cursor: usize) -> usize {
+    let start = cursor.min(text.len());
+    let suffix = &text[start..];
+    let mut iter = suffix.char_indices().peekable();
+    while iter.peek().is_some_and(|(_, ch)| !ch.is_whitespace()) { iter.next(); }
+    while iter.peek().is_some_and(|(_, ch)| ch.is_whitespace()) { iter.next(); }
+    iter.peek().map(|(index, _)| start + index).unwrap_or(text.len())
 }
 
 fn text_byte_at_pointer(text: &str, bounds: QxRect, x: f32) -> usize {
@@ -2017,6 +2133,34 @@ mod tests {
         assert_eq!(session.focused_path(), Some(&[0][..]));
         assert_eq!(backend.frame.unwrap().cursor_byte, Some(5));
         assert_eq!(session.text_selection(), None);
+    }
+
+    #[test]
+    fn multiline_cursor_navigation_and_word_selection_are_unicode_safe() {
+        let source = r#"
+            component Form {
+                state value: string = "one 😀\ntwo\nthree-long"
+                text_input("Value", "Type", value)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 240.0, height: 120.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        session.focus_next(false);
+        session.move_cursor_end(false);
+        session.move_cursor_up(false);
+        assert_eq!(session.cursor_byte, "one 😀\ntwo".len());
+        session.move_cursor_up(false);
+        assert_eq!(session.cursor_byte, "one 😀".len());
+        session.move_cursor_line_home(false);
+        session.move_cursor_word_right(false);
+        assert_eq!(&session.focused_text_value().unwrap()[..session.cursor_byte], "one ");
+        session.move_cursor_word_right(true);
+        assert_eq!(session.text_selection().map(|range| range.end - range.start), Some(4));
+        session.move_cursor_line_end(false);
+        assert_eq!(session.cursor_byte, "one 😀".len());
     }
 
     #[test]
