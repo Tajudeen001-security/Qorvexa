@@ -106,6 +106,82 @@ pub fn build_application(
     })
 }
 
+fn html_escape(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+/// Package a compiled Qorvexa application as a static browser application.
+/// The output is host-neutral static assets; route fallback configuration is
+/// emitted for common static hosts.
+pub fn build_browser_application(
+    app: &framework::ApplicationDefinition,
+    app_source_path: &Path,
+    output_dir: &Path,
+    runtime_dir: &Path,
+) -> Result<BuildReport, String> {
+    let mut report = build_application(app, app_source_path, output_dir)?;
+    let runtime_out = output_dir.join("runtime");
+    fs::create_dir_all(&runtime_out).map_err(|error| format!("cannot create '{}': {error}", runtime_out.display()))?;
+    let runtime_files = ["qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"];
+    for name in runtime_files {
+        let source = runtime_dir.join(name);
+        let destination = runtime_out.join(name);
+        fs::copy(&source, &destination)
+            .map_err(|error| format!("cannot copy browser runtime '{}': {error}", source.display()))?;
+        report.files.push(destination);
+    }
+
+    let mut page_map = serde_json::Map::new();
+    for route in &app.routes {
+        page_map.insert(route.handler.clone(), serde_json::Value::String(format!("/pages/{}.manifest.json", route.handler)));
+    }
+    let page_map_json = serde_json::to_string(&page_map).map_err(|error| error.to_string())?;
+    let title = html_escape(&app.name);
+    let index = format!(r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090d18">
+<title>{title}</title>
+<link rel="stylesheet" href="/runtime/qorvexa-web.css">
+</head>
+<body>
+<main id="qorvexa-app" data-qvx-page-host aria-live="polite"></main>
+<script type="application/json" data-qvx-routes="/routes.json"></script>
+<script type="application/json" data-qvx-page-map>{page_map_json}</script>
+<script src="/runtime/qorvexa-web.js" defer></script>
+<script src="/runtime/qorvexa-pages.js" defer></script>
+<script src="/runtime/qorvexa-navigation.js" defer></script>
+</body>
+</html>
+"#);
+    let index_path = output_dir.join("index.html");
+    write_atomic(&index_path, &index)?;
+    report.files.push(index_path);
+
+    let netlify = "[[redirects]]\n  from = \"/*\"\n  to = \"/index.html\"\n  status = 200\n";
+    let netlify_path = output_dir.join("netlify.toml");
+    write_atomic(&netlify_path, netlify)?;
+    report.files.push(netlify_path);
+
+    let browser_manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "target": "browser",
+        "application": app.name,
+        "entry": "index.html",
+        "routeManifest": "routes.json",
+        "pageDirectory": "pages/",
+        "runtimeDirectory": "runtime/",
+        "historyFallback": "netlify.toml",
+    });
+    let target_path = output_dir.join("browser.json");
+    write_atomic(&target_path, &serde_json::to_string_pretty(&browser_manifest).map_err(|error| error.to_string())?)?;
+    report.files.push(target_path);
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
