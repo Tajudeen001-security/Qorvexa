@@ -5,11 +5,17 @@ edition = "2021"
 description = "Early compiler foundation for the Qorvexa programming language"
 readme = "README.md"
 
+[lib]
+name = "qorvexa"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "qorvexa"
 path = "src/main.rs"
 
 [dependencies]
+jni = "0.21"
 postgres = { version = "0.19", features = ["with-serde_json-1"] }
 postgres-native-tls = "0.5"
 native-tls = "0.2"
