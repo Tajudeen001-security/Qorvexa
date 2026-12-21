@@ -503,7 +503,7 @@ fn draw_text_viewport(image: &mut QxRasterImage, clip: QxRect, text: &str, color
     let start_x = x;
     let max_x = (clip.x + clip.width).floor() as i32;
     for character in text.chars() {
-        if character == '\\n' { x = start_x; y += 9; continue; }
+        if character == '\n' { x = start_x; y += 9; continue; }
         if x + 5 > max_x { x = start_x; y += 9; }
         let rows = glyph(character);
         for (row, bits) in rows.iter().enumerate() {
@@ -532,7 +532,7 @@ fn draw_text_selection_viewport(
     let start_x = x;
     let max_x = (clip.x + clip.width).floor() as i32;
     for (byte, character) in text.char_indices() {
-        if character == '\\n' { x = start_x; y += 9; continue; }
+        if character == '\n' { x = start_x; y += 9; continue; }
         if x + 5 > max_x { x = start_x; y += 9; }
         let end = byte + character.len_utf8();
         if byte < range.end && end > range.start {
@@ -560,7 +560,7 @@ fn draw_text_cursor_viewport(
             }, color, clip);
             return;
         }
-        if character == '\\n' { x = start_x; y += 9; continue; }
+        if character == '\n' { x = start_x; y += 9; continue; }
         if x + 5 > max_x { x = start_x; y += 9; }
         x += 6;
     }
