@@ -359,6 +359,7 @@ pub trait QxAccessibilityBridge {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QxAccessibilityAction {
     Focus,
+    ClearFocus,
     Activate,
     SetText(String),
     SetChecked(bool),
@@ -697,6 +698,17 @@ impl QxUiSession {
             .ok_or_else(|| QxUiError("accessibility action path does not exist".into()))?;
         let label = widget.accessibility.label.clone();
         match action {
+            QxAccessibilityAction::ClearFocus => {
+                if self.focused_path.as_deref() != Some(path) { return Ok(false); }
+                self.focused_path = None;
+                self.selection_anchor = None;
+                self.preferred_column = None;
+                self.text_scroll_lines = 0;
+                self.preserve_text_scroll = false;
+                self.accessibility_events.push(QxAccessibilityEvent {
+                    kind: QxAccessibilityEventKind::FocusCleared, path: path.to_vec(), label, value: None,
+                });
+            }
             QxAccessibilityAction::Focus => {
                 if !widget.accessibility.focusable { return Ok(false); }
                 if self.focused_path.as_deref() != Some(path) {
