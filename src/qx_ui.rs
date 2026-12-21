@@ -55,7 +55,7 @@ pub enum QxMainAlignment { Start, Center, End, SpaceBetween }
 pub enum QxCrossAlignment { Stretch, Start, Center, End }
 
 /// Shared logical layout policy for a complete Qorvexa layout pass.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct QxLayoutConfig {
     pub padding: f32,
     pub gap: f32,
@@ -88,6 +88,32 @@ pub fn layout_document(document: &QxUiDocument, viewport: QxRect) -> Result<QxLa
     layout_document_with_config(document, viewport, QxLayoutConfig::default())
 }
 
+/// A responsive layout rule activated at or above a viewport width.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QxResponsiveBreakpoint {
+    pub min_width: f32,
+    pub config: QxLayoutConfig,
+}
+
+/// Select the matching breakpoint with the greatest minimum width, then lay
+/// out the document. Rules are independent of platform pixel density.
+pub fn layout_document_responsive(
+    document: &QxUiDocument,
+    viewport: QxRect,
+    base: QxLayoutConfig,
+    breakpoints: &[QxResponsiveBreakpoint],
+) -> Result<QxLayoutResult, QxUiError> {
+    if breakpoints.iter().any(|rule| !rule.min_width.is_finite() || rule.min_width < 0.0) {
+        return Err(QxUiError("responsive breakpoint widths must be finite and non-negative".into()));
+    }
+    let selected = breakpoints.iter()
+        .filter(|rule| viewport.width >= rule.min_width)
+        .max_by(|left, right| left.min_width.total_cmp(&right.min_width))
+        .map(|rule| rule.config.clone())
+        .unwrap_or(base);
+    layout_document_with_config(document, viewport, selected)
+}
+
 /// Calculate deterministic device-independent geometry with explicit padding,
 /// gaps, main-axis distribution, and cross-axis alignment.
 pub fn layout_document_with_config(
@@ -109,14 +135,14 @@ pub fn layout_document_with_config(
         return Err(QxUiError("layout padding and gap must be finite and non-negative".into()));
     }
     let mut boxes = Vec::new();
-    layout_widget(&document.root, viewport, config, &mut Vec::new(), &mut boxes)?;
+    layout_widget(&document.root, viewport, &config, &mut Vec::new(), &mut boxes)?;
     Ok(QxLayoutResult { viewport, boxes })
 }
 
 fn layout_widget(
     widget: &QxWidget,
     bounds: QxRect,
-    config: QxLayoutConfig,
+    config: &QxLayoutConfig,
     path: &mut Vec<usize>,
     output: &mut Vec<QxLayoutBox>,
 ) -> Result<(), QxUiError> {
@@ -848,6 +874,29 @@ mod tests {
         assert!(layout_document_with_config(&document, QxRect {
             x: 0.0, y: 0.0, width: 200.0, height: 80.0,
         }, config).is_err());
+    }
+
+    #[test]
+    fn responsive_layout_selects_the_largest_matching_breakpoint() {
+        let source = r#"
+            component Pair {
+                row { text("A") text("B") }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let base = QxLayoutConfig { gap: 4.0, ..QxLayoutConfig::default() };
+        let compact = QxLayoutConfig { gap: 12.0, ..QxLayoutConfig::default() };
+        let wide = QxLayoutConfig { gap: 30.0, ..QxLayoutConfig::default() };
+        let rules = [
+            QxResponsiveBreakpoint { min_width: 400.0, config: compact },
+            QxResponsiveBreakpoint { min_width: 800.0, config: wide },
+        ];
+        let result = layout_document_responsive(&document, QxRect {
+            x: 0.0, y: 0.0, width: 900.0, height: 100.0,
+        }, base, &rules).unwrap();
+        let first = result.boxes.iter().find(|item| item.path == vec![0]).unwrap();
+        let second = result.boxes.iter().find(|item| item.path == vec![1]).unwrap();
+        assert_eq!(second.bounds.x - (first.bounds.x + first.bounds.width), 30.0);
     }
 
     #[test]
