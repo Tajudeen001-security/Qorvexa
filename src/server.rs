@@ -865,22 +865,22 @@ mod tests {
     #[test]
     fn rejects_ambiguous_http_request_line_whitespace_and_fragments() {
         for request_line in [
-            "GET\\t/ HTTP/1.1",
+            "GET\t/ HTTP/1.1",
             "GET  / HTTP/1.1",
             "GET /  HTTP/1.1",
             "GET /path#fragment HTTP/1.1",
-            "GET /\\\\private HTTP/1.1",
+            "GET /\\private HTTP/1.1",
         ] {
-            let raw = format!("{request_line}\\r\\nHost: localhost\\r\\n\\r\\n");
+            let raw = format!("{request_line}\r\nHost: localhost\r\n\r\n");
             assert_eq!(parse_head(&raw).unwrap_err().0, 400, "{request_line}");
         }
-        assert!(parse_head("GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n").is_ok());
+        assert!(parse_head("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").is_ok());
     }
 
     #[test]
     fn rejects_whitespace_before_request_header_colon() {
-        for header in ["Host : localhost", "X-Test\\t: value", " Content: value"] {
-            let raw = format!("GET / HTTP/1.1\\r\\n{header}\\r\\n\\r\\n");
+        for header in ["Host : localhost", "X-Test\t: value", " Content: value"] {
+            let raw = format!("GET / HTTP/1.1\r\n{header}\r\n\r\n");
             assert_eq!(parse_head(&raw).unwrap_err().0, 400, "{header}");
         }
     }
