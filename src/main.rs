@@ -58,6 +58,7 @@ fn usage(program: &str) {
     eprintln!("  {program} framework           Inspect Qorvexa full-stack framework modules");
     eprintln!("  {program} app-check <app.qvx> [handlers.qvx] Parse app declarations and optionally bind routes to Qorvexa functions");
     eprintln!("  {program} build <app.qvx> <output-dir> Compile route components into a reproducible application bundle");
+    eprintln!("  {program} build-browser <app.qvx> <output-dir> [runtime-dir] Build a deployable static browser application");
     eprintln!("  {program} app-route <app.qvx> <METHOD> <PATH> Resolve an exact framework route");
     eprintln!("  {program} app-exec <app.qvx> <handlers.qvx> <METHOD> <PATH> [BODY] Execute one in-process route handler");
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
@@ -295,6 +296,23 @@ fn run() -> Result<(), String> {
             }
             Err(error) => Err(format!("{} {}: {}", method.as_str(), route_path, error)),
         }?;
+        return Ok(());
+    }
+
+    if (args.len() == 4 || args.len() == 5) && args[1] == "build-browser" {
+        let app_path = args[2].as_str();
+        let output_dir = std::path::Path::new(&args[3]);
+        let runtime_dir = args.get(4).map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("website/runtime"));
+        let app_source = read_source(app_path)?;
+        let app = framework::parse_application_source(&app_source)
+            .map_err(|error| format!("{app_path}: framework application error: {error}"))?;
+        let report = build::build_browser_application(&app, std::path::Path::new(app_path), output_dir, &runtime_dir)?;
+        println!("Qorvexa browser build complete: {}", report.application);
+        println!("Pages: {}; routes: {}", report.page_count, report.route_count);
+        println!("Entry: {}", report.output_dir.join("index.html").display());
+        println!("Output: {}", report.output_dir.display());
+        for file in report.files { println!("  {}", file.display()); }
         return Ok(());
     }
 
