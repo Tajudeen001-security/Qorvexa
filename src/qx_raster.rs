@@ -202,19 +202,47 @@ impl QxRasterRenderer {
                         && matches!(&parent.primitive, QxRenderPrimitive::TextInput { .. })
                 });
             if !is_embedded_placeholder {
-                self.draw_command(&mut image, command);
-            }
-            if let QxRenderPrimitive::TextInput { value, .. } = &command.primitive {
-                let focused = frame.focused_path.as_ref() == Some(&command.path);
-                if focused {
-                    draw_text_selection(&mut image, command.bounds, value, frame.selection.as_ref(), self.theme.accent);
-                    if let Some(cursor) = frame.cursor_byte {
-                        draw_text_cursor(&mut image, command.bounds, value, cursor, self.theme.foreground);
+                if frame.focused_path.as_ref() == Some(&command.path) {
+                    if let QxRenderPrimitive::TextInput { value, label, placeholder } = &command.primitive {
+                        self.draw_focused_text_input(
+                            &mut image, command.bounds, value, label, placeholder.as_deref(),
+                            frame.selection.as_ref(), frame.cursor_byte,
+                        );
+                    } else {
+                        self.draw_command(&mut image, command);
                     }
+                } else {
+                    self.draw_command(&mut image, command);
                 }
             }
         }
         Ok(image)
+    }
+
+    fn draw_focused_text_input(
+        &self, image: &mut QxRasterImage, rect: QxRect, value: &str,
+        label: &str, placeholder: Option<&str>,
+        selection: Option<&std::ops::Range<usize>>, cursor: Option<usize>,
+    ) {
+        fill_rect(image, rect, self.theme.surface);
+        stroke_rect(image, rect, self.theme.accent);
+        if !value.is_empty() {
+            draw_text_selection(image, rect, value, selection, self.theme.accent);
+        }
+        let content = if value.is_empty() { placeholder.unwrap_or(label) } else { value };
+        draw_text(
+            image, inset(rect, 6.0, 4.0), content,
+            if value.is_empty() { self.theme.muted } else { self.theme.foreground },
+        );
+        if !value.is_empty() {
+            if let Some(cursor) = cursor {
+                draw_text_cursor(image, rect, value, cursor, self.theme.foreground);
+            }
+        } else if cursor == Some(0) {
+            fill_rect(image, QxRect {
+                x: rect.x + 6.0, y: rect.y + 3.0, width: 1.0, height: 9.0,
+            }, self.theme.foreground);
+        }
     }
 
     fn draw_command(&self, image: &mut QxRasterImage, command: &QxRenderCommand) {
@@ -649,7 +677,7 @@ mod tests {
         };
         renderer.submit_frame(&frame).unwrap();
         let image = renderer.image().unwrap();
-        assert_eq!(image.pixel(8, 8), Some(QxColor { alpha: 150, ..renderer.theme.accent }));
+        assert_eq!(image.pixel(14, 8), Some(QxColor { alpha: 150, ..renderer.theme.accent }));
         assert_eq!(image.pixel(20, 8), Some(renderer.theme.foreground));
     }
 
