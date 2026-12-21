@@ -706,6 +706,157 @@ fn literal(value: UiLiteral) -> QxValue {
 }
 
 
+/// Semantic drawing primitive consumed by native or browser rendering adapters.
+#[derive(Debug, Clone, PartialEq)]
+pub enum QxRenderPrimitive {
+    Surface,
+    Text { text: String },
+    Button { label: String },
+    Image { source: String, alt: String },
+    TextInput { value: String, label: String, placeholder: Option<String> },
+    Checkbox { checked: bool, label: String },
+}
+
+/// One positioned, accessible node in a renderer-independent frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QxRenderCommand {
+    pub path: Vec<usize>,
+    pub bounds: QxRect,
+    pub primitive: QxRenderPrimitive,
+    pub accessibility: QxAccessibility,
+}
+
+/// Complete frame submitted to a platform renderer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QxRenderFrame {
+    pub component_name: String,
+    pub viewport: QxRect,
+    pub commands: Vec<QxRenderCommand>,
+}
+
+/// Platform boundary: native Android/iOS/desktop adapters implement this
+/// trait and translate Qorvexa semantic commands into host drawing operations.
+pub trait QxRenderBackend {
+    fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String>;
+}
+
+/// Build a validated semantic render frame from a resolved UI document and
+/// its matching logical layout result. This performs no HTML/CSS generation.
+pub fn build_render_frame(
+    document: &QxUiDocument,
+    layout: &QxLayoutResult,
+) -> Result<QxRenderFrame, QxUiError> {
+    if !layout.viewport.x.is_finite() || !layout.viewport.y.is_finite()
+        || !layout.viewport.width.is_finite() || !layout.viewport.height.is_finite()
+        || layout.viewport.width < 0.0 || layout.viewport.height < 0.0
+    {
+        return Err(QxUiError("render viewport is invalid".into()));
+    }
+    let mut bounds_by_path = BTreeMap::new();
+    for item in &layout.boxes {
+        let bounds = item.bounds;
+        if !bounds.x.is_finite() || !bounds.y.is_finite()
+            || !bounds.width.is_finite() || !bounds.height.is_finite()
+            || bounds.width < 0.0 || bounds.height < 0.0
+        {
+            return Err(QxUiError(format!("invalid render bounds at path {:?}", item.path)));
+        }
+        if bounds_by_path.insert(item.path.clone(), bounds).is_some() {
+            return Err(QxUiError(format!("duplicate layout path {:?}", item.path)));
+        }
+    }
+    let mut commands = Vec::new();
+    fn lower(
+        widget: &QxWidget,
+        path: &mut Vec<usize>,
+        bounds: &BTreeMap<Vec<usize>, QxRect>,
+        commands: &mut Vec<QxRenderCommand>,
+    ) -> Result<(), QxUiError> {
+        let rect = bounds.get(path).copied()
+            .ok_or_else(|| QxUiError(format!("layout is missing widget path {:?}", path)))?;
+        let label = widget.accessibility.label.clone().unwrap_or_default();
+        let primitive = match widget.kind {
+            WidgetKind::Surface => QxRenderPrimitive::Surface,
+            WidgetKind::Text => {
+                let text = match &widget.value {
+                    Some(QxValue::String(text)) => text.clone(),
+                    Some(QxValue::Integer(value)) => value.to_string(),
+                    Some(QxValue::Boolean(value)) => value.to_string(),
+                    Some(QxValue::Binding(name)) => return Err(QxUiError(format!("unresolved text binding '{name}'"))),
+                    None => String::new(),
+                };
+                QxRenderPrimitive::Text { text }
+            }
+            WidgetKind::Button => {
+                let value_label = match &widget.value {
+                    Some(QxValue::String(value)) => value.clone(),
+                    _ => label.clone(),
+                };
+                QxRenderPrimitive::Button { label: if label.is_empty() { value_label } else { label.clone() } }
+            }
+            WidgetKind::Image => {
+                let source = match &widget.value {
+                    Some(QxValue::String(source)) => source.clone(),
+                    _ => return Err(QxUiError("image widget is missing its source".into())),
+                };
+                QxRenderPrimitive::Image { source, alt: label.clone() }
+            }
+            WidgetKind::TextInput => {
+                let value = match &widget.value {
+                    Some(QxValue::String(value)) => value.clone(),
+                    Some(QxValue::Binding(name)) => return Err(QxUiError(format!("unresolved text-input binding '{name}'"))),
+                    _ => String::new(),
+                };
+                let placeholder = widget.children.first().and_then(|child| child.accessibility.label.clone());
+                QxRenderPrimitive::TextInput { value, label, placeholder }
+            }
+            WidgetKind::Checkbox => {
+                let checked = match widget.value {
+                    Some(QxValue::Boolean(value)) => value,
+                    Some(QxValue::Binding(ref name)) => return Err(QxUiError(format!("unresolved checkbox binding '{name}'"))),
+                    _ => false,
+                };
+                QxRenderPrimitive::Checkbox { checked, label }
+            }
+        };
+        commands.push(QxRenderCommand {
+            path: path.clone(),
+            bounds: rect,
+            primitive,
+            accessibility: widget.accessibility.clone(),
+        });
+        for (index, child) in widget.children.iter().enumerate() {
+            path.push(index);
+            lower(child, path, bounds, commands)?;
+            path.pop();
+        }
+        Ok(())
+    }
+    lower(&document.root, &mut Vec::new(), &bounds_by_path, &mut commands)?;
+    if commands.len() != bounds_by_path.len() {
+        return Err(QxUiError("layout contains boxes that do not match the UI document".into()));
+    }
+    Ok(QxRenderFrame {
+        component_name: document.component_name.clone(),
+        viewport: layout.viewport,
+        commands,
+    })
+}
+
+/// Submit a validated frame to a platform-provided rendering backend.
+pub fn render_frame<B: QxRenderBackend>(
+    backend: &mut B,
+    frame: &QxRenderFrame,
+) -> Result<(), QxUiError> {
+    backend.submit_frame(frame).map_err(|message| {
+        QxUiError(if message.trim().is_empty() {
+            "render backend failed without an error detail".into()
+        } else {
+            format!("render backend failed: {message}")
+        })
+    })
+}
+
 /// Export a typed UI document for the Qorvexa browser adapter.
 /// This is a data contract, not executable JavaScript or HTML.
 pub fn document_to_json(document: &QxUiDocument) -> Result<String, QxUiError> {
@@ -1016,6 +1167,78 @@ mod tests {
         assert!(measure_text("text", QxTextMetrics {
             glyph_advance: 0.0, line_height: 18.0, max_width: None,
         }).is_err());
+    }
+
+    #[test]
+    fn render_frame_lowers_widgets_to_semantic_primitives() {
+        let source = r#"
+            component RenderDemo {
+                text("Hello Qorvexa")
+                button("Continue")
+                image("/assets/logo.png", "Qorvexa logo")
+                text_input("Email", "you@example.com", email)
+                checkbox("Accept", accepted)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut runtime = QxUiRuntime::new(document).unwrap();
+        runtime.dispatch_path_with_value(&[3], QxEventKind::Input, Some(QxValue::String("a@b.com".into()))).unwrap();
+        runtime.dispatch_path_with_value(&[4], QxEventKind::Change, Some(QxValue::Boolean(true))).unwrap();
+        let resolved = runtime.resolved_document().unwrap();
+        let layout = layout_document(&resolved, QxRect {
+            x: 0.0, y: 0.0, width: 400.0, height: 600.0,
+        }).unwrap();
+        let frame = build_render_frame(&resolved, &layout).unwrap();
+        assert_eq!(frame.component_name, "RenderDemo");
+        assert!(frame.commands.iter().any(|command| matches!(
+            &command.primitive, QxRenderPrimitive::Text { text } if text == "Hello Qorvexa"
+        )));
+        assert!(frame.commands.iter().any(|command| matches!(
+            &command.primitive, QxRenderPrimitive::Button { label } if label == "Continue"
+        )));
+        assert!(frame.commands.iter().any(|command| matches!(
+            &command.primitive, QxRenderPrimitive::TextInput { value, .. } if value == "a@b.com"
+        )));
+        assert!(frame.commands.iter().any(|command| matches!(
+            &command.primitive, QxRenderPrimitive::Checkbox { checked: true, .. }
+        )));
+    }
+
+    #[test]
+    fn render_frame_rejects_missing_and_duplicate_layout_paths() {
+        let source = r#"
+            component RenderDemo { text("Hello") }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let layout = layout_document(&document, QxRect {
+            x: 0.0, y: 0.0, width: 100.0, height: 100.0,
+        }).unwrap();
+        let mut missing = layout.clone();
+        missing.boxes.pop();
+        assert!(build_render_frame(&document, &missing).is_err());
+        let mut duplicate = layout;
+        duplicate.boxes.push(duplicate.boxes[0].clone());
+        assert!(build_render_frame(&document, &duplicate).is_err());
+    }
+
+    #[test]
+    fn render_backend_receives_complete_frame() {
+        struct RecordingBackend { received: bool }
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String> {
+                self.received = !frame.commands.is_empty();
+                Ok(())
+            }
+        }
+        let source = r#"component RenderDemo { text("Ready") }"#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let layout = layout_document(&document, QxRect {
+            x: 0.0, y: 0.0, width: 100.0, height: 100.0,
+        }).unwrap();
+        let frame = build_render_frame(&document, &layout).unwrap();
+        let mut backend = RecordingBackend { received: false };
+        render_frame(&mut backend, &frame).unwrap();
+        assert!(backend.received);
     }
 
     #[test]
