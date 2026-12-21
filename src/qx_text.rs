@@ -109,9 +109,10 @@ mod tests {
         let layout = QxTextLayout::new("ab🙂cd", metrics()).unwrap();
         assert_eq!(layout.lines.len(), 3);
         assert_eq!(layout.lines[0].byte_range, 0..2);
-        assert_eq!(layout.lines[1].byte_range, 2..6);
-        assert_eq!(layout.lines[2].byte_range, 6..8);
-        assert_eq!(layout.caret_point(6), Some(QxTextPoint { x: 0.0, y: 9.0 }));
+        assert_eq!(layout.lines[1].byte_range, 2..7);
+        assert_eq!(layout.lines[2].byte_range, 7..8);
+        assert_eq!(layout.caret_point(2), Some(QxTextPoint { x: 0.0, y: 9.0 }));
+        assert_eq!(layout.caret_point(6), Some(QxTextPoint { x: 6.0, y: 9.0 }));
         assert_eq!(layout.caret_point(3), None);
     }
 
