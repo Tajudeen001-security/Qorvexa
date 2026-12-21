@@ -270,7 +270,11 @@ fn run() -> Result<(), String> {
         let handlers_source = read_source(handlers_path)?;
         let app = framework::parse_application_source(&app_source)
             .map_err(|error| format!("{app_path}: framework application error: {error}"))?;
-        return server::serve(address, &app, &handlers_source);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| format!("cannot start Qorvexa Tokio runtime: {error}"))?;
+        return runtime.block_on(server::serve_async(address, &app, &handlers_source));
     }
 
     if (args.len() == 6 || args.len() == 7) && args[1] == "app-exec" {
