@@ -989,6 +989,41 @@ impl QxUiSession {
         Ok(None)
     }
 
+    /// Extend a text selection from the current pointer-established caret.
+    /// Hosts should call this while the primary pointer button is held.
+    pub fn dispatch_pointer_drag<B: QxRenderBackend>(
+        &mut self, x: f32, _y: f32, backend: &mut B,
+    ) -> Result<Option<QxRenderFrame>, QxUiError> {
+        if !x.is_finite() {
+            return Err(QxUiError("pointer coordinates must be finite".into()));
+        }
+        let Some(path) = self.focused_path.clone() else { return Ok(None); };
+        let widget = widget_at_path(&self.runtime.document.root, &path)
+            .ok_or_else(|| QxUiError("focused UI path does not exist".into()))?;
+        if widget.kind != WidgetKind::TextInput {
+            return Ok(None);
+        }
+        let name = match widget.value.as_ref() {
+            Some(QxValue::Binding(name)) => name,
+            _ => return Err(QxUiError("text input has no string state binding".into())),
+        };
+        let text = match self.runtime.state(name) {
+            Some(QxValue::String(value)) => value,
+            _ => return Err(QxUiError("text input state is not a string".into())),
+        };
+        let document = self.runtime.resolved_document()?;
+        let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
+        let bounds = layout.boxes.iter()
+            .find(|item| item.path == path)
+            .map(|item| item.bounds)
+            .ok_or_else(|| QxUiError("focused text input has no layout bounds".into()))?;
+        if self.selection_anchor.is_none() {
+            self.selection_anchor = Some(self.cursor_byte);
+        }
+        self.cursor_byte = text_byte_at_pointer(text, bounds, x);
+        self.present(backend).map(Some)
+    }
+
     /// Dispatch a host input event and immediately present the updated frame.
     pub fn dispatch_and_present<B: QxRenderBackend>(
         &mut self, path: &[usize], event: QxEventKind, value: Option<QxValue>,
@@ -1982,6 +2017,38 @@ mod tests {
         assert_eq!(session.focused_path(), Some(&[0][..]));
         assert_eq!(backend.frame.unwrap().cursor_byte, Some(5));
         assert_eq!(session.text_selection(), None);
+    }
+
+    #[test]
+    fn pointer_drag_extends_text_selection_from_clicked_caret() {
+        struct CaptureBackend;
+        impl QxRenderBackend for CaptureBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"
+            component Form {
+                state value: string = "abcdef"
+                text_input("Value", "Type", value)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 220.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let layout = layout_document_with_config(
+            &session.runtime().resolved_document().unwrap(), session.viewport(),
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let bounds = layout.boxes.iter().find(|item| item.path == vec![0]).unwrap().bounds;
+        let mut backend = CaptureBackend;
+        session.dispatch_pointer_release(
+            bounds.x + 6.0 + 6.0, bounds.y + 4.0, &mut backend,
+        ).unwrap();
+        session.dispatch_pointer_drag(
+            bounds.x + 6.0 + 24.0, bounds.y + 4.0, &mut backend,
+        ).unwrap();
+        assert_eq!(session.text_selection(), Some(1..4));
     }
 
     fn ui_session_rejects_invalid_resize_without_losing_previous_viewport() {
