@@ -75,13 +75,13 @@ impl QxRasterImage {
             .ok_or_else(|| "PPM image size overflow".to_string())?;
         let mut pixels = Vec::with_capacity(pixel_count * 4);
         if magic == b"P3" {
-            for _ in 0..rgb_len {
+            for index in 0..rgb_len {
                 let sample = ppm_number(bytes, &mut cursor, "color sample")?;
                 if sample > max_value {
                     return Err("PPM color sample exceeds declared maximum".into());
                 }
                 pixels.push(((sample * 255 + max_value / 2) / max_value) as u8);
-                if pixels.len() % 3 == 0 {
+                if index % 3 == 2 {
                     pixels.push(255);
                 }
             }
@@ -472,7 +472,11 @@ mod tests {
                 path: vec![0],
                 bounds: QxRect { x: 1.0, y: 1.0, width: 4.0, height: 4.0 },
                 primitive: QxRenderPrimitive::Image { source: "logo".into(), alt: "logo".into() },
-                accessibility: crate::qx_ui::QxAccessibility::default(),
+                accessibility: crate::qx_ui::QxAccessibility {
+                    role: crate::qx_ui::AccessibilityRole::Image,
+                    label: Some("logo".into()),
+                    focusable: false,
+                },
             }],
         };
         renderer.submit_frame(&frame).unwrap();
