@@ -688,13 +688,13 @@ mod tests {
             x: 10.0, y: 20.0, width: 400.0, height: 200.0,
         }).unwrap();
         assert_eq!(result.boxes[0].bounds, result.viewport);
-        let left = result.boxes.iter().find(|item| item.path == vec![0, 0]).unwrap();
-        let right = result.boxes.iter().find(|item| item.path == vec![0, 1]).unwrap();
+        let left = result.boxes.iter().find(|item| item.path == vec![0, 0, 0]).unwrap();
+        let right = result.boxes.iter().find(|item| item.path == vec![0, 0, 1]).unwrap();
         assert_eq!(left.bounds.width, 196.0);
         assert_eq!(right.bounds.x, 214.0);
         assert_eq!(right.bounds.width, 196.0);
-        let top = result.boxes.iter().find(|item| item.path == vec![0, 1, 0]).unwrap();
-        let bottom = result.boxes.iter().find(|item| item.path == vec![0, 1, 1]).unwrap();
+        let top = result.boxes.iter().find(|item| item.path == vec![0, 0, 1, 0]).unwrap();
+        let bottom = result.boxes.iter().find(|item| item.path == vec![0, 0, 1, 1]).unwrap();
         assert_eq!(top.bounds.height, 96.0);
         assert_eq!(bottom.bounds.y, 124.0);
     }
