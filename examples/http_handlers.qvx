@@ -1,0 +1,7 @@
+fn home(request) {
+    return "Hello from Qorvexa HTTP!";
+}
+
+fn health(request) {
+    return "ok";
+}
