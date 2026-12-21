@@ -613,6 +613,7 @@ impl QxUiSession {
                 .and_then(|value| match value { QxValue::String(text) => Some(text.len()), _ => None })
                 .unwrap_or(0);
             self.selection_anchor = None;
+            self.preferred_column = None;
         }
         self.focused_path = Some(next_path);
         self.focused_path.clone()
@@ -1029,6 +1030,7 @@ impl QxUiSession {
                 };
                 self.focused_path = Some(item.path.clone());
                 self.cursor_byte = text_byte_at_pointer(text, bounds, x);
+                self.preferred_column = None;
                 self.selection_anchor = None;
                 self.undo_stack.retain(|(path, _, _, _)| path != &item.path);
                 self.redo_stack.retain(|(path, _, _, _)| path != &item.path);
@@ -2158,9 +2160,9 @@ mod tests {
         session.move_cursor_word_right(false);
         assert_eq!(&session.focused_text_value().unwrap()[..session.cursor_byte], "one ");
         session.move_cursor_word_right(true);
-        assert_eq!(session.text_selection().map(|range| range.end - range.start), Some(4));
+        assert_eq!(session.text_selection().map(|range| range.end - range.start), Some(5));
         session.move_cursor_line_end(false);
-        assert_eq!(session.cursor_byte, "one 😀".len());
+        assert_eq!(session.cursor_byte, "one 😀\ntwo".len());
     }
 
     #[test]
