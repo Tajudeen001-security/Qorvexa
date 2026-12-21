@@ -61,6 +61,8 @@ pub struct QxLayoutConfig {
     pub gap: f32,
     pub main_alignment: QxMainAlignment,
     pub cross_alignment: QxCrossAlignment,
+    /// Optional fixed cross-axis size; `None` stretches to the available space.
+    pub cross_size: Option<f32>,
 }
 
 impl Default for QxLayoutConfig {
@@ -70,6 +72,7 @@ impl Default for QxLayoutConfig {
             gap: 8.0,
             main_alignment: QxMainAlignment::Start,
             cross_alignment: QxCrossAlignment::Stretch,
+            cross_size: None,
         }
     }
 }
@@ -94,6 +97,7 @@ pub fn layout_document_with_config(
     }
     if !config.padding.is_finite() || config.padding < 0.0
         || !config.gap.is_finite() || config.gap < 0.0
+        || config.cross_size.is_some_and(|size| !size.is_finite() || size < 0.0)
     {
         return Err(QxUiError("layout padding and gap must be finite and non-negative".into()));
     }
@@ -146,17 +150,20 @@ fn layout_widget(
 
     for (index, child) in widget.children.iter().enumerate() {
         let main_offset = leading + (slot + effective_gap) * index as f32;
-        let (cross_offset, child_cross) = match config.cross_alignment {
-            QxCrossAlignment::Stretch => (0.0, cross_extent),
-            QxCrossAlignment::Start => (0.0, cross_extent),
-            QxCrossAlignment::Center => (0.0, cross_extent),
-            QxCrossAlignment::End => (0.0, cross_extent),
-        };
-        let _ = cross_offset;
-        let child_bounds = if horizontal {
-            QxRect { x: inner.x + main_offset, y: inner.y, width: slot, height: child_cross }
+        let child_cross = if config.cross_alignment == QxCrossAlignment::Stretch {
+            cross_extent
         } else {
-            QxRect { x: inner.x, y: inner.y + main_offset, width: child_cross, height: slot }
+            config.cross_size.unwrap_or(cross_extent).min(cross_extent)
+        };
+        let cross_offset = match config.cross_alignment {
+            QxCrossAlignment::Stretch | QxCrossAlignment::Start => 0.0,
+            QxCrossAlignment::Center => (cross_extent - child_cross) / 2.0,
+            QxCrossAlignment::End => cross_extent - child_cross,
+        };
+        let child_bounds = if horizontal {
+            QxRect { x: inner.x + main_offset, y: inner.y + cross_offset, width: slot, height: child_cross }
+        } else {
+            QxRect { x: inner.x + cross_offset, y: inner.y + main_offset, width: child_cross, height: slot }
         };
         path.push(index);
         layout_widget(child, child_bounds, config, path, output)?;
@@ -755,6 +762,33 @@ mod tests {
         let bottom = result.boxes.iter().find(|item| item.path == vec![0, 0, 1, 1]).unwrap();
         assert_eq!(top.bounds.height, 96.0);
         assert_eq!(bottom.bounds.y, 124.0);
+    }
+
+    #[test]
+    fn configurable_layout_applies_padding_gaps_and_alignment() {
+        let source = r#"
+            component Pair {
+                row { text("A") text("B") }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let config = QxLayoutConfig {
+            padding: 10.0,
+            gap: 20.0,
+            main_alignment: QxMainAlignment::SpaceBetween,
+            cross_alignment: QxCrossAlignment::Center,
+            cross_size: Some(40.0),
+        };
+        let result = layout_document_with_config(&document, QxRect {
+            x: 0.0, y: 0.0, width: 300.0, height: 100.0,
+        }, config).unwrap();
+        let first = result.boxes.iter().find(|item| item.path == vec![0]).unwrap();
+        let second = result.boxes.iter().find(|item| item.path == vec![1]).unwrap();
+        assert_eq!(first.bounds.x, 10.0);
+        assert_eq!(first.bounds.y, 40.0);
+        assert_eq!(first.bounds.height, 40.0);
+        assert_eq!(second.bounds.x, 150.0);
+        assert_eq!(second.bounds.y, 40.0);
     }
 
     #[test]
