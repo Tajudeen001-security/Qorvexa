@@ -102,7 +102,7 @@ impl QxRasterRenderer {
                 && !command.path.is_empty()
                 && frame.commands.iter().any(|parent| {
                     parent.path.as_slice() == &command.path[..command.path.len() - 1]
-                        && matches!(parent.primitive, QxRenderPrimitive::TextInput { .. })
+                        && matches!(&parent.primitive, QxRenderPrimitive::TextInput { .. })
                 });
             if !is_embedded_placeholder {
                 self.draw_command(&mut image, command);
@@ -162,7 +162,7 @@ impl QxRenderBackend for QxRasterRenderer {
 
 impl QxRenderCommand {
     fn primitive_is_text(&self) -> bool {
-        matches!(self.primitive, QxRenderPrimitive::Text { .. })
+        matches!(&self.primitive, QxRenderPrimitive::Text { .. })
     }
 }
 
