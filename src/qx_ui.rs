@@ -564,16 +564,92 @@ pub struct QxUiSession {
     runtime: QxUiRuntime,
     viewport: QxRect,
     layout: QxLayoutConfig,
+    focused_path: Option<Vec<usize>>,
 }
 
 impl QxUiSession {
     pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
         layout_document_with_config(&document, viewport, layout.clone())?;
-        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout })
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None })
     }
 
     pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
     pub fn viewport(&self) -> QxRect { self.viewport }
+    pub fn focused_path(&self) -> Option<&[usize]> {
+        self.focused_path.as_deref()
+    }
+
+    /// Move keyboard focus through focusable controls in document order.
+    /// Shift+Tab behavior is represented by reverse=true.
+    pub fn focus_next(&mut self, reverse: bool) -> Option<Vec<usize>> {
+        let mut paths = Vec::new();
+        collect_focusable_paths(&self.runtime.document.root, &mut Vec::new(), &mut paths);
+        if paths.is_empty() {
+            self.focused_path = None;
+            return None;
+        }
+        let current = self.focused_path.as_ref()
+            .and_then(|path| paths.iter().position(|candidate| candidate == path));
+        let next = match (current, reverse) {
+            (Some(0), true) => paths.len() - 1,
+            (Some(index), true) => index - 1,
+            (Some(index), false) => (index + 1) % paths.len(),
+            (None, true) => paths.len() - 1,
+            (None, false) => 0,
+        };
+        self.focused_path = Some(paths[next].clone());
+        self.focused_path.clone()
+    }
+
+    /// Deliver committed text to the focused text input using its Input binding.
+    pub fn dispatch_focused_text<B: QxRenderBackend>(
+        &mut self, text: &str, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        if text.is_empty() { return Ok(None); }
+        let path = match self.focused_path.clone() {
+            Some(path) => path,
+            None => return Ok(None),
+        };
+        let widget = widget_at_path(&self.runtime.document.root, &path)
+            .ok_or_else(|| QxUiError("focused widget path is invalid".into()))?;
+        if widget.kind != WidgetKind::TextInput {
+            return Ok(None);
+        }
+        let state_name = match widget.value.as_ref() {
+            Some(QxValue::Binding(name)) => name,
+            _ => return Err(QxUiError("focused text input has no state binding".into())),
+        };
+        let current = match self.runtime.state(state_name) {
+            Some(QxValue::String(value)) => value.clone(),
+            _ => return Err(QxUiError("focused text input state is not a string".into())),
+        };
+        let next = QxValue::String(format!("{current}{text}"));
+        self.dispatch_and_present(&path, QxEventKind::Input, Some(next), backend).map(Some)
+    }
+
+    /// Remove the final Unicode scalar value from the focused text input.
+    pub fn backspace_focused_text<B: QxRenderBackend>(
+        &mut self, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        let path = match self.focused_path.clone() {
+            Some(path) => path,
+            None => return Ok(None),
+        };
+        let widget = widget_at_path(&self.runtime.document.root, &path)
+            .ok_or_else(|| QxUiError("focused widget path is invalid".into()))?;
+        if widget.kind != WidgetKind::TextInput { return Ok(None); }
+        let state_name = match widget.value.as_ref() {
+            Some(QxValue::Binding(name)) => name,
+            _ => return Err(QxUiError("focused text input has no state binding".into())),
+        };
+        let current = match self.runtime.state(state_name) {
+            Some(QxValue::String(value)) => value,
+            _ => return Err(QxUiError("focused text input state is not a string".into())),
+        };
+        let mut next = current.clone();
+        next.pop();
+        self.dispatch_and_present(&path, QxEventKind::Input, Some(QxValue::String(next)), backend).map(Some)
+    }
 
     /// Invalid resize attempts leave the last valid viewport untouched.
     pub fn resize(&mut self, viewport: QxRect) -> Result<(), QxUiError> {
@@ -641,6 +717,17 @@ impl QxUiSession {
         let applied = self.runtime.dispatch_path_with_value(path, event, value)?;
         let frame = self.present(backend)?;
         Ok((applied, frame))
+    }
+}
+
+fn collect_focusable_paths(widget: &QxWidget, path: &mut Vec<usize>, output: &mut Vec<Vec<usize>>) {
+    if widget.accessibility.focusable {
+        output.push(path.clone());
+    }
+    for (index, child) in widget.children.iter().enumerate() {
+        path.push(index);
+        collect_focusable_paths(child, path, output);
+        path.pop();
     }
 }
 
@@ -1377,6 +1464,39 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn keyboard_focus_traverses_controls_and_edits_text_input() {
+        struct RecordingBackend;
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"
+            component Form {
+                state email: string = ""
+                state accepted: boolean = false
+                text_input("Email", email)
+                checkbox("Accept", accepted)
+                button("Send") { }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 320.0, height: 180.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let mut backend = RecordingBackend;
+        assert_eq!(session.focus_next(false), Some(vec![0]));
+        session.dispatch_focused_text("taj", &mut backend).unwrap();
+        session.dispatch_focused_text("😀", &mut backend).unwrap();
+        assert_eq!(session.runtime().state("email"), Some(&QxValue::String("taj😀".into())));
+        session.backspace_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("email"), Some(&QxValue::String("taj".into())));
+        assert_eq!(session.focus_next(false), Some(vec![1]));
+        assert_eq!(session.focus_next(false), Some(vec![2]));
+        assert_eq!(session.focus_next(false), Some(vec![0]));
+        assert_eq!(session.focus_next(true), Some(vec![2]));
+    }
+
     #[test]
     fn pointer_release_hit_tests_buttons_and_toggles_checkboxes() {
         struct RecordingBackend { frames: usize }
