@@ -10,4 +10,6 @@ android {
     defaultConfig {
         minSdk = 23
     }
+
+    sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
 }
