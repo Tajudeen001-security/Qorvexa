@@ -591,6 +591,48 @@ impl QxUiSession {
         Ok(frame)
     }
 
+    /// Hit-test a logical pointer release against the current layout. Buttons
+    /// activate and checkboxes toggle; other widgets are left to host-specific
+    /// focus/text-input adapters. Returns None when no actionable control is hit.
+    pub fn dispatch_pointer_release<B: QxRenderBackend>(
+        &mut self, x: f32, y: f32, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(QxUiError("pointer coordinates must be finite".into()));
+        }
+        let document = self.runtime.resolved_document()?;
+        let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
+        for item in layout.boxes.iter().rev() {
+            let bounds = item.bounds;
+            if x < bounds.x || y < bounds.y || x >= bounds.x + bounds.width || y >= bounds.y + bounds.height {
+                continue;
+            }
+            let widget = widget_at_path(&document.root, &item.path)
+                .ok_or_else(|| QxUiError("layout path does not exist in UI document".into()))?;
+            let (event, value) = match widget.kind {
+                WidgetKind::Button => (QxEventKind::Activate, None),
+                WidgetKind::Checkbox => {
+                    let name = match widget.value.as_ref() {
+                        Some(QxValue::Binding(name)) => name,
+                        Some(QxValue::Boolean(_)) => {
+                            return Err(QxUiError("resolved checkbox unexpectedly contains a literal value".into()));
+                        }
+                        _ => return Err(QxUiError("checkbox has no boolean state binding".into())),
+                    };
+                    let checked = match self.runtime.state(name) {
+                        Some(QxValue::Boolean(value)) => *value,
+                        _ => return Err(QxUiError("checkbox state is not boolean".into())),
+                    };
+                    (QxEventKind::Change, Some(QxValue::Boolean(!checked)))
+                }
+                _ => continue,
+            };
+            let result = self.dispatch_and_present(&item.path, event, value, backend)?;
+            return Ok(Some(result));
+        }
+        Ok(None)
+    }
+
     /// Dispatch a host input event and immediately present the updated frame.
     pub fn dispatch_and_present<B: QxRenderBackend>(
         &mut self, path: &[usize], event: QxEventKind, value: Option<QxValue>,
@@ -600,6 +642,14 @@ impl QxUiSession {
         let frame = self.present(backend)?;
         Ok((applied, frame))
     }
+}
+
+fn widget_at_path<'a>(root: &'a QxWidget, path: &[usize]) -> Option<&'a QxWidget> {
+    let mut current = root;
+    for index in path {
+        current = current.children.get(*index)?;
+    }
+    Some(current)
 }
 
 fn validate_widget(widget: &QxWidget, state: &HashMap<String, QxValue>) -> Result<(), QxUiError> {
@@ -1327,6 +1377,50 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn pointer_release_hit_tests_buttons_and_toggles_checkboxes() {
+        struct RecordingBackend { frames: usize }
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> {
+                self.frames += 1;
+                Ok(())
+            }
+        }
+        let source = r#"
+            component Controls {
+                state accepted: boolean = false
+                checkbox("Accept", accepted)
+                button("Continue") { }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 200.0, height: 100.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let mut backend = RecordingBackend { frames: 0 };
+        let layout = layout_document_with_config(
+            &session.runtime().resolved_document().unwrap(), session.viewport(),
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let checkbox = layout.boxes.iter().find(|item| item.path == vec![0]).unwrap().bounds;
+        let result = session.dispatch_pointer_release(
+            checkbox.x + checkbox.width / 2.0, checkbox.y + checkbox.height / 2.0, &mut backend,
+        ).unwrap();
+        assert!(result.is_some());
+        assert_eq!(session.runtime().state("accepted"), Some(&QxValue::Boolean(true)));
+        assert_eq!(backend.frames, 1);
+
+        let button = layout.boxes.iter().find(|item| item.path == vec![1]).unwrap().bounds;
+        let result = session.dispatch_pointer_release(
+            button.x + button.width / 2.0, button.y + button.height / 2.0, &mut backend,
+        ).unwrap();
+        assert!(result.is_some());
+        assert_eq!(backend.frames, 2);
+        assert!(session.dispatch_pointer_release(-1.0, -1.0, &mut backend).unwrap().is_none());
+        assert!(session.dispatch_pointer_release(f32::NAN, 0.0, &mut backend).is_err());
+    }
+
     fn ui_session_rejects_invalid_resize_without_losing_previous_viewport() {
         let document = lower_component(&parse_component_source(
             r#"component Panel { text("Ready") }"#,
