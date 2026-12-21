@@ -7,6 +7,7 @@ use std::thread;
 use crate::framework::{self, ApplicationDefinition, HttpMethod, HttpRequest, HttpResponse};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HEADER_COUNT: usize = 100;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_QUEUED_CONNECTIONS: usize = 128;
@@ -18,6 +19,7 @@ struct ParsedHead {
     target: String,
     headers: Vec<(String, String)>,
     content_length: usize,
+    version: String,
 }
 
 fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
@@ -36,6 +38,7 @@ fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
     }
     let mut headers = Vec::new();
     let mut content_length = None;
+    let mut host_count = 0usize;
     for line in lines {
         if line.is_empty() { continue; }
         if line.starts_with(' ') || line.starts_with('\t') { return Err((400, "Bad Request")); }
@@ -47,6 +50,12 @@ fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
         }) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
             return Err((400, "Bad Request"));
         }
+        if headers.len() >= MAX_HEADER_COUNT { return Err((431, "Too Many Request Headers")); }
+        if name.eq_ignore_ascii_case("host") {
+            host_count += 1;
+            if host_count > 1 || value.is_empty() { return Err((400, "Bad Request")); }
+        }
+        if name.eq_ignore_ascii_case("expect") { return Err((417, "Expectation Failed")); }
         if name.eq_ignore_ascii_case("content-length") {
             if content_length.is_some() { return Err((400, "Bad Request")); }
             content_length = Some(value.parse::<usize>().map_err(|_| (400, "Bad Request"))?);
@@ -54,9 +63,10 @@ fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
         if name.eq_ignore_ascii_case("transfer-encoding") { return Err((501, "Not Implemented")); }
         headers.push((name.to_string(), value.to_string()));
     }
+    if version == "HTTP/1.1" && host_count != 1 { return Err((400, "Bad Request")); }
     let content_length = content_length.unwrap_or(0);
     if content_length > MAX_BODY_BYTES { return Err((413, "Payload Too Large")); }
-    Ok(ParsedHead { method: method.to_string(), target: target.to_string(), headers, content_length })
+    Ok(ParsedHead { method: method.to_string(), target: target.to_string(), headers, content_length, version: version.to_string() })
 }
 
 fn plain(status: u16, message: &str) -> HttpResponse {
@@ -70,7 +80,7 @@ fn write_response(stream: &mut TcpStream, response: HttpResponse) -> std::io::Re
         404 => "Not Found", 405 => "Method Not Allowed", 413 => "Payload Too Large",
         415 => "Unsupported Media Type", 422 => "Unprocessable Content", 429 => "Too Many Requests",
         431 => "Request Header Fields Too Large", 500 => "Internal Server Error",
-        501 => "Not Implemented", 503 => "Service Unavailable", _ => "Response",
+        417 => "Expectation Failed", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Response",
     };
     let mut headers = response.headers;
     if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
@@ -216,6 +226,7 @@ mod tests {
         assert_eq!(head.method, "POST");
         assert_eq!(head.target, "/items?limit=2");
         assert_eq!(head.content_length, 3);
+        assert_eq!(head.version, "HTTP/1.1");
         assert_eq!(head.headers[0], ("Host".into(), "localhost".into()));
     }
 
@@ -248,6 +259,25 @@ mod tests {
     fn rejects_duplicate_or_oversized_content_length() {
         assert_eq!(parse_head("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n").unwrap_err().0, 400);
         assert_eq!(parse_head(&format!("POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1)).unwrap_err().0, 413);
+    }
+
+    #[test]
+    fn requires_exactly_one_host_header_for_http_11() {
+        assert_eq!(parse_head("GET / HTTP/1.1\r\n\r\n").unwrap_err().0, 400);
+        assert_eq!(parse_head("GET / HTTP/1.1\r\nHost: one\r\nHost: two\r\n\r\n").unwrap_err().0, 400);
+        assert_eq!(parse_head("GET / HTTP/1.1\r\nHost: \r\n\r\n").unwrap_err().0, 400);
+        assert!(parse_head("GET / HTTP/1.0\r\n\r\n").is_ok());
+    }
+
+    #[test]
+    fn caps_header_count_and_rejects_expect_continue() {
+        let mut many = String::from("GET / HTTP/1.1\r\nHost: localhost\r\n");
+        for index in 0..MAX_HEADER_COUNT {
+            many.push_str(&format!("X-Test-{index}: value\r\n"));
+        }
+        many.push_str("\r\n");
+        assert_eq!(parse_head(&many).unwrap_err().0, 431);
+        assert_eq!(parse_head("POST / HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n\r\n").unwrap_err().0, 417);
     }
 
     #[test]
