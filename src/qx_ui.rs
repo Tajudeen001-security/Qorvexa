@@ -26,7 +26,7 @@ pub enum WidgetKind { Surface, Button, Text, Image, TextInput, Checkbox }
 pub enum LayoutMode { Flow, Row, Column, Overlay }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccessibilityRole { Application, Group, Button, Text }
+pub enum AccessibilityRole { Application, Group, Button, Text, TextInput, Checkbox, Image }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxAccessibility {
@@ -396,7 +396,7 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
         }
         UiElement::TextInput { label, placeholder, state, .. } => QxWidget {
             kind: WidgetKind::TextInput, layout: LayoutMode::Flow, role: "text-input",
-            accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(label.clone()), focusable: true },
+            accessibility: QxAccessibility { role: AccessibilityRole::TextInput, label: Some(label.clone()), focusable: true },
             value: Some(QxValue::Binding(state.clone())),
             children: vec![QxWidget {
                 kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "placeholder",
@@ -407,13 +407,13 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
         },
         UiElement::Checkbox { label, state } => QxWidget {
             kind: WidgetKind::Checkbox, layout: LayoutMode::Flow, role: "checkbox",
-            accessibility: QxAccessibility { role: AccessibilityRole::Button, label: Some(label.clone()), focusable: true },
+            accessibility: QxAccessibility { role: AccessibilityRole::Checkbox, label: Some(label.clone()), focusable: true },
             value: Some(QxValue::Binding(state.clone())), children: Vec::new(),
             event_bindings: vec![QxEventBinding { event: QxEventKind::Change, state_name: state.clone(), operation: QxStateOperation::SetFromEvent }],
         },
         UiElement::Image { source, alt } => QxWidget {
             kind: WidgetKind::Image, layout: LayoutMode::Flow, role: "image",
-            accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(alt.clone()), focusable: false },
+            accessibility: QxAccessibility { role: AccessibilityRole::Image, label: Some(alt.clone()), focusable: false },
             value: Some(QxValue::String(source.clone())), children: Vec::new(), event_bindings: Vec::new(),
         },
         UiElement::Text(value) => {
@@ -486,6 +486,9 @@ pub fn document_to_json(document: &QxUiDocument) -> Result<String, QxUiError> {
             AccessibilityRole::Group => "group",
             AccessibilityRole::Button => "button",
             AccessibilityRole::Text => "text",
+            AccessibilityRole::TextInput => "textInput",
+            AccessibilityRole::Checkbox => "checkbox",
+            AccessibilityRole::Image => "image",
         };
         let events = node.event_bindings.iter().map(|binding| {
             let operation = match &binding.operation {
@@ -581,6 +584,30 @@ mod tests {
         assert_eq!(document.root.children[0].event_bindings[0].event, QxEventKind::Activate);
         assert_eq!(document.root.children[0].event_bindings[0].operation, QxStateOperation::Increment(1));
         assert_eq!(document.root.children[1].value, Some(QxValue::Binding("count".into())));
+    }
+
+    #[test]
+    fn native_ui_tree_preserves_specific_accessibility_roles() {
+        let source = r#"
+            component Profile {
+                state display_name: string = "Ada"
+                state accepted: boolean = false
+                text_input("Display name", "Your name", display_name)
+                checkbox("Accept terms", accepted)
+                image("https://example.test/avatar.png", "Profile portrait")
+            }
+        "#;
+        let component = parse_component_source(source).unwrap();
+        let document = lower_component(&component);
+        assert_eq!(document.root.children[0].accessibility.role, AccessibilityRole::TextInput);
+        assert_eq!(document.root.children[1].accessibility.role, AccessibilityRole::Checkbox);
+        assert_eq!(document.root.children[2].accessibility.role, AccessibilityRole::Image);
+
+        let manifest: serde_json::Value =
+            serde_json::from_str(&document_to_json(&document).unwrap()).unwrap();
+        assert_eq!(manifest["root"]["children"][0]["accessibility"]["role"], "textInput");
+        assert_eq!(manifest["root"]["children"][1]["accessibility"]["role"], "checkbox");
+        assert_eq!(manifest["root"]["children"][2]["accessibility"]["role"], "image");
     }
 
     #[test]
