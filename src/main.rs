@@ -302,9 +302,14 @@ fn run() -> Result<(), String> {
             }
             println!("Qorvexa shutdown signal received; draining active requests...");
         };
-        return runtime.block_on(server::serve_async_with_shutdown(
+        let result = runtime.block_on(server::serve_async_with_shutdown(
             address, &app, &handlers_source, shutdown_signal
         ));
+        // Tokio cannot forcibly stop an interpreter call already running in
+        // spawn_blocking. Bound runtime teardown so a stuck handler cannot make
+        // process shutdown wait forever after the connection-task grace period.
+        runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+        return result;
     }
 
     if (args.len() == 6 || args.len() == 7) && args[1] == "app-exec" {
