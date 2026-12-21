@@ -1474,7 +1474,7 @@ mod tests {
             component Form {
                 state email: string = ""
                 state accepted: boolean = false
-                text_input("Email", email)
+                text_input("Email", "Enter email", email)
                 checkbox("Accept", accepted)
                 button("Send") { }
             }
