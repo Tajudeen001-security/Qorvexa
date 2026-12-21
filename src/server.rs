@@ -439,6 +439,35 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[tokio::test]
+    async fn async_host_serves_a_real_tcp_request() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let app = framework::parse_application_source(
+            "application AsyncTestApp {\n route GET \"/\" => hello\n}"
+        ).unwrap();
+        let handlers: Arc<str> = Arc::from("fn hello(request) { return \"Hello from async Qorvexa\"; }");
+        let app = Arc::new(app);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app_for_server = Arc::clone(&app);
+        let handlers_for_server = Arc::clone(&handlers);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle_async_connection(stream, app_for_server, handlers_for_server).await.unwrap();
+        });
+
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).await.unwrap();
+        server.await.unwrap();
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.ends_with("Hello from async Qorvexa"));
+    }
+
     #[test]
     fn parses_http_request_line_and_headers() {
         let head = parse_head("POST /items?limit=2 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\n").unwrap();
