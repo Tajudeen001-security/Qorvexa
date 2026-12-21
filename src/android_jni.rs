@@ -37,7 +37,8 @@ pub extern "system" fn Java_dev_qorvexa_accessibility_QorvexaJniNativeActionPort
     width: jfloat,
     height: jfloat,
 ) -> jlong {
-    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+    if !width.is_finite() || !height.is_finite()
+        || width <= 0.0 || height <= 0.0 || width > 4096.0 || height > 4096.0 {
         return 0;
     }
     let source: String = match env.get_string(&source) {
