@@ -61,6 +61,21 @@ jobs:
           node --check website/runtime/qorvexa-pages.js
           node website/runtime/qorvexa-navigation.test.cjs
           node website/runtime/qorvexa-pages.test.cjs
+          cargo run -- build website/qorvexa/academy_app.qvx /tmp/qorvexa-academy-build
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("/tmp/qorvexa-academy-build")
+          routes = json.loads((root / "routes.json").read_text())
+          build = json.loads((root / "build.json").read_text())
+          assert routes["application"] == "QorvexaAcademy"
+          assert len(routes["routes"]) == 3
+          assert build["pageCount"] == 3 and build["routeCount"] == 3
+          for page in ("academy_home", "academy_lessons", "academy_playground"):
+              manifest = json.loads((root / "pages" / f"{page}.manifest.json").read_text())
+              assert manifest["schemaVersion"] == 1
+          print("Qorvexa application bundle smoke test passed")
+          PY
           cargo run -- app-check website/qorvexa/academy_app.qvx
           cargo run -- ui-check website/qorvexa/academy_lessons.qvx
           cargo run -- ui-check website/qorvexa/academy_playground.qvx
