@@ -230,7 +230,11 @@ fn draw_text(image: &mut QxRasterImage, rect: QxRect, text: &str, color: QxColor
                 if bits & (1 << (4 - column)) != 0 {
                     let px = x + column;
                     let py = y + row as i32;
-                    if px >= 0 && py >= 0 && px < image.width as i32 && py < image.height as i32 {
+                    let min_x = rect.x.ceil() as i32;
+                    let min_y = rect.y.ceil() as i32;
+                    if px >= min_x && py >= min_y && px < max_x
+                        && py < max_y && px < image.width as i32 && py < image.height as i32
+                    {
                         let offset = ((py as usize * image.width as usize) + px as usize) * 4;
                         image.pixels[offset] = color.red;
                         image.pixels[offset + 1] = color.green;
