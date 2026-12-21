@@ -785,6 +785,10 @@ impl QxUiSession {
             Some(snapshot) => snapshot,
             None => return Ok(None),
         };
+        if self.focused_path.as_ref() != Some(&path) {
+            self.undo_stack.push((path, value, cursor, anchor));
+            return Ok(None);
+        }
         let current = match self.focused_text_value() {
             Some(value) => value,
             None => { self.undo_stack.push((path, value, cursor, anchor)); return Ok(None); }
@@ -803,6 +807,10 @@ impl QxUiSession {
             Some(snapshot) => snapshot,
             None => return Ok(None),
         };
+        if self.focused_path.as_ref() != Some(&path) {
+            self.redo_stack.push((path, value, cursor, anchor));
+            return Ok(None);
+        }
         let current = match self.focused_text_value() {
             Some(value) => value,
             None => { self.redo_stack.push((path, value, cursor, anchor)); return Ok(None); }
@@ -879,17 +887,17 @@ impl QxUiSession {
             _ => return Err(QxUiError("focused text input has no state binding".into())),
         };
         let current = match self.runtime.state(state_name) {
-            Some(QxValue::String(value)) => value,
+            Some(QxValue::String(value)) => value.clone(),
             _ => return Err(QxUiError("focused text input state is not a string".into())),
         };
         let range = if let Some(selection) = self.text_selection() {
             selection
         } else {
-            let start = previous_char_boundary(current, self.cursor_byte);
+            let start = previous_char_boundary(&current, self.cursor_byte);
             start..self.cursor_byte
         };
         if range.is_empty() { return Ok(None); }
-        self.record_undo(&path, current);
+        self.record_undo(&path, &current);
         let mut next = current.clone();
         next.replace_range(range.clone(), "");
         self.cursor_byte = range.start;
