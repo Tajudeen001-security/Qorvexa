@@ -350,6 +350,11 @@ pub struct QxKeyModifiers {
     pub alt: bool,
 }
 
+/// Host integration point for Android, iOS, and desktop accessibility APIs.
+pub trait QxAccessibilityBridge {
+    fn publish(&mut self, event: &QxAccessibilityEvent) -> Result<(), String>;
+}
+
 /// Actions exposed to native assistive-technology adapters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QxAccessibilityAction {
@@ -665,6 +670,21 @@ impl QxUiSession {
     /// Drain semantic accessibility events for a native screen-reader bridge.
     pub fn take_accessibility_events(&mut self) -> Vec<QxAccessibilityEvent> {
         std::mem::take(&mut self.accessibility_events)
+    }
+
+    /// Deliver queued semantic events to a host accessibility bridge.
+    /// If the bridge fails, the failed event and all later events remain queued.
+    pub fn flush_accessibility_events<B: QxAccessibilityBridge>(
+        &mut self, bridge: &mut B,
+    ) -> Result<usize, QxUiError> {
+        let events = std::mem::take(&mut self.accessibility_events);
+        for (index, event) in events.iter().enumerate() {
+            if let Err(error) = bridge.publish(event) {
+                self.accessibility_events.extend(events[index..].iter().cloned());
+                return Err(QxUiError(format!("accessibility bridge failed: {error}")));
+            }
+        }
+        Ok(events.len())
     }
 
     /// Apply an assistive-technology action to a widget path and submit the
@@ -2329,6 +2349,38 @@ mod tests {
         assert_eq!(session.take_accessibility_events()[0].kind, QxAccessibilityEventKind::Activated);
     }
 
+    #[test]
+    fn accessibility_bridge_flushes_events_and_preserves_them_on_failure() {
+        struct RecordingBridge { received: Vec<QxAccessibilityEvent>, fail_after: usize }
+        impl QxAccessibilityBridge for RecordingBridge {
+            fn publish(&mut self, event: &QxAccessibilityEvent) -> Result<(), String> {
+                if self.received.len() >= self.fail_after { return Err("host unavailable".into()); }
+                self.received.push(event.clone());
+                Ok(())
+            }
+        }
+        struct RecordingBackend;
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"component BridgeDemo {
+            state accepted: boolean = false
+            checkbox("Accept", accepted)
+        }"#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(document, QxRect {
+            x: 0.0, y: 0.0, width: 200.0, height: 100.0,
+        }, QxLayoutConfig::default()).unwrap();
+        let mut backend = RecordingBackend;
+        session.focus_next(false);
+        session.dispatch_accessibility_action(&[0], QxAccessibilityAction::SetChecked(true), &mut backend).unwrap();
+        let mut bridge = RecordingBridge { received: Vec::new(), fail_after: 1 };
+        assert!(session.flush_accessibility_events(&mut bridge).is_err());
+        assert_eq!(bridge.received.len(), 1);
+        assert_eq!(session.take_accessibility_events().len(), 1);
+    }
+
+    #[test]
     #[test]
     fn ordinary_keyboard_and_pointer_interactions_emit_accessibility_events() {
         struct RecordingBackend;
