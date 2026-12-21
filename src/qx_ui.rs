@@ -1136,13 +1136,13 @@ impl QxUiSession {
         let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
         let mut frame = build_render_frame(&document, &layout)?;
         if let Some(path) = self.focused_path.as_ref() {
+            frame.focused_path = Some(path.clone());
+            for node in &mut frame.accessibility_nodes {
+                node.focused = node.path == *path;
+            }
             if widget_at_path(&self.runtime.document.root, path)
                 .is_some_and(|widget| widget.kind == WidgetKind::TextInput)
             {
-                frame.focused_path = Some(path.clone());
-                for node in &mut frame.accessibility_nodes {
-                    node.focused = node.path == *path;
-                }
                 frame.cursor_byte = Some(self.cursor_byte);
                 frame.selection = self.text_selection();
                 if let Some(value) = self.focused_text_value() {
