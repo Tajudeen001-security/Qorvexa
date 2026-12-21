@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 
 use crate::form_validation::{validate_form, FieldRules, FormErrors, FormValues};
+use crate::qx_text::{QxTextLayout, QxTextLayoutMetrics};
 use std::fmt;
 
 use crate::ui_dsl::{Component, UiElement, UiLayoutKind, UiLiteral, UiLiteralOrBinding};
@@ -567,6 +568,7 @@ pub struct QxUiSession {
     focused_path: Option<Vec<usize>>,
     cursor_byte: usize,
     preferred_column: Option<usize>,
+    text_scroll_lines: usize,
     selection_anchor: Option<usize>,
     clipboard: Option<String>,
     undo_stack: Vec<(Vec<usize>, String, usize, Option<usize>)>,
@@ -576,7 +578,7 @@ pub struct QxUiSession {
 impl QxUiSession {
     pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
         layout_document_with_config(&document, viewport, layout.clone())?;
-        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, preferred_column: None, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, preferred_column: None, text_scroll_lines: 0, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
     }
 
     pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
@@ -632,6 +634,16 @@ impl QxUiSession {
         let previous = self.cursor_byte;
         if let Some(value) = self.focused_text_value() {
             let cursor = self.cursor_byte;
+            if let Some((_, visual)) = self.focused_text_layout(&value) {
+                if let Some(point) = visual.caret_point(cursor) {
+                    let column = self.preferred_column.unwrap_or_else(|| (point.x / visual.glyph_advance).round() as usize);
+                    self.preferred_column = Some(column);
+                    let target_y = point.y + if upward { -visual.line_height } else { visual.line_height };
+                    if let Some(target) = visual.hit_test(column as f32 * visual.glyph_advance, target_y) {
+                        self.cursor_byte = target;
+                    }
+                }
+            } else {
             let column = match self.preferred_column {
                 Some(column) => column,
                 None => {
@@ -642,6 +654,7 @@ impl QxUiSession {
             };
             if let Some(target) = vertical_text_cursor(&value, cursor, column, upward) {
                 self.cursor_byte = target;
+            }
             }
         }
         self.update_selection_anchor(extend_selection, previous);
@@ -992,10 +1005,11 @@ impl QxUiSession {
     }
 
     /// Resolve state, calculate layout, build a frame and submit it to a host.
-    pub fn present<B: QxRenderBackend>(&self, backend: &mut B) -> Result<QxRenderFrame, QxUiError> {
+    pub fn present<B: QxRenderBackend>(&mut self, backend: &mut B) -> Result<QxRenderFrame, QxUiError> {
         let document = self.runtime.resolved_document()?;
         let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
         let mut frame = build_render_frame(&document, &layout)?;
+        self.text_scroll_lines = 0;
         if let Some(path) = self.focused_path.as_ref() {
             if widget_at_path(&self.runtime.document.root, path)
                 .is_some_and(|widget| widget.kind == WidgetKind::TextInput)
@@ -1003,6 +1017,14 @@ impl QxUiSession {
                 frame.focused_path = Some(path.clone());
                 frame.cursor_byte = Some(self.cursor_byte);
                 frame.selection = self.text_selection();
+                if let Some(value) = self.focused_text_value() {
+                    if let Some((bounds, visual)) = self.text_layout_for_path(path, &value, &layout) {
+                        self.text_scroll_lines = visual.scroll_to_caret(
+                            self.cursor_byte, self.text_scroll_lines, (bounds.height - 8.0).max(0.0),
+                        );
+                    }
+                }
+                frame.text_scroll_lines = self.text_scroll_lines;
             }
         }
         render_frame(backend, &frame)?;
@@ -1037,7 +1059,10 @@ impl QxUiSession {
                     _ => return Err(QxUiError("text input state is not a string".into())),
                 };
                 self.focused_path = Some(item.path.clone());
-                self.cursor_byte = text_byte_at_pointer(text, bounds, x);
+                self.text_scroll_lines = 0;
+                self.cursor_byte = self.text_layout_for_path(&item.path, text, &layout)
+                    .and_then(|(_, visual)| visual.hit_test(x - bounds.x - 6.0, y - bounds.y - 4.0))
+                    .unwrap_or_else(|| text_byte_at_pointer(text, bounds, x));
                 self.preferred_column = None;
                 self.selection_anchor = None;
                 self.undo_stack.retain(|(path, _, _, _)| path != &item.path);
@@ -1072,9 +1097,9 @@ impl QxUiSession {
     /// Extend a text selection from the current pointer-established caret.
     /// Hosts should call this while the primary pointer button is held.
     pub fn dispatch_pointer_drag<B: QxRenderBackend>(
-        &mut self, x: f32, _y: f32, backend: &mut B,
+        &mut self, x: f32, y: f32, backend: &mut B,
     ) -> Result<Option<QxRenderFrame>, QxUiError> {
-        if !x.is_finite() {
+        if !x.is_finite() || !y.is_finite() {
             return Err(QxUiError("pointer coordinates must be finite".into()));
         }
         let Some(path) = self.focused_path.clone() else { return Ok(None); };
@@ -1100,9 +1125,34 @@ impl QxUiSession {
         if self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor_byte);
         }
-        self.cursor_byte = text_byte_at_pointer(text, bounds, x);
+        let scroll = self.text_scroll_lines;
+        self.cursor_byte = self.text_layout_for_path(&path, text, &layout)
+            .and_then(|(_, visual)| visual.hit_test(
+                x - bounds.x - 6.0,
+                y - bounds.y - 4.0 + scroll as f32 * 9.0,
+            ))
+            .unwrap_or_else(|| text_byte_at_pointer(text, bounds, x));
         self.preferred_column = None;
         self.present(backend).map(Some)
+    }
+
+    fn focused_text_layout(&self, value: &str) -> Option<(QxRect, QxTextLayout)> {
+        let path = self.focused_path.as_ref()?;
+        let document = self.runtime.resolved_document().ok()?;
+        let layout = layout_document_with_config(&document, self.viewport, self.layout.clone()).ok()?;
+        self.text_layout_for_path(path, value, &layout)
+    }
+
+    fn text_layout_for_path(
+        &self, path: &[usize], value: &str, layout: &QxLayoutResult,
+    ) -> Option<(QxRect, QxTextLayout)> {
+        let bounds = layout.boxes.iter().find(|item| item.path == path)?.bounds;
+        let visual = QxTextLayout::new(value, QxTextLayoutMetrics {
+            glyph_advance: 6.0,
+            line_height: 9.0,
+            max_width: (bounds.width - 12.0).max(6.0),
+        }).ok()?;
+        Some((bounds, visual))
     }
 
     /// Dispatch a host input event and immediately present the updated frame.
@@ -1378,6 +1428,8 @@ pub struct QxRenderFrame {
     pub focused_path: Option<Vec<usize>>,
     pub cursor_byte: Option<usize>,
     pub selection: Option<std::ops::Range<usize>>,
+    /// Number of visual text lines scrolled above the focused input viewport.
+    pub text_scroll_lines: usize,
 }
 
 /// Platform boundary: native Android/iOS/desktop adapters implement this
@@ -1489,6 +1541,7 @@ pub fn build_render_frame(
         focused_path: None,
         cursor_byte: None,
         selection: None,
+        text_scroll_lines: 0,
     })
 }
 
