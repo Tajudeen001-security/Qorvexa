@@ -563,7 +563,7 @@ The command validates dimensions (1–4096 pixels per axis), uses the same Qorve
 
 ### Native accessibility FFI boundary
 
-src/qx_native_ffi.rs defines a versioned C-compatible event structure and callback adapter for native hosts. ABI version 1 assigns stable numeric event kinds for focus, focus clearing, activation, and value changes. Paths are arrays of 64-bit child indexes; labels and values are UTF-8 pointer/length pairs, so embedded NUL bytes are preserved and absent values are represented by null pointers with zero lengths.
+src/qx_native_ffi.rs defines a versioned C-compatible event structure and callback adapter for native hosts; include/qorvexa_accessibility_v1.h provides the matching C header. ABI version 1 assigns stable numeric event kinds for focus, focus clearing, activation, and value changes. Paths are arrays of 64-bit child indexes; labels and values are UTF-8 pointer/length pairs, so embedded NUL bytes are preserved and absent values are represented by null pointers with zero lengths.
 
 QxNativeAccessibilityBridge implements the core QxAccessibilityBridge contract and forwards each queued event synchronously to a host callback. All payload pointers are borrowed only for the duration of that callback; native code must copy any data it retains, return zero on success, and never unwind across the C ABI boundary. The constructor is unsafe because the host must keep its callback context alive and valid. A nonzero callback status is returned to the UI session, whose existing queue preserves the failed event and later events for retry.
 
