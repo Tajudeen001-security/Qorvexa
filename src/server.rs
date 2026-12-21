@@ -255,6 +255,174 @@ pub fn serve_with_shutdown<A: ToSocketAddrs>(
     Ok(())
 }
 
+
+/// Tokio HTTP host. Socket reads/writes are asynchronous; interpreter execution is
+/// isolated on Tokio's blocking pool because the current interpreter is synchronous.
+pub async fn serve_async(address: &str, app: &ApplicationDefinition, handlers: &str) -> Result<(), String> {
+    use tokio::net::TcpListener as TokioTcpListener;
+    use tokio::sync::Semaphore;
+
+    framework::validate_application_handlers(app, handlers)
+        .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
+    if !app.services.is_empty() {
+        return Err("the async HTTP host does not yet construct declared external services".into());
+    }
+    let listener = TokioTcpListener::bind(address).await
+        .map_err(|error| format!("cannot bind Qorvexa async HTTP server: {error}"))?;
+    let bound = listener.local_addr().map_err(|error| error.to_string())?;
+    let limit = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
+    let permits = Arc::new(Semaphore::new(limit));
+    let app = Arc::new(app.clone());
+    let handlers: Arc<str> = Arc::from(handlers);
+    println!("Qorvexa async server for {} listening on http://{}", app.name, bound);
+    println!("Async connection limit: {limit}; interpreter tasks use Tokio blocking pool");
+
+    loop {
+        let permit = permits.clone().acquire_owned().await
+            .map_err(|_| "Qorvexa async connection limiter closed".to_string())?;
+        let (stream, _) = match listener.accept().await {
+            Ok(connection) => connection,
+            Err(error) => {
+                drop(permit);
+                eprintln!("Qorvexa async accept error: {error}");
+                continue;
+            }
+        };
+        let app = Arc::clone(&app);
+        let handlers = Arc::clone(&handlers);
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(error) = handle_async_connection(stream, app, handlers).await {
+                eprintln!("Qorvexa async connection error: {error}");
+            }
+        });
+    }
+}
+
+async fn handle_async_connection(
+    mut stream: tokio::net::TcpStream,
+    app: Arc<ApplicationDefinition>,
+    handlers: Arc<str>,
+) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let request_result = tokio::time::timeout(READ_TIMEOUT, async {
+        let mut header = Vec::with_capacity(1024);
+        let mut byte = [0u8; 1];
+        while header.len() < MAX_HEADER_BYTES {
+            match stream.read(&mut byte).await? {
+                0 => return Ok::<_, std::io::Error>(None),
+                _ => {
+                    header.push(byte[0]);
+                    if header.ends_with(b"\r\n\r\n") { break; }
+                }
+            }
+        }
+        if !header.ends_with(b"\r\n\r\n") {
+            return Ok(Some(Err((431, "Request Header Fields Too Large"))));
+        }
+        let raw = match std::str::from_utf8(&header) {
+            Ok(value) => value,
+            Err(_) => return Ok(Some(Err((400, "Invalid request headers")))),
+        };
+        let parsed = match parse_head(raw) {
+            Ok(value) => value,
+            Err(error) => return Ok(Some(Err(error))),
+        };
+        let mut body = vec![0u8; parsed.content_length];
+        if stream.read_exact(&mut body).await.is_err() {
+            return Ok(Some(Err((400, "Incomplete request body"))));
+        }
+        let body = match String::from_utf8(body) {
+            Ok(value) => value,
+            Err(_) => return Ok(Some(Err((400, "Request body must be UTF-8")))),
+        };
+        let method = match HttpMethod::parse(&parsed.method) {
+            Ok(value) => value,
+            Err(_) => return Ok(Some(Err((501, "HTTP method is not supported by this Qorvexa host")))),
+        };
+        let path = parsed.target.split(['?', '#']).next().unwrap_or("/").to_string();
+        let mut request = HttpRequest::new(method, path);
+        request.headers = parsed.headers;
+        request.body = body;
+        Ok(Some(Ok(request)))
+    }).await;
+
+    let request = match request_result {
+        Ok(Ok(Some(Ok(request)))) => request,
+        Ok(Ok(Some(Err((status, message))))) => {
+            write_async_response(&mut stream, plain(status, message)).await?;
+            return Ok(());
+        }
+        Ok(Ok(None)) => return Ok(()),
+        Ok(Err(error)) => return Err(error),
+        Err(_) => {
+            write_async_response(&mut stream, plain(408, "Request timeout")).await?;
+            return Ok(());
+        }
+    };
+
+    let app_for_execution = Arc::clone(&app);
+    let handlers_for_execution = Arc::clone(&handlers);
+    let response = tokio::task::spawn_blocking(move || {
+        match app_for_execution.resolve_route(request.method, &request.path) {
+            Err(framework::RouteError::NotFound) => Ok(plain(404, "Not Found")),
+            Err(framework::RouteError::MethodNotAllowed) => Ok(plain(405, "Method Not Allowed")),
+            Ok(_) => framework::execute_application_request(&app_for_execution, &handlers_for_execution, &request)
+                .map_err(|error| error.to_string()),
+        }
+    }).await;
+
+    let response = match response {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => {
+            eprintln!("Qorvexa async request execution error: {error}");
+            plain(500, "Internal Server Error")
+        }
+        Err(error) => {
+            eprintln!("Qorvexa blocking handler task failed: {error}");
+            plain(500, "Internal Server Error")
+        }
+    };
+    let response = match response.validate() {
+        Ok(()) => response,
+        Err(error) => {
+            eprintln!("Qorvexa rejected an invalid async handler response: {error}");
+            plain(500, "Internal Server Error")
+        }
+    };
+    write_async_response(&mut stream, response).await
+}
+
+async fn write_async_response(
+    stream: &mut tokio::net::TcpStream,
+    response: HttpResponse,
+) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let reason = match response.status {
+        200 => "OK", 201 => "Created", 204 => "No Content", 301 => "Moved Permanently",
+        302 => "Found", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden",
+        404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout",
+        413 => "Payload Too Large", 415 => "Unsupported Media Type", 417 => "Expectation Failed",
+        422 => "Unprocessable Content", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Response",
+    };
+    let mut headers = response.headers;
+    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+        headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
+    }
+    headers.push(("Content-Length".into(), response.body.len().to_string()));
+    headers.push(("Connection".into(), "close".into()));
+    headers.push(("X-Content-Type-Options".into(), "nosniff".into()));
+    stream.write_all(format!("HTTP/1.1 {} {}\r\n", response.status, reason).as_bytes()).await?;
+    for (name, value) in headers {
+        stream.write_all(format!("{name}: {value}\r\n").as_bytes()).await?;
+    }
+    stream.write_all(b"\r\n").await?;
+    stream.write_all(response.body.as_bytes()).await?;
+    stream.flush().await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
