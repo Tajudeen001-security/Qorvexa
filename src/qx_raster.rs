@@ -85,8 +85,9 @@ impl QxRasterImage {
                     pixels.push(255);
                 }
             }
-            if ppm_token(bytes, &mut cursor).is_ok() {
-                return Err("PPM P3 contains more samples than declared".into());
+            ppm_skip_space_and_comments(bytes, &mut cursor);
+            if cursor != bytes.len() {
+                return Err("PPM P3 contains trailing data after its declared samples".into());
             }
         } else {
             if cursor >= bytes.len() || !bytes[cursor].is_ascii_whitespace() {
@@ -101,13 +102,13 @@ impl QxRasterImage {
             if data.len() != rgb_len {
                 return Err("PPM P6 pixel data length does not match its dimensions".into());
             }
+            if data.iter().any(|sample| *sample as u32 > max_value) {
+                return Err("PPM color sample exceeds declared maximum".into());
+            }
             for (index, sample) in data.iter().enumerate() {
                 pixels.push(((*sample as u16 * 255 + max_value as u16 / 2) / max_value as u16) as u8);
                 if index % 3 == 2 {
                     pixels.push(255);
-                }
-                if *sample as u16 > max_value as u16 {
-                    return Err("PPM color sample exceeds declared maximum".into());
                 }
             }
         }
@@ -488,6 +489,15 @@ mod tests {
         assert!(QxRasterImage::from_ppm(b"P3 0 1 255 0 0 0").is_err());
         assert!(QxRasterImage::from_ppm(b"P3 1 1 255 256 0 0").is_err());
         assert!(QxRasterImage::from_ppm(b"P6 1 1 255").is_err());
+    }
+
+    #[test]
+    fn ppm_decoder_rejects_trailing_ascii_data_and_out_of_range_binary_samples() {
+        assert!(QxRasterImage::from_ppm(b"P3 1 1 255 255 0 0 unexpected").is_err());
+        assert!(QxRasterImage::from_ppm(b"P3 1 1 255 255 0 0 # valid trailing comment\n").is_ok());
+        let mut binary = b"P6 1 1 10\n".to_vec();
+        binary.extend_from_slice(&[11, 0, 0]);
+        assert!(QxRasterImage::from_ppm(&binary).is_err());
     }
 
     #[test]
