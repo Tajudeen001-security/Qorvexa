@@ -533,3 +533,6 @@ The Vercel HTTP gateway now uses a shared Upstash Redis sliding-window limiter (
 `QxModelDefinition::materialize` validates an incoming object, applies defaults, and returns a named native `Struct` value. `QxModelRegistry` registers models, rejects duplicate names, and resolves materialization by model name. The HTTP client also exposes `decode_model_json` to decode a successful response directly into a declared model.
 
 This is a model/validation layer, not yet a database engine or migration system. SQL schema generation, relations, indexes, transactions, persistence adapters, nested model validation, and a source-language model declaration syntax remain future work.
+
+
+The sync and async hosts share one HTTP reason-phrase table, map synchronous read timeouts to 408, validate handler headers before serialization (falling back to a generic 500), and reject bodies for 204, 205, and 304 responses. UTF-8 response lengths are measured in bytes.
