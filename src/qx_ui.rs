@@ -306,6 +306,30 @@ pub struct QxWidget {
     pub event_bindings: Vec<QxEventBinding>,
 }
 
+/// Normalized keyboard keys supplied by native desktop/mobile hosts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QxKey {
+    Character(String), Tab, Enter, Escape, Backspace, Delete,
+    ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Home, End,
+    A, C, X, V, Z, Y,
+}
+
+/// Modifier state for a normalized Qorvexa keyboard event.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QxKeyModifiers {
+    pub control: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// A single host key event. Platform adapters translate native key codes
+/// and platform command shortcuts into this stable representation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxKeyEvent {
+    pub key: QxKey,
+    pub modifiers: QxKeyModifiers,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QxEventKind { Activate, Input, Change, Submit }
 
@@ -1029,6 +1053,81 @@ impl QxUiSession {
         }.min(maximum);
         self.preserve_text_scroll = true;
         self.present(backend).map(Some)
+    }
+
+    /// Dispatch one normalized keyboard event. Returns true when Qorvexa
+    /// handled it; native hosts remain responsible for key-code translation,
+    /// IME composition and synchronizing the session clipboard with the OS.
+    pub fn dispatch_key<B: QxRenderBackend>(
+        &mut self, event: QxKeyEvent, backend: &mut B,
+    ) -> Result<bool, QxUiError> {
+        use QxKey::*;
+        let shift = event.modifiers.shift;
+        let control = event.modifiers.control;
+        if event.modifiers.alt { return Ok(false); }
+
+        if control {
+            match event.key {
+                A => {
+                    if self.focused_text_value().is_some() { self.select_all_focused_text(); self.present(backend)?; return Ok(true); }
+                    return Ok(false);
+                }
+                C => return Ok(self.copy_focused_text().is_some()),
+                X => return Ok(self.cut_focused_text(backend)?.is_some()),
+                V => return Ok(self.paste_focused_text(backend)?.is_some()),
+                Z if shift => return Ok(self.redo_focused_text(backend)?.is_some()),
+                Z => return Ok(self.undo_focused_text(backend)?.is_some()),
+                Y => return Ok(self.redo_focused_text(backend)?.is_some()),
+                ArrowLeft => { self.move_cursor_word_left(shift); self.present(backend)?; return Ok(true); }
+                ArrowRight => { self.move_cursor_word_right(shift); self.present(backend)?; return Ok(true); }
+                Home => { self.move_cursor_home(shift); self.present(backend)?; return Ok(true); }
+                End => { self.move_cursor_end(shift); self.present(backend)?; return Ok(true); }
+                _ => return Ok(false),
+            }
+        }
+
+        match event.key {
+            Tab => {
+                self.focus_next(shift);
+                self.present(backend)?;
+                Ok(true)
+            }
+            Escape => {
+                self.focused_path = None;
+                self.selection_anchor = None;
+                self.preferred_column = None;
+                self.text_scroll_lines = 0;
+                self.preserve_text_scroll = false;
+                self.present(backend)?;
+                Ok(true)
+            }
+            Enter => {
+                let Some(path) = self.focused_path.clone() else { return Ok(false); };
+                let Some(widget) = widget_at_path(&self.runtime.document.root, &path) else { return Ok(false); };
+                match widget.kind {
+                    WidgetKind::Button => { self.dispatch_and_present(&path, QxEventKind::Activate, None, backend)?; Ok(true) }
+                    WidgetKind::Checkbox => {
+                        let Some(QxValue::Binding(name)) = widget.value.as_ref() else { return Ok(false); };
+                        let checked = match self.runtime.state(name) { Some(QxValue::Boolean(value)) => !value, _ => return Ok(false) };
+                        self.dispatch_and_present(&path, QxEventKind::Change, Some(QxValue::Boolean(checked)), backend)?;
+                        Ok(true)
+                    }
+                    WidgetKind::TextInput => Ok(self.dispatch_focused_text("\n", backend)?.is_some()),
+                    _ => Ok(false),
+                }
+            }
+            Backspace => Ok(self.backspace_focused_text(backend)?.is_some()),
+            Delete => Ok(self.delete_focused_text(backend)?.is_some()),
+            ArrowLeft => { self.move_cursor_left(shift); self.present(backend)?; Ok(true) }
+            ArrowRight => { self.move_cursor_right(shift); self.present(backend)?; Ok(true) }
+            ArrowUp => { self.move_cursor_up(shift); self.present(backend)?; Ok(true) }
+            ArrowDown => { self.move_cursor_down(shift); self.present(backend)?; Ok(true) }
+            Home => { self.move_cursor_line_home(shift); self.present(backend)?; Ok(true) }
+            End => { self.move_cursor_line_end(shift); self.present(backend)?; Ok(true) }
+            Character(value) if !value.is_empty() => Ok(self.dispatch_focused_text(&value, backend)?.is_some()),
+            A | C | X | V | Z | Y => Ok(false),
+            Character(_) => Ok(false),
+        }
     }
 
     /// Resolve state, calculate layout, build a frame and submit it to a host.
