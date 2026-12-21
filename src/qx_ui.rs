@@ -557,6 +557,51 @@ impl QxUiRuntime {
     pub fn state_snapshot(&self) -> HashMap<String, QxValue> { self.state.clone() }
 }
 
+/// A host-driven application session that joins state, layout and rendering.
+/// Desktop/mobile hosts own the native window and input loop; they call these
+/// methods when the viewport changes or the user interacts with a widget.
+pub struct QxUiSession {
+    runtime: QxUiRuntime,
+    viewport: QxRect,
+    layout: QxLayoutConfig,
+}
+
+impl QxUiSession {
+    pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
+        layout_document_with_config(&document, viewport, layout.clone())?;
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout })
+    }
+
+    pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
+    pub fn viewport(&self) -> QxRect { self.viewport }
+
+    /// Invalid resize attempts leave the last valid viewport untouched.
+    pub fn resize(&mut self, viewport: QxRect) -> Result<(), QxUiError> {
+        layout_document_with_config(&self.runtime.resolved_document()?, viewport, self.layout.clone())?;
+        self.viewport = viewport;
+        Ok(())
+    }
+
+    /// Resolve state, calculate layout, build a frame and submit it to a host.
+    pub fn present<B: QxRenderBackend>(&self, backend: &mut B) -> Result<QxRenderFrame, QxUiError> {
+        let document = self.runtime.resolved_document()?;
+        let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
+        let frame = build_render_frame(&document, &layout)?;
+        render_frame(backend, &frame)?;
+        Ok(frame)
+    }
+
+    /// Dispatch a host input event and immediately present the updated frame.
+    pub fn dispatch_and_present<B: QxRenderBackend>(
+        &mut self, path: &[usize], event: QxEventKind, value: Option<QxValue>,
+        backend: &mut B,
+    ) -> Result<(usize, QxRenderFrame), QxUiError> {
+        let applied = self.runtime.dispatch_path_with_value(path, event, value)?;
+        let frame = self.present(backend)?;
+        Ok((applied, frame))
+    }
+}
+
 fn validate_widget(widget: &QxWidget, state: &HashMap<String, QxValue>) -> Result<(), QxUiError> {
     if let Some(QxValue::Binding(name)) = &widget.value {
         if !state.contains_key(name) {
@@ -1244,6 +1289,56 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn ui_session_presents_resizes_and_dispatches_interactive_state() {
+        struct RecordingBackend { frames: Vec<QxRenderFrame> }
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String> {
+                self.frames.push(frame.clone());
+                Ok(())
+            }
+        }
+        let source = r#"
+            component Counter {
+                state count: integer = 0
+                button("Increase") { on click { count = count + 1 } }
+                text(count)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 120.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let mut backend = RecordingBackend { frames: Vec::new() };
+        let first = session.present(&mut backend).unwrap();
+        assert_eq!(first.viewport.width, 120.0);
+        assert_eq!(session.runtime().state("count"), Some(&QxValue::Integer(0)));
+        let (applied, second) = session.dispatch_and_present(
+            &[0], QxEventKind::Activate, None, &mut backend,
+        ).unwrap();
+        assert_eq!(applied, 1);
+        assert_eq!(session.runtime().state("count"), Some(&QxValue::Integer(1)));
+        assert_eq!(second.commands[2].primitive, QxRenderPrimitive::Text { text: "1".into() });
+        session.resize(QxRect { x: 0.0, y: 0.0, width: 320.0, height: 200.0 }).unwrap();
+        let third = session.present(&mut backend).unwrap();
+        assert_eq!(third.viewport.width, 320.0);
+        assert_eq!(backend.frames.len(), 3);
+    }
+
+    #[test]
+    fn ui_session_rejects_invalid_resize_without_losing_previous_viewport() {
+        let document = lower_component(&parse_component_source(
+            r#"component Panel { text("Ready") }"#,
+        ).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 100.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        assert!(session.resize(QxRect { x: 0.0, y: 0.0, width: f32::NAN, height: 80.0 }).is_err());
+        assert_eq!(session.viewport().width, 100.0);
+    }
+
     fn logical_layout_rejects_invalid_viewports() {
         let document = lower_component(&parse_component_source("component Empty { text(\\"Hi\\") }").unwrap());
         assert!(layout_document(&document, QxRect {
