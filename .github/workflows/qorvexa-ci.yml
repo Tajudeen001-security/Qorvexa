@@ -76,6 +76,21 @@ jobs:
               assert manifest["schemaVersion"] == 1
           print("Qorvexa application bundle smoke test passed")
           PY
+          cargo run -- build-browser website/qorvexa/academy_app.qvx /tmp/qorvexa-academy-browser website/runtime
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("/tmp/qorvexa-academy-browser")
+          target = json.loads((root / "browser.json").read_text())
+          assert target["target"] == "browser" and target["entry"] == "index.html"
+          html = (root / "index.html").read_text()
+          assert 'data-qvx-routes="/routes.json"' in html
+          assert '"academy_home":"/pages/academy_home.manifest.json"' in html
+          for asset in ("qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"):
+              assert (root / "runtime" / asset).is_file(), asset
+          assert "status = 200" in (root / "netlify.toml").read_text()
+          print("Qorvexa browser target package smoke test passed")
+          PY
           cargo run -- app-check website/qorvexa/academy_app.qvx
           cargo run -- ui-check website/qorvexa/academy_lessons.qvx
           cargo run -- ui-check website/qorvexa/academy_playground.qvx
