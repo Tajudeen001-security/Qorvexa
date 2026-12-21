@@ -204,6 +204,15 @@ impl QxRasterRenderer {
             if !is_embedded_placeholder {
                 self.draw_command(&mut image, command);
             }
+            if let QxRenderPrimitive::TextInput { value, .. } = &command.primitive {
+                let focused = frame.focused_path.as_ref() == Some(&command.path);
+                if focused {
+                    draw_text_selection(&mut image, command.bounds, value, frame.selection.as_ref(), self.theme.accent);
+                    if let Some(cursor) = frame.cursor_byte {
+                        draw_text_cursor(&mut image, command.bounds, value, cursor, self.theme.foreground);
+                    }
+                }
+            }
         }
         Ok(image)
     }
@@ -232,7 +241,8 @@ impl QxRasterRenderer {
             }
             QxRenderPrimitive::TextInput { value, label, placeholder } => {
                 fill_rect(image, rect, self.theme.surface);
-                stroke_rect(image, rect, self.theme.border);
+                let focused = false;
+                stroke_rect(image, rect, if focused { self.theme.accent } else { self.theme.border });
                 let content = if value.is_empty() {
                     placeholder.as_deref().unwrap_or(label)
                 } else { value.as_str() };
@@ -371,6 +381,36 @@ fn stroke_rect(image: &mut QxRasterImage, rect: QxRect, color: QxColor) {
     fill_rect(image, QxRect { x: rect.x + rect.width - 1.0, y: rect.y, width: 1.0, height: rect.height }, color);
 }
 
+fn draw_text_selection(
+    image: &mut QxRasterImage, rect: QxRect, text: &str,
+    selection: Option<&std::ops::Range<usize>>, color: QxColor,
+) {
+    let Some(range) = selection else { return; };
+    if range.start > range.end || range.end > text.len()
+        || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end)
+    { return; }
+    let start = text[..range.start].chars().count();
+    let count = text[range.clone()].chars().count();
+    if count == 0 { return; }
+    fill_rect(image, QxRect {
+        x: rect.x + 6.0 + start as f32 * 6.0,
+        y: rect.y + 3.0,
+        width: count as f32 * 6.0,
+        height: 9.0,
+    }, QxColor { alpha: 150, ..color });
+}
+
+fn draw_text_cursor(image: &mut QxRasterImage, rect: QxRect, text: &str, cursor: usize, color: QxColor) {
+    if cursor > text.len() || !text.is_char_boundary(cursor) { return; }
+    let column = text[..cursor].chars().count();
+    fill_rect(image, QxRect {
+        x: rect.x + 6.0 + column as f32 * 6.0,
+        y: rect.y + 3.0,
+        width: 1.0,
+        height: 9.0,
+    }, color);
+}
+
 fn draw_text(image: &mut QxRasterImage, rect: QxRect, text: &str, color: QxColor) {
     let mut x = rect.x.floor() as i32;
     let mut y = rect.y.floor() as i32;
@@ -507,6 +547,9 @@ mod tests {
         let frame = QxRenderFrame {
             component_name: "image".into(),
             viewport: QxRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 },
+            focused_path: None,
+            cursor_byte: None,
+            selection: None,
             commands: vec![QxRenderCommand {
                 path: vec![0],
                 bounds: QxRect { x: 1.0, y: 1.0, width: 4.0, height: 4.0 },
@@ -568,6 +611,9 @@ mod tests {
             component_name: "invalid".into(),
             viewport: QxRect { x: 0.0, y: 0.0, width: 0.0, height: 10.0 },
             commands: Vec::new(),
+            focused_path: None,
+            cursor_byte: None,
+            selection: None,
         };
         assert!(renderer.submit_frame(&frame).is_err());
         let too_large = QxRenderFrame {
@@ -576,6 +622,35 @@ mod tests {
         };
         assert!(renderer.submit_frame(&too_large).is_err());
         assert!(renderer.image().is_none());
+    }
+
+    #[test]
+    fn raster_renderer_draws_focused_text_cursor_and_selection() {
+        let mut renderer = QxRasterRenderer::default();
+        let bounds = QxRect { x: 2.0, y: 2.0, width: 80.0, height: 24.0 };
+        let frame = QxRenderFrame {
+            component_name: "editing".into(),
+            viewport: QxRect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 },
+            commands: vec![QxRenderCommand {
+                path: vec![0],
+                bounds,
+                primitive: QxRenderPrimitive::TextInput {
+                    value: "abcd".into(), label: "Value".into(), placeholder: None,
+                },
+                accessibility: crate::qx_ui::QxAccessibility {
+                    role: crate::qx_ui::AccessibilityRole::TextInput,
+                    label: Some("Value".into()),
+                    focusable: true,
+                },
+            }],
+            focused_path: Some(vec![0]),
+            cursor_byte: Some(2),
+            selection: Some(1..3),
+        };
+        renderer.submit_frame(&frame).unwrap();
+        let image = renderer.image().unwrap();
+        assert_eq!(image.pixel(8, 8), Some(QxColor { alpha: 150, ..renderer.theme.accent }));
+        assert_eq!(image.pixel(20, 8), Some(renderer.theme.foreground));
     }
 
     #[test]
