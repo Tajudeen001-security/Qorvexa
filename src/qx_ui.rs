@@ -811,9 +811,9 @@ pub fn build_render_frame(
                 QxRenderPrimitive::TextInput { value, label, placeholder }
             }
             WidgetKind::Checkbox => {
-                let checked = match widget.value {
-                    Some(QxValue::Boolean(value)) => value,
-                    Some(QxValue::Binding(ref name)) => return Err(QxUiError(format!("unresolved checkbox binding '{name}'"))),
+                let checked = match &widget.value {
+                    Some(QxValue::Boolean(value)) => *value,
+                    Some(QxValue::Binding(name)) => return Err(QxUiError(format!("unresolved checkbox binding '{name}'"))),
                     _ => false,
                 };
                 QxRenderPrimitive::Checkbox { checked, label }
