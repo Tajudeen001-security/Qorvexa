@@ -541,7 +541,7 @@ pub struct QxAsyncPostgresPool {
 pub struct QxAsyncPostgresLease {
     driver: Option<QxAsyncPostgresDriver>,
     inner: std::sync::Arc<QxAsyncPostgresPoolInner>,
-    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 impl QxAsyncPostgresDriver {
@@ -632,7 +632,7 @@ impl QxAsyncPostgresPool {
         Ok(QxAsyncPostgresLease {
             driver: Some(driver),
             inner: self.inner.clone(),
-            permit: Some(permit),
+            _permit: Some(permit),
         })
     }
 
