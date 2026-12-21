@@ -26,6 +26,46 @@ pub enum WidgetKind { Surface, Button, Text, Image, TextInput, Checkbox }
 pub enum LayoutMode { Flow, Row, Column, Overlay }
 
 /// A rectangle in logical, device-independent UI coordinates.
+/// A measured intrinsic size in logical UI units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QxSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Deterministic fallback text metrics. Native renderers can supply measured
+/// sizes from their actual font engine through the intrinsic_sizes layout map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QxTextMetrics {
+    pub glyph_advance: f32,
+    pub line_height: f32,
+    pub max_width: Option<f32>,
+}
+
+/// Measure text using a predictable glyph-advance model with explicit newlines
+/// and optional width-based wrapping. This is a layout estimate, not shaping.
+pub fn measure_text(text: &str, metrics: QxTextMetrics) -> Result<QxSize, QxUiError> {
+    if !metrics.glyph_advance.is_finite() || metrics.glyph_advance <= 0.0
+        || !metrics.line_height.is_finite() || metrics.line_height <= 0.0
+        || metrics.max_width.is_some_and(|width| !width.is_finite() || width <= 0.0)
+    {
+        return Err(QxUiError("text metrics must be finite and positive".into()));
+    }
+    let max_columns = metrics.max_width.map(|width| (width / metrics.glyph_advance).floor().max(1.0) as usize);
+    let mut lines = 0usize;
+    let mut widest = 0usize;
+    for line in text.split('\n') {
+        let columns = line.chars().count();
+        let wrapped_lines = max_columns.map(|limit| columns.max(1).div_ceil(limit)).unwrap_or(1);
+        lines += wrapped_lines;
+        widest = widest.max(columns.min(max_columns.unwrap_or(usize::MAX)));
+    }
+    Ok(QxSize {
+        width: widest as f32 * metrics.glyph_advance,
+        height: lines.max(1) as f32 * metrics.line_height,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QxRect {
     pub x: f32,
@@ -67,6 +107,8 @@ pub struct QxLayoutConfig {
     pub main_size: Option<f32>,
     /// Per-container flex weights, keyed by the container's child-index path.
     pub flex_weights: BTreeMap<Vec<usize>, Vec<f32>>,
+    /// Optional host-measured intrinsic sizes, keyed by widget child-index path.
+    pub intrinsic_sizes: BTreeMap<Vec<usize>, QxSize>,
 }
 
 impl Default for QxLayoutConfig {
@@ -79,6 +121,7 @@ impl Default for QxLayoutConfig {
             cross_size: None,
             main_size: None,
             flex_weights: BTreeMap::new(),
+            intrinsic_sizes: BTreeMap::new(),
         }
     }
 }
@@ -180,10 +223,28 @@ fn layout_widget(
     if !weight_total.is_finite() {
         return Err(QxUiError("flex weight total must be finite".into()));
     }
-    let default_slot = config.main_size.unwrap_or(available / count as f32).min(extent);
-    let sizes: Vec<f32> = (0..count).map(|index| {
-        weights.map(|items| available * items[index] / weight_total).unwrap_or(default_slot)
+    let intrinsic_main: Vec<Option<f32>> = (0..count).map(|index| {
+        let mut child_path = path.clone();
+        child_path.push(index);
+        config.intrinsic_sizes.get(&child_path).map(|size| if horizontal { size.width } else { size.height })
     }).collect();
+    if config.intrinsic_sizes.values().any(|size| {
+        !size.width.is_finite() || !size.height.is_finite() || size.width < 0.0 || size.height < 0.0
+    }) {
+        return Err(QxUiError("intrinsic sizes must be finite and non-negative".into()));
+    }
+    let sizes: Vec<f32> = if let Some(items) = weights {
+        (0..count).map(|index| available * items[index] / weight_total).collect()
+    } else if let Some(fixed) = config.main_size {
+        vec![fixed.min(extent); count]
+    } else {
+        let fixed_total = intrinsic_main.iter().flatten().sum::<f32>();
+        let flexible_count = intrinsic_main.iter().filter(|size| size.is_none()).count();
+        let flexible_slot = if flexible_count == 0 { 0.0 } else {
+            (available - fixed_total).max(0.0) / flexible_count as f32
+        };
+        intrinsic_main.iter().map(|size| size.unwrap_or(flexible_slot)).collect()
+    };
     let used = sizes.iter().sum::<f32>() + gaps;
     let leading = match config.main_alignment {
         QxMainAlignment::Start | QxMainAlignment::SpaceBetween => 0.0,
@@ -197,10 +258,14 @@ fn layout_widget(
     for (index, child) in widget.children.iter().enumerate() {
         let main_offset = leading + sizes.iter().take(index).sum::<f32>() + effective_gap * index as f32;
         let child_main = sizes[index];
+        let mut child_path = path.clone();
+        child_path.push(index);
+        let intrinsic = config.intrinsic_sizes.get(&child_path);
+        let intrinsic_cross = intrinsic.map(|size| if horizontal { size.height } else { size.width });
         let child_cross = if config.cross_alignment == QxCrossAlignment::Stretch {
             cross_extent
         } else {
-            config.cross_size.unwrap_or(cross_extent).min(cross_extent)
+            config.cross_size.or(intrinsic_cross).unwrap_or(cross_extent).min(cross_extent)
         };
         let cross_offset = match config.cross_alignment {
             QxCrossAlignment::Stretch | QxCrossAlignment::Start => 0.0,
