@@ -1,0 +1,17 @@
+# Qorvexa Android accessibility adapter
+
+This source module contains the first Android-side adapter for Qorvexa's semantic UI tree.
+
+## Integration contract
+
+- QorvexaAccessibilityHostView exposes an AccessibilityNodeProvider.
+- QorvexaAccessibilityProvider.submitSnapshot publishes virtual nodes with stable positive IDs, parent/child relationships, semantic roles, labels, values, descriptions, hints, state flags, widget paths, and host-relative bounds.
+- QorvexaAccessibilityActionSink sends TalkBack actions back to the Qorvexa host: focus, clear focus, activate, set text, and set checkbox state.
+- The native host must keep virtual IDs stable for a widget's lifetime and publish fresh snapshots after layout/state changes.
+- Snapshot updates invalidate the host and notify Android that its accessibility content changed.
+
+The action sink must marshal calls onto the Qorvexa runtime's owning thread. Connect it to the C ABI in include/qorvexa_accessibility_v1.h using JNI or another native bridge.
+
+## Current limits
+
+This is an Android source adapter, not yet a complete Android application/library module: no Gradle project, JNI implementation, packaging, manifest, emulator build, or device verification is included. Required/invalid state and live-region semantics still need explicit Android mapping. TalkBack behavior must be tested on an emulator or real device before claiming support.
