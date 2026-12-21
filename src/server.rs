@@ -1,0 +1,190 @@
+//! Minimal HTTP/1.1 host adapter for Qorvexa's transport-neutral request runtime.
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::time::Duration;
+use crate::framework::{self, ApplicationDefinition, HttpMethod, HttpRequest, HttpResponse};
+
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_BODY_BYTES: usize = 1024 * 1024;
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+struct ParsedHead {
+    method: String,
+    target: String,
+    headers: Vec<(String, String)>,
+    content_length: usize,
+}
+
+fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
+    let mut lines = raw.split("\r\n");
+    let request_line = lines.next().ok_or((400, "Bad Request"))?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().ok_or((400, "Bad Request"))?;
+    let target = parts.next().ok_or((400, "Bad Request"))?;
+    let version = parts.next().ok_or((400, "Bad Request"))?;
+    if parts.next().is_some() || !(version == "HTTP/1.1" || version == "HTTP/1.0") {
+        return Err((400, "Bad Request"));
+    }
+    if !target.starts_with('/') || target.starts_with("//")
+        || target.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'\\') {
+        return Err((400, "Bad Request"));
+    }
+    let mut headers = Vec::new();
+    let mut content_length = None;
+    for line in lines {
+        if line.is_empty() { continue; }
+        if line.starts_with(' ') || line.starts_with('\t') { return Err((400, "Bad Request")); }
+        let (name, value) = line.split_once(':').ok_or((400, "Bad Request"))?;
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() || name.bytes().any(|b| {
+            !b.is_ascii_alphanumeric() && !b"!#$%&'*+-.^_|~".contains(&b) && b != 0x60
+        }) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+            return Err((400, "Bad Request"));
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() { return Err((400, "Bad Request")); }
+            content_length = Some(value.parse::<usize>().map_err(|_| (400, "Bad Request"))?);
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding") { return Err((501, "Not Implemented")); }
+        headers.push((name.to_string(), value.to_string()));
+    }
+    let content_length = content_length.unwrap_or(0);
+    if content_length > MAX_BODY_BYTES { return Err((413, "Payload Too Large")); }
+    Ok(ParsedHead { method: method.to_string(), target: target.to_string(), headers, content_length })
+}
+
+fn plain(status: u16, message: &str) -> HttpResponse {
+    HttpResponse::new(status, message).expect("static HTTP status is valid")
+}
+
+fn write_response(stream: &mut TcpStream, response: HttpResponse) -> std::io::Result<()> {
+    let reason = match response.status {
+        200 => "OK", 201 => "Created", 204 => "No Content", 301 => "Moved Permanently",
+        302 => "Found", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden",
+        404 => "Not Found", 405 => "Method Not Allowed", 413 => "Payload Too Large",
+        415 => "Unsupported Media Type", 422 => "Unprocessable Content", 429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large", 500 => "Internal Server Error",
+        501 => "Not Implemented", 503 => "Service Unavailable", _ => "Response",
+    };
+    let mut headers = response.headers;
+    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+        headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
+    }
+    headers.push(("Content-Length".into(), response.body.as_bytes().len().to_string()));
+    headers.push(("Connection".into(), "close".into()));
+    headers.push(("X-Content-Type-Options".into(), "nosniff".into()));
+    write!(stream, "HTTP/1.1 {} {}\r\n", response.status, reason)?;
+    for (name, value) in headers { write!(stream, "{name}: {value}\r\n")?; }
+    write!(stream, "\r\n")?;
+    stream.write_all(response.body.as_bytes())?;
+    stream.flush()
+}
+
+fn handle_connection(mut stream: TcpStream, app: &ApplicationDefinition, handlers: &str) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(READ_TIMEOUT))?;
+    stream.set_write_timeout(Some(READ_TIMEOUT))?;
+    let mut header = Vec::with_capacity(1024);
+    let mut byte = [0u8; 1];
+    while header.len() < MAX_HEADER_BYTES {
+        match stream.read(&mut byte) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {
+                header.push(byte[0]);
+                if header.ends_with(b"\r\n\r\n") { break; }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.kind() == std::io::ErrorKind::TimedOut => {
+                let _ = write_response(&mut stream, plain(400, "Request timeout"));
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !header.ends_with(b"\r\n\r\n") {
+        let _ = write_response(&mut stream, plain(431, "Request Header Fields Too Large"));
+        return Ok(());
+    }
+    let raw = match std::str::from_utf8(&header) {
+        Ok(value) => value,
+        Err(_) => { let _ = write_response(&mut stream, plain(400, "Invalid request headers")); return Ok(()); }
+    };
+    let parsed = match parse_head(raw) {
+        Ok(value) => value,
+        Err((status, message)) => { let _ = write_response(&mut stream, plain(status, message)); return Ok(()); }
+    };
+    let mut body = vec![0u8; parsed.content_length];
+    if stream.read_exact(&mut body).is_err() {
+        let _ = write_response(&mut stream, plain(400, "Incomplete request body"));
+        return Ok(());
+    }
+    let body = match String::from_utf8(body) {
+        Ok(value) => value,
+        Err(_) => { let _ = write_response(&mut stream, plain(400, "Request body must be UTF-8")); return Ok(()); }
+    };
+    let method = match HttpMethod::parse(&parsed.method) {
+        Ok(value) => value,
+        Err(_) => { let _ = write_response(&mut stream, plain(501, "HTTP method is not supported by this Qorvexa host")); return Ok(()); }
+    };
+    let path = parsed.target.split(['?', '#']).next().unwrap_or("/").to_string();
+    let mut request = HttpRequest::new(method, path.clone());
+    request.headers = parsed.headers;
+    request.body = body;
+    let response = match app.resolve_route(method, &path) {
+        Err(framework::RouteError::NotFound) => plain(404, "Not Found"),
+        Err(framework::RouteError::MethodNotAllowed) => plain(405, "Method Not Allowed"),
+        Ok(_) => match framework::execute_application_request(app, handlers, &request) {
+            Ok(response) => response,
+            Err(error) => {
+                eprintln!("Qorvexa request execution error: {error}");
+                plain(500, "Internal Server Error")
+            }
+        },
+    };
+    write_response(&mut stream, response)
+}
+
+/// Bind and serve until the process is stopped. The CLI defaults to loopback.
+pub fn serve<A: ToSocketAddrs>(address: A, app: &ApplicationDefinition, handlers: &str) -> Result<(), String> {
+    app.validate().map_err(|error| error.to_string())?;
+    if !app.services.is_empty() {
+        return Err("this server host does not yet construct declared external services; use explicit service adapters through the in-process runtime".into());
+    }
+    let listener = TcpListener::bind(address).map_err(|error| format!("cannot bind Qorvexa HTTP server: {error}"))?;
+    let bound = listener.local_addr().map_err(|error| error.to_string())?;
+    println!("Qorvexa server for {} listening on http://{}", app.name, bound);
+    for incoming in listener.incoming() {
+        match incoming {
+            Ok(stream) => if let Err(error) = handle_connection(stream, app, handlers) {
+                eprintln!("Qorvexa connection error: {error}");
+            },
+            Err(error) => eprintln!("Qorvexa accept error: {error}"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_http_request_line_and_headers() {
+        let head = parse_head("POST /items?limit=2 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\n").unwrap();
+        assert_eq!(head.method, "POST");
+        assert_eq!(head.target, "/items?limit=2");
+        assert_eq!(head.content_length, 3);
+        assert_eq!(head.headers[0], ("Host".into(), "localhost".into()));
+    }
+
+    #[test]
+    fn rejects_duplicate_or_oversized_content_length() {
+        assert_eq!(parse_head("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n").unwrap_err().0, 400);
+        assert_eq!(parse_head(&format!("POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1)).unwrap_err().0, 413);
+    }
+
+    #[test]
+    fn rejects_transfer_encoding_until_chunked_parser_exists() {
+        assert_eq!(parse_head("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap_err().0, 501);
+    }
+}
