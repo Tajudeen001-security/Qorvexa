@@ -25,6 +25,7 @@ mod config;
 mod vm;
 mod playground;
 mod build;
+mod server;
 
 use checker::Checker;
 use interpreter::Interpreter;
@@ -61,6 +62,7 @@ fn usage(program: &str) {
     eprintln!("  {program} build-browser <app.qvx> <output-dir> [runtime-dir] Build a deployable static browser application");
     eprintln!("  {program} app-route <app.qvx> <METHOD> <PATH> Resolve an exact framework route");
     eprintln!("  {program} app-exec <app.qvx> <handlers.qvx> <METHOD> <PATH> [BODY] Execute one in-process route handler");
+    eprintln!("  {program} serve <app.qvx> <handlers.qvx> [address] Run the experimental HTTP server (default 127.0.0.1:3000)");
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
@@ -258,6 +260,17 @@ fn run() -> Result<(), String> {
             println!("  {:<10} {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
         }
         return Ok(());
+    }
+
+    if (args.len() == 4 || args.len() == 5) && args[1] == "serve" {
+        let app_path = args[2].as_str();
+        let handlers_path = args[3].as_str();
+        let address = args.get(4).map(String::as_str).unwrap_or("127.0.0.1:3000");
+        let app_source = read_source(app_path)?;
+        let handlers_source = read_source(handlers_path)?;
+        let app = framework::parse_application_source(&app_source)
+            .map_err(|error| format!("{app_path}: framework application error: {error}"))?;
+        return server::serve(address, &app, &handlers_source);
     }
 
     if (args.len() == 6 || args.len() == 7) && args[1] == "app-exec" {
