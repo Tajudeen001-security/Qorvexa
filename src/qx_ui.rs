@@ -631,10 +631,16 @@ impl QxUiSession {
     fn move_cursor_vertical(&mut self, upward: bool, extend_selection: bool) {
         let previous = self.cursor_byte;
         if let Some(value) = self.focused_text_value() {
-            let column = *self.preferred_column.get_or_insert_with(|| {
-                text_line_column(&value, self.cursor_byte)
-            });
-            if let Some(target) = vertical_text_cursor(&value, self.cursor_byte, column, upward) {
+            let cursor = self.cursor_byte;
+            let column = match self.preferred_column {
+                Some(column) => column,
+                None => {
+                    let column = text_line_column(&value, cursor);
+                    self.preferred_column = Some(column);
+                    column
+                }
+            };
+            if let Some(target) = vertical_text_cursor(&value, cursor, column, upward) {
                 self.cursor_byte = target;
             }
         }
