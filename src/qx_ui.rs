@@ -311,7 +311,7 @@ pub enum QxLiveRegion {
 impl Default for QxAccessibility {
     fn default() -> Self {
         Self {
-            role: AccessibilityRole::Generic,
+            role: AccessibilityRole::Group,
             label: None,
             description: None,
             hint: None,
@@ -2116,6 +2116,33 @@ mod tests {
         assert!(email_node.focusable);
         let checkbox_node = frame.accessibility_nodes.iter().find(|node| node.label.as_deref() == Some("Accept")).unwrap();
         assert_eq!(checkbox_node.value.as_deref(), Some("checked"));
+    }
+
+    #[test]
+    fn accessibility_metadata_survives_semantic_frame_lowering() {
+        let source = r#"
+            component AccessibleForm {
+                state email: string = ""
+                text_input("Email", "name@example.com", email)
+            }
+        "#;
+        let mut document = lower_component(&parse_component_source(source).unwrap());
+        let input = &mut document.root.children[0];
+        input.accessibility.description = Some("Enter the address used for account recovery.".into());
+        input.accessibility.hint = Some("name@example.com".into());
+        input.accessibility.required = true;
+        input.accessibility.invalid = true;
+        input.accessibility.live_region = QxLiveRegion::Assertive;
+        let layout = layout_document(&document, QxRect {
+            x: 0.0, y: 0.0, width: 320.0, height: 120.0,
+        }).unwrap();
+        let frame = build_render_frame(&document, &layout).unwrap();
+        let node = frame.accessibility_nodes.iter().find(|node| node.label.as_deref() == Some("Email")).unwrap();
+        assert_eq!(node.description.as_deref(), Some("Enter the address used for account recovery."));
+        assert_eq!(node.hint.as_deref(), Some("name@example.com"));
+        assert!(node.required);
+        assert!(node.invalid);
+        assert_eq!(node.live_region, QxLiveRegion::Assertive);
     }
 
     #[test]
