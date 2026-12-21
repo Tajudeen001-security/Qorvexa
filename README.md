@@ -541,3 +541,14 @@ The sync and async hosts share one HTTP reason-phrase table, map synchronous rea
 ### CPU renderer image assets
 
 The CPU renderer can now decode bounded Netpbm P3 (ASCII) and P6 (binary) RGB images without a third-party image crate. Hosts register an image under the exact source string referenced by an Image widget using `QxRasterRenderer::register_image_ppm` or `register_image`; the renderer scales the decoded RGBA pixels into the widget bounds. PPM dimensions are limited to 4096 by 4096, sample values are validated, and malformed/truncated buffers are rejected. Unknown image sources still render the accessible labelled placeholder. PNG, JPEG, animated formats, filesystem/network asset loading, color profiles, and GPU/native presentation are not implemented by this decoder.
+
+
+### End-to-end CPU UI image export
+
+The CLI can now compile a Qorvexa component source, resolve its initial state, calculate logical layout, build the semantic render frame, rasterize it, and write a binary PPM image:
+
+```bash
+qorvexa ui-render-ppm examples/my_component.qvx output.ppm 800 600
+```
+
+The command validates dimensions (1–4096 pixels per axis), uses the same Qorvexa UI runtime/layout/render pipeline as the library API, and reports the output path only after the file is written. PPM export preserves RGB pixels and discards alpha because P6 has no alpha channel. Image widgets can use registered in-memory PPM assets through the renderer API; this CLI command does not yet load external image files or resolve filesystem/network asset paths automatically.
