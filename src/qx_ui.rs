@@ -2126,17 +2126,19 @@ mod tests {
                 text_input("Email", "name@example.com", email)
             }
         "#;
-        let mut document = lower_component(&parse_component_source(source).unwrap());
-        let input = &mut document.root.children[0];
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut runtime = QxUiRuntime::new(document).unwrap();
+        let input = &mut runtime.document.root.children[0];
         input.accessibility.description = Some("Enter the address used for account recovery.".into());
         input.accessibility.hint = Some("name@example.com".into());
         input.accessibility.required = true;
         input.accessibility.invalid = true;
         input.accessibility.live_region = QxLiveRegion::Assertive;
-        let layout = layout_document(&document, QxRect {
+        let resolved = runtime.resolved_document().unwrap();
+        let layout = layout_document(&resolved, QxRect {
             x: 0.0, y: 0.0, width: 320.0, height: 120.0,
         }).unwrap();
-        let frame = build_render_frame(&document, &layout).unwrap();
+        let frame = build_render_frame(&resolved, &layout).unwrap();
         let node = frame.accessibility_nodes.iter().find(|node| node.label.as_deref() == Some("Email")).unwrap();
         assert_eq!(node.description.as_deref(), Some("Enter the address used for account recovery."));
         assert_eq!(node.hint.as_deref(), Some("name@example.com"));
