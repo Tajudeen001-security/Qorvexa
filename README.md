@@ -329,6 +329,12 @@ qorvexa app-exec examples/framework_app.qvx examples/framework_handlers.qvx POST
 
 This bridge does not open a socket, parse raw HTTP bytes, or run a production HTTP server. Middleware is currently in-process function chaining, not yet a configurable socket-server pipeline.
 
+### Experimental HTTP host adapter
+
+The `qorvexa serve <app.qvx> <handlers.qvx> [address]` command starts the current minimal HTTP/1.x TCP host adapter. It validates application handlers before binding, defaults to loopback (`127.0.0.1:3000`), uses a bounded worker queue, and closes each connection after one request. The adapter currently accepts UTF-8 request bodies up to 1 MiB and headers up to 16 KiB / 100 fields. It requires exactly one non-empty Host header for HTTP/1.1, rejects duplicate Content-Length and all Transfer-Encoding until a chunked parser exists, and rejects Expect: 100-continue with 417 rather than leaving clients waiting. Read and write operations have a five-second socket timeout.
+
+This is an experimental development host, not a production-ready internet-facing server: it does not provide TLS termination, keep-alive, chunked transfer decoding, graceful shutdown, reverse-proxy trust policy, request streaming, or full HTTP conformance. Put it behind a separately configured TLS/reverse-proxy layer for controlled testing; do not expose it directly to the public internet.
+
 
 ## Application service declarations
 
