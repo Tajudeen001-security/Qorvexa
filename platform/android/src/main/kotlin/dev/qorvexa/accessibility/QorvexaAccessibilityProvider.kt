@@ -30,9 +30,11 @@ data class QorvexaAccessibilityNode(
     val password: Boolean = false,
     val selected: Boolean = false,
     val required: Boolean = false,
-    val invalid: Boolean = false
+    val invalid: Boolean = false,
+    val liveRegion: LiveRegion = LiveRegion.OFF
 ) {
     enum class Role { APPLICATION, GROUP, BUTTON, TEXT, TEXT_INPUT, CHECKBOX, IMAGE }
+    enum class LiveRegion { OFF, POLITE, ASSERTIVE }
 }
 
 /** Dispatches native assistive-technology actions into the Qorvexa host runtime. */
@@ -99,6 +101,14 @@ class QorvexaAccessibilityProvider(
         info.isEnabled = node.enabled
         info.isFocusable = node.focusable
         info.isFocused = node.focused
+        info.isAccessibilityFocused = accessibilityFocusedId == virtualViewId
+        info.isContentInvalid = node.invalid
+        info.liveRegion = when (node.liveRegion) {
+            QorvexaAccessibilityNode.LiveRegion.OFF -> View.ACCESSIBILITY_LIVE_REGION_NONE
+            QorvexaAccessibilityNode.LiveRegion.POLITE -> View.ACCESSIBILITY_LIVE_REGION_POLITE
+            QorvexaAccessibilityNode.LiveRegion.ASSERTIVE -> View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+        }
+        info.extras.putBoolean("dev.qorvexa.accessibility.REQUIRED", node.required)
         info.isSelected = node.selected
         info.isClickable = node.clickable
         info.isCheckable = node.checkable
