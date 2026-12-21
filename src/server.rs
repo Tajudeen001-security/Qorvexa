@@ -13,6 +13,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_QUEUED_CONNECTIONS: usize = 128;
 const MAX_WORKERS: usize = 8;
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const ASYNC_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 struct ParsedHead {
@@ -362,13 +363,43 @@ where
     }
 
     drop(listener);
-    while let Some(result) = tasks.join_next().await {
-        if let Err(error) = result {
-            eprintln!("Qorvexa async request task failed during shutdown: {error}");
+    let drained = drain_async_tasks(&mut tasks, ASYNC_SHUTDOWN_GRACE_PERIOD).await;
+    if drained {
+        println!("Qorvexa async HTTP server stopped gracefully");
+    } else {
+        eprintln!(
+            "Qorvexa async shutdown grace period elapsed; remaining connection tasks were cancelled"
+        );
+        println!("Qorvexa async HTTP server stopped after forced task cancellation");
+    }
+    Ok(())
+}
+
+/// Allow accepted requests a bounded period to finish. Once the deadline expires,
+/// abort remaining async connection tasks so shutdown cannot wait forever.
+async fn drain_async_tasks(
+    tasks: &mut tokio::task::JoinSet<()>,
+    grace_period: Duration,
+) -> bool {
+    let drained = tokio::time::timeout(grace_period, async {
+        while let Some(result) = tasks.join_next().await {
+            if let Err(error) = result {
+                eprintln!("Qorvexa async request task failed during shutdown: {error}");
+            }
+        }
+    }).await.is_ok();
+
+    if !drained {
+        tasks.abort_all();
+        while let Some(result) = tasks.join_next().await {
+            if let Err(error) = result {
+                if !error.is_cancelled() {
+                    eprintln!("Qorvexa async request task failed during forced shutdown: {error}");
+                }
+            }
         }
     }
-    println!("Qorvexa async HTTP server stopped gracefully");
-    Ok(())
+    drained
 }
 
 async fn handle_async_connection(
@@ -542,6 +573,15 @@ mod tests {
         shutdown_tx.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(2), server)
             .await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn async_shutdown_cancels_remaining_tasks_after_grace_period() {
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(std::future::pending::<()>());
+        let drained = drain_async_tasks(&mut tasks, Duration::from_millis(10)).await;
+        assert!(!drained, "a permanently pending task must exceed the grace period");
+        assert!(tasks.is_empty(), "remaining tasks must be joined after cancellation");
     }
 
     #[tokio::test]
