@@ -549,7 +549,11 @@ impl QxAsyncPostgresDriver {
         if self.client.is_closed() {
             return Err(QxDbError("asynchronous PostgreSQL connection is closed".into()));
         }
-        self.client.simple_query("SELECT 1").await
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.client.simple_query("SELECT 1"),
+        ).await
+            .map_err(|_| QxDbError("asynchronous PostgreSQL health check timed out".into()))?
             .map_err(|error| QxDbError(format!("asynchronous PostgreSQL health check failed: {error}")))?;
         Ok(())
     }
