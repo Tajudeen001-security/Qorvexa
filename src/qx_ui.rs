@@ -565,12 +565,14 @@ pub struct QxUiSession {
     viewport: QxRect,
     layout: QxLayoutConfig,
     focused_path: Option<Vec<usize>>,
+    cursor_byte: usize,
+    selection_anchor: Option<usize>,
 }
 
 impl QxUiSession {
     pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
         layout_document_with_config(&document, viewport, layout.clone())?;
-        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None })
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, selection_anchor: None })
     }
 
     pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
@@ -597,8 +599,75 @@ impl QxUiSession {
             (None, true) => paths.len() - 1,
             (None, false) => 0,
         };
-        self.focused_path = Some(paths[next].clone());
+        let next_path = paths[next].clone();
+        if self.focused_path.as_ref() != Some(&next_path) {
+            self.cursor_byte = widget_at_path(&self.runtime.document.root, &next_path)
+                .and_then(|widget| match widget.value.as_ref() {
+                    Some(QxValue::Binding(name)) => self.runtime.state(name),
+                    _ => None,
+                })
+                .and_then(|value| match value { QxValue::String(text) => Some(text.len()), _ => None })
+                .unwrap_or(0);
+            self.selection_anchor = None;
+        }
+        self.focused_path = Some(next_path);
         self.focused_path.clone()
+    }
+
+    /// Current text selection as a UTF-8 byte range, if non-empty.
+    pub fn text_selection(&self) -> Option<std::ops::Range<usize>> {
+        let anchor = self.selection_anchor?;
+        (anchor != self.cursor_byte).then(|| anchor.min(self.cursor_byte)..anchor.max(self.cursor_byte))
+    }
+
+    /// Move the focused text cursor by one Unicode scalar value.
+    pub fn move_cursor_left(&mut self, extend_selection: bool) {
+        if let Some(path) = self.focused_path.as_ref() {
+            if let Some(widget) = widget_at_path(&self.runtime.document.root, path) {
+                if let Some(QxValue::Binding(name)) = widget.value.as_ref() {
+                    if let Some(QxValue::String(value)) = self.runtime.state(name) {
+                        self.cursor_byte = previous_char_boundary(value, self.cursor_byte);
+                    }
+                }
+            }
+        }
+        self.update_selection_anchor(extend_selection);
+    }
+
+    pub fn move_cursor_right(&mut self, extend_selection: bool) {
+        if let Some(path) = self.focused_path.as_ref() {
+            if let Some(widget) = widget_at_path(&self.runtime.document.root, path) {
+                if let Some(QxValue::Binding(name)) = widget.value.as_ref() {
+                    if let Some(QxValue::String(value)) = self.runtime.state(name) {
+                        self.cursor_byte = next_char_boundary(value, self.cursor_byte);
+                    }
+                }
+            }
+        }
+        self.update_selection_anchor(extend_selection);
+    }
+
+    pub fn select_all_focused_text(&mut self) {
+        if let Some(path) = self.focused_path.as_ref() {
+            if let Some(widget) = widget_at_path(&self.runtime.document.root, path) {
+                if let Some(QxValue::Binding(name)) = widget.value.as_ref() {
+                    if let Some(QxValue::String(value)) = self.runtime.state(name) {
+                        self.selection_anchor = Some(0);
+                        self.cursor_byte = value.len();
+                    }
+                }
+            }
+        }
+    }
+
+    fn update_selection_anchor(&mut self, extend_selection: bool) {
+        if extend_selection {
+            if self.selection_anchor.is_none() {
+                self.selection_anchor = Some(self.cursor_byte);
+            }
+        } else {
+            self.selection_anchor = None;
+        }
     }
 
     /// Deliver committed text to the focused text input using its Input binding.
@@ -623,7 +692,12 @@ impl QxUiSession {
             Some(QxValue::String(value)) => value.clone(),
             _ => return Err(QxUiError("focused text input state is not a string".into())),
         };
-        let next = QxValue::String(format!("{current}{text}"));
+        let range = self.text_selection().unwrap_or(self.cursor_byte..self.cursor_byte);
+        let mut updated = current;
+        updated.replace_range(range.clone(), text);
+        self.cursor_byte = range.start + text.len();
+        self.selection_anchor = None;
+        let next = QxValue::String(updated);
         self.dispatch_and_present(&path, QxEventKind::Input, Some(next), backend).map(Some)
     }
 
@@ -646,8 +720,17 @@ impl QxUiSession {
             Some(QxValue::String(value)) => value,
             _ => return Err(QxUiError("focused text input state is not a string".into())),
         };
+        let range = if let Some(selection) = self.text_selection() {
+            selection
+        } else {
+            let start = previous_char_boundary(current, self.cursor_byte);
+            start..self.cursor_byte
+        };
+        if range.is_empty() { return Ok(None); }
         let mut next = current.clone();
-        next.pop();
+        next.replace_range(range.clone(), "");
+        self.cursor_byte = range.start;
+        self.selection_anchor = None;
         self.dispatch_and_present(&path, QxEventKind::Input, Some(QxValue::String(next)), backend).map(Some)
     }
 
@@ -718,6 +801,15 @@ impl QxUiSession {
         let frame = self.present(backend)?;
         Ok((applied, frame))
     }
+}
+
+fn previous_char_boundary(value: &str, cursor: usize) -> usize {
+    value.char_indices().map(|(index, _)| index).take_while(|index| *index < cursor).last().unwrap_or(0)
+}
+
+fn next_char_boundary(value: &str, cursor: usize) -> usize {
+    value.char_indices().map(|(index, ch)| index + ch.len_utf8())
+        .find(|end| *end > cursor).unwrap_or(value.len())
 }
 
 fn collect_focusable_paths(widget: &QxWidget, path: &mut Vec<usize>, output: &mut Vec<Vec<usize>>) {
@@ -1464,6 +1556,39 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn text_cursor_selection_and_replacement_are_unicode_safe() {
+        struct RecordingBackend;
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"
+            component Form {
+                state email: string = "ab😀cd"
+                text_input("Email", "Enter email", email)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 240.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let mut backend = RecordingBackend;
+        session.focus_next(false);
+        session.move_cursor_left(false);
+        session.move_cursor_left(true);
+        assert_eq!(session.text_selection(), Some(4..8));
+        session.dispatch_focused_text("X", &mut backend).unwrap();
+        assert_eq!(session.runtime().state("email"), Some(&QxValue::String("abXcd".into())));
+        session.select_all_focused_text();
+        assert_eq!(session.text_selection(), Some(0..5));
+        session.dispatch_focused_text("done", &mut backend).unwrap();
+        assert_eq!(session.runtime().state("email"), Some(&QxValue::String("done".into())));
+        session.move_cursor_left(false);
+        session.backspace_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("email"), Some(&QxValue::String("don".into())));
+    }
+
     #[test]
     fn keyboard_focus_traverses_controls_and_edits_text_input() {
         struct RecordingBackend;
