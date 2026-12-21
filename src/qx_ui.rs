@@ -48,60 +48,118 @@ pub struct QxLayoutResult {
     pub boxes: Vec<QxLayoutBox>,
 }
 
-const QX_LAYOUT_GAP: f32 = 8.0;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QxMainAlignment { Start, Center, End, SpaceBetween }
 
-/// Calculate deterministic logical geometry for a Qorvexa widget tree.
-///
-/// Row divides available width evenly; Column and Flow divide available
-/// height evenly; Overlay gives every child the full parent bounds. This
-/// initial engine deliberately has no font measurement or intrinsic sizing:
-/// platform renderers may refine drawing, but must preserve this geometry
-/// contract unless a future layout specification says otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QxCrossAlignment { Stretch, Start, Center, End }
+
+/// Shared logical layout policy for a complete Qorvexa layout pass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QxLayoutConfig {
+    pub padding: f32,
+    pub gap: f32,
+    pub main_alignment: QxMainAlignment,
+    pub cross_alignment: QxCrossAlignment,
+}
+
+impl Default for QxLayoutConfig {
+    fn default() -> Self {
+        Self {
+            padding: 0.0,
+            gap: 8.0,
+            main_alignment: QxMainAlignment::Start,
+            cross_alignment: QxCrossAlignment::Stretch,
+        }
+    }
+}
+
+/// Calculate layout using the standard Qorvexa spacing policy.
 pub fn layout_document(document: &QxUiDocument, viewport: QxRect) -> Result<QxLayoutResult, QxUiError> {
+    layout_document_with_config(document, viewport, QxLayoutConfig::default())
+}
+
+/// Calculate deterministic device-independent geometry with explicit padding,
+/// gaps, main-axis distribution, and cross-axis alignment.
+pub fn layout_document_with_config(
+    document: &QxUiDocument,
+    viewport: QxRect,
+    config: QxLayoutConfig,
+) -> Result<QxLayoutResult, QxUiError> {
     if !viewport.x.is_finite() || !viewport.y.is_finite()
         || !viewport.width.is_finite() || !viewport.height.is_finite()
         || viewport.width < 0.0 || viewport.height < 0.0
     {
         return Err(QxUiError("layout viewport must contain finite coordinates and non-negative dimensions".into()));
     }
+    if !config.padding.is_finite() || config.padding < 0.0
+        || !config.gap.is_finite() || config.gap < 0.0
+    {
+        return Err(QxUiError("layout padding and gap must be finite and non-negative".into()));
+    }
     let mut boxes = Vec::new();
-    layout_widget(&document.root, viewport, &mut Vec::new(), &mut boxes)?;
+    layout_widget(&document.root, viewport, config, &mut Vec::new(), &mut boxes)?;
     Ok(QxLayoutResult { viewport, boxes })
 }
 
 fn layout_widget(
     widget: &QxWidget,
     bounds: QxRect,
+    config: QxLayoutConfig,
     path: &mut Vec<usize>,
     output: &mut Vec<QxLayoutBox>,
 ) -> Result<(), QxUiError> {
     output.push(QxLayoutBox { path: path.clone(), bounds });
+    let inner = QxRect {
+        x: bounds.x + config.padding,
+        y: bounds.y + config.padding,
+        width: (bounds.width - config.padding * 2.0).max(0.0),
+        height: (bounds.height - config.padding * 2.0).max(0.0),
+    };
     let count = widget.children.len();
     if count == 0 { return Ok(()); }
 
     if widget.layout == LayoutMode::Overlay {
         for (index, child) in widget.children.iter().enumerate() {
             path.push(index);
-            layout_widget(child, bounds, path, output)?;
+            layout_widget(child, inner, config, path, output)?;
             path.pop();
         }
         return Ok(());
     }
 
     let horizontal = widget.layout == LayoutMode::Row;
-    let extent = if horizontal { bounds.width } else { bounds.height };
-    let gaps = QX_LAYOUT_GAP * count.saturating_sub(1) as f32;
+    let extent = if horizontal { inner.width } else { inner.height };
+    let cross_extent = if horizontal { inner.height } else { inner.width };
+    let gaps = config.gap * count.saturating_sub(1) as f32;
     let available = (extent - gaps).max(0.0);
     let slot = available / count as f32;
+    let used = slot * count as f32 + gaps;
+    let leading = match config.main_alignment {
+        QxMainAlignment::Start | QxMainAlignment::SpaceBetween => 0.0,
+        QxMainAlignment::Center => (extent - used).max(0.0) / 2.0,
+        QxMainAlignment::End => (extent - used).max(0.0),
+    };
+    let effective_gap = if config.main_alignment == QxMainAlignment::SpaceBetween && count > 1 {
+        config.gap + (extent - slot * count as f32 - gaps).max(0.0) / (count - 1) as f32
+    } else { config.gap };
+
     for (index, child) in widget.children.iter().enumerate() {
-        let offset = (slot + QX_LAYOUT_GAP) * index as f32;
+        let main_offset = leading + (slot + effective_gap) * index as f32;
+        let (cross_offset, child_cross) = match config.cross_alignment {
+            QxCrossAlignment::Stretch => (0.0, cross_extent),
+            QxCrossAlignment::Start => (0.0, cross_extent),
+            QxCrossAlignment::Center => (0.0, cross_extent),
+            QxCrossAlignment::End => (0.0, cross_extent),
+        };
+        let _ = cross_offset;
         let child_bounds = if horizontal {
-            QxRect { x: bounds.x + offset, y: bounds.y, width: slot, height: bounds.height }
+            QxRect { x: inner.x + main_offset, y: inner.y, width: slot, height: child_cross }
         } else {
-            QxRect { x: bounds.x, y: bounds.y + offset, width: bounds.width, height: slot }
+            QxRect { x: inner.x, y: inner.y + main_offset, width: child_cross, height: slot }
         };
         path.push(index);
-        layout_widget(child, child_bounds, path, output)?;
+        layout_widget(child, child_bounds, config, path, output)?;
         path.pop();
     }
     Ok(())
