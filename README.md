@@ -552,3 +552,9 @@ qorvexa ui-render-ppm examples/my_component.qvx output.ppm 800 600
 ```
 
 The command validates dimensions (1–4096 pixels per axis), uses the same Qorvexa UI runtime/layout/render pipeline as the library API, and reports the output path only after the file is written. PPM export preserves RGB pixels and discards alpha because P6 has no alpha channel. Image widgets can use registered in-memory PPM assets through the renderer API; this CLI command does not yet load external image files or resolve filesystem/network asset paths automatically.
+
+### Native text layout primitives
+
+`src/qx_text.rs` provides the first shared visual text-layout model for Qorvexa controls. `QxTextLayout` splits text into explicit-newline and width-wrapped visual lines, stores UTF-8 byte boundaries for each caret column, maps caret offsets to visual coordinates, maps pointer coordinates back to safe byte offsets, reports visible line ranges, and calculates a scroll origin that keeps a caret visible.
+
+The initial metrics are fixed-cell and deterministic (caller-supplied glyph advance, line height, and maximum width). This makes the model testable and lets the UI session, raster renderer, and future native renderers share the same wrapping and hit-testing rules. It is not yet connected to `QxUiSession` or the raster renderer; current keyboard navigation and painting retain their existing behavior until that integration is completed. Real font shaping, grapheme-cluster editing, bidirectional text, IME composition, and pixel-perfect native metrics remain future work.
