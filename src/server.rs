@@ -57,7 +57,7 @@ fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
         let value = value.trim();
         if name.bytes().any(|b| {
             !b.is_ascii_alphanumeric() && !b"!#$%&'*+-.^_|~".contains(&b) && b != 0x60
-        }) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+        }) || value.bytes().any(|b| b == 0x7f || (b < 0x20 && b != b'\t') || !b.is_ascii()) {
             return Err((400, "Bad Request"));
         }
         if headers.len() >= MAX_HEADER_COUNT { return Err((431, "Too Many Request Headers")); }
@@ -875,6 +875,21 @@ mod tests {
             assert_eq!(parse_head(&raw).unwrap_err().0, 400, "{request_line}");
         }
         assert!(parse_head("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").is_ok());
+    }
+
+    #[test]
+    fn rejects_control_and_non_ascii_request_header_values() {
+        let cases = [
+            "GET / HTTP/1.1\r\nHost: localhost\r\nX-Test: bad\u{0001}value\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: localhost\r\nX-Test: bad\u{007f}value\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: localhost\r\nX-Test: café\r\n\r\n",
+        ];
+        for request in cases {
+            assert_eq!(parse_head(request).unwrap_err().0, 400);
+        }
+
+        let valid = "GET / HTTP/1.1\r\nHost: localhost\r\nX-Test: first\tsecond\r\n\r\n";
+        assert!(parse_head(valid).is_ok());
     }
 
     #[test]
