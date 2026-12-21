@@ -540,7 +540,7 @@ mod tests {
     use super::*;
 
     async fn run_async_connection_case(
-        request: &'static [u8],
+        request: &[u8],
         timeout: Duration,
     ) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -616,6 +616,13 @@ mod tests {
             Duration::from_secs(1),
         ).await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large"));
+    }
+
+    #[tokio::test]
+    async fn async_host_rejects_oversized_request_headers_with_431() {
+        let request = vec![b'A'; MAX_HEADER_BYTES + 32];
+        let response = run_async_connection_case(&request, Duration::from_secs(1)).await;
+        assert!(response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"));
     }
 
     #[tokio::test]
