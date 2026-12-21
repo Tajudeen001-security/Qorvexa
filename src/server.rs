@@ -2,7 +2,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::time::Duration;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
 use std::thread;
 use crate::framework::{self, ApplicationDefinition, HttpMethod, HttpRequest, HttpResponse};
 
@@ -12,6 +12,7 @@ const MAX_BODY_BYTES: usize = 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_QUEUED_CONNECTIONS: usize = 128;
 const MAX_WORKERS: usize = 8;
+const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Debug)]
 struct ParsedHead {
@@ -167,12 +168,24 @@ fn handle_connection(mut stream: TcpStream, app: &ApplicationDefinition, handler
 
 /// Bind and serve until the process is stopped. The CLI defaults to loopback.
 pub fn serve<A: ToSocketAddrs>(address: A, app: &ApplicationDefinition, handlers: &str) -> Result<(), String> {
+    serve_with_shutdown(address, app, handlers, Arc::new(AtomicBool::new(false)))
+}
+
+/// Serve until the shutdown flag becomes true. Stops accepting connections, closes
+/// the queue, and joins workers after they finish already accepted connections.
+pub fn serve_with_shutdown<A: ToSocketAddrs>(
+    address: A,
+    app: &ApplicationDefinition,
+    handlers: &str,
+    shutdown: Arc<AtomicBool>,
+) -> Result<(), String> {
     framework::validate_application_handlers(app, handlers)
         .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
     if !app.services.is_empty() {
         return Err("this server host does not yet construct declared external services; use explicit service adapters through the in-process runtime".into());
     }
     let listener = TcpListener::bind(address).map_err(|error| format!("cannot bind Qorvexa HTTP server: {error}"))?;
+    listener.set_nonblocking(true).map_err(|error| format!("cannot configure Qorvexa HTTP accept loop: {error}"))?;
     let bound = listener.local_addr().map_err(|error| error.to_string())?;
     let workers = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
     let (sender, receiver) = mpsc::sync_channel::<TcpStream>(MAX_QUEUED_CONNECTIONS);
@@ -182,11 +195,12 @@ pub fn serve<A: ToSocketAddrs>(address: A, app: &ApplicationDefinition, handlers
     println!("Qorvexa server for {} listening on http://{}", app.name, bound);
     println!("Worker pool: {} workers; queue capacity: {}", workers, MAX_QUEUED_CONNECTIONS);
 
+    let mut worker_handles = Vec::with_capacity(workers);
     for worker_id in 0..workers {
         let receiver = Arc::clone(&receiver);
         let app = Arc::clone(&app);
         let handlers = Arc::clone(&handlers);
-        thread::Builder::new()
+        match thread::Builder::new()
             .name(format!("qorvexa-http-{worker_id}"))
             .spawn(move || loop {
                 let connection = match receiver.lock() {
@@ -199,20 +213,45 @@ pub fn serve<A: ToSocketAddrs>(address: A, app: &ApplicationDefinition, handlers
                     },
                     Err(_) => return,
                 }
-            })
-            .map_err(|error| format!("cannot start Qorvexa worker {worker_id}: {error}"))?;
-    }
-
-    for incoming in listener.incoming() {
-        match incoming {
-            Ok(stream) => {
-                if sender.send(stream).is_err() {
-                    return Err("all Qorvexa HTTP workers have stopped".into());
-                }
+            }) {
+            Ok(handle) => worker_handles.push(handle),
+            Err(error) => {
+                drop(sender);
+                for handle in worker_handles { let _ = handle.join(); }
+                return Err(format!("cannot start Qorvexa worker {worker_id}: {error}"));
             }
-            Err(error) => eprintln!("Qorvexa accept error: {error}"),
         }
     }
+
+    let mut accept_error = None;
+    while !shutdown.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if sender.send(stream).is_err() {
+                    accept_error = Some("all Qorvexa HTTP workers have stopped".to_string());
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(ACCEPT_POLL_INTERVAL);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                eprintln!("Qorvexa accept error: {error}");
+                thread::sleep(ACCEPT_POLL_INTERVAL);
+            }
+        }
+    }
+
+    // Closing the sender lets workers finish queued connections and then exit.
+    drop(sender);
+    for (worker_id, handle) in worker_handles.into_iter().enumerate() {
+        if handle.join().is_err() {
+            eprintln!("Qorvexa worker {worker_id} panicked during shutdown");
+        }
+    }
+    if let Some(error) = accept_error { return Err(error); }
+    println!("Qorvexa HTTP server stopped gracefully");
     Ok(())
 }
 
