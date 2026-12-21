@@ -518,6 +518,219 @@ impl QxAsyncDatabaseDriver for QxAsyncPostgresDriver {
     }
 }
 
+/// Bounded asynchronous PostgreSQL pool. Each lease exclusively owns one
+/// connection; the semaphore bounds both checked-out and opening connections.
+struct QxAsyncPostgresPoolInner {
+    idle: std::sync::Mutex<Vec<QxAsyncPostgresDriver>>,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    connection_string: String,
+    runtime: tokio::runtime::Handle,
+    max_size: usize,
+    acquire_timeout: std::time::Duration,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+/// Cloneable handle to a bounded, lazy asynchronous PostgreSQL pool.
+#[derive(Clone)]
+pub struct QxAsyncPostgresPool {
+    inner: std::sync::Arc<QxAsyncPostgresPoolInner>,
+}
+
+/// Exclusive asynchronous connection lease. Dropping a lease with an active
+/// transaction discards the connection rather than returning it to the pool.
+pub struct QxAsyncPostgresLease {
+    driver: Option<QxAsyncPostgresDriver>,
+    inner: std::sync::Arc<QxAsyncPostgresPoolInner>,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl QxAsyncPostgresDriver {
+    async fn health_check(&self) -> Result<(), QxDbError> {
+        if self.client.is_closed() {
+            return Err(QxDbError("asynchronous PostgreSQL connection is closed".into()));
+        }
+        self.client.simple_query("SELECT 1").await
+            .map_err(|error| QxDbError(format!("asynchronous PostgreSQL health check failed: {error}")))?;
+        Ok(())
+    }
+}
+
+impl QxAsyncPostgresPool {
+    pub fn new(
+        connection_string: impl Into<String>,
+        runtime: tokio::runtime::Handle,
+        max_size: usize,
+    ) -> Result<Self, QxDbError> {
+        if max_size == 0 || max_size > 128 {
+            return Err(QxDbError("asynchronous PostgreSQL pool size must be between 1 and 128".into()));
+        }
+        let connection_string = connection_string.into();
+        if connection_string.trim().is_empty() {
+            return Err(QxDbError("PostgreSQL connection string cannot be empty".into()));
+        }
+        Ok(Self {
+            inner: std::sync::Arc::new(QxAsyncPostgresPoolInner {
+                idle: std::sync::Mutex::new(Vec::new()),
+                permits: std::sync::Arc::new(tokio::sync::Semaphore::new(max_size)),
+                connection_string,
+                runtime,
+                max_size,
+                acquire_timeout: std::time::Duration::from_secs(15),
+                closed: std::sync::atomic::AtomicBool::new(false),
+            }),
+        })
+    }
+
+    /// Wait at most 15 seconds for a lease. Connections are opened lazily;
+    /// idle connections are health-checked before they are reused.
+    pub async fn acquire(&self) -> Result<QxAsyncPostgresLease, QxDbError> {
+        if self.inner.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(QxDbError("asynchronous PostgreSQL pool is closed".into()));
+        }
+        let permit = tokio::time::timeout(
+            self.inner.acquire_timeout,
+            self.inner.permits.clone().acquire_owned(),
+        ).await
+            .map_err(|_| QxDbError("timed out waiting for an asynchronous PostgreSQL pool lease".into()))?
+            .map_err(|_| QxDbError("asynchronous PostgreSQL pool is closed".into()))?;
+
+        if self.inner.closed.load(std::sync::atomic::Ordering::Acquire) {
+            drop(permit);
+            return Err(QxDbError("asynchronous PostgreSQL pool is closed".into()));
+        }
+
+        let idle = {
+            let mut connections = self.inner.idle.lock()
+                .map_err(|_| QxDbError("asynchronous PostgreSQL pool state is poisoned".into()))?;
+            connections.pop()
+        };
+
+        let driver = match idle {
+            Some(driver) => {
+                if driver.health_check().await.is_ok() {
+                    driver
+                } else {
+                    drop(driver);
+                    QxAsyncPostgresDriver::connect(
+                        &self.inner.connection_string,
+                        &self.inner.runtime,
+                    ).await?
+                }
+            }
+            None => QxAsyncPostgresDriver::connect(
+                &self.inner.connection_string,
+                &self.inner.runtime,
+            ).await?,
+        };
+
+        if self.inner.closed.load(std::sync::atomic::Ordering::Acquire) {
+            drop(driver);
+            drop(permit);
+            return Err(QxDbError("asynchronous PostgreSQL pool was closed during acquisition".into()));
+        }
+
+        Ok(QxAsyncPostgresLease {
+            driver: Some(driver),
+            inner: self.inner.clone(),
+            permit: Some(permit),
+        })
+    }
+
+    pub fn max_size(&self) -> usize { self.inner.max_size }
+
+    pub fn idle_count(&self) -> Result<usize, QxDbError> {
+        self.inner.idle.lock()
+            .map(|connections| connections.len())
+            .map_err(|_| QxDbError("asynchronous PostgreSQL pool state is poisoned".into()))
+    }
+
+    /// Stop new acquisitions and discard currently idle connections. Active
+    /// leases are discarded when returned or dropped.
+    pub fn close(&self) {
+        self.inner.closed.store(true, std::sync::atomic::Ordering::Release);
+        self.inner.permits.close();
+        if let Ok(mut idle) = self.inner.idle.lock() {
+            idle.clear();
+        }
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl QxAsyncPostgresLease {
+    fn driver_mut(&mut self) -> Result<&mut QxAsyncPostgresDriver, QxDbError> {
+        self.driver.as_mut()
+            .ok_or_else(|| QxDbError("asynchronous PostgreSQL lease has already been released".into()))
+    }
+
+    /// Explicitly return a healthy connection. If a transaction is still
+    /// active, this method rolls it back first; failed cleanup discards it.
+    pub async fn release(mut self) -> Result<(), QxDbError> {
+        if self.driver.as_ref().is_some_and(|driver| driver.transaction_active) {
+            let cancellation = QxCancellationToken::new();
+            self.driver_mut()?.rollback_async(&cancellation).await?;
+        }
+        let driver = self.driver.take()
+            .ok_or_else(|| QxDbError("asynchronous PostgreSQL lease has already been released".into()))?;
+        if driver.client.is_closed() {
+            return Err(QxDbError("cannot return a closed PostgreSQL connection to the pool".into()));
+        }
+        if self.inner.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(QxDbError("pool is closed; connection was discarded".into()));
+        }
+        let mut idle = self.inner.idle.lock()
+            .map_err(|_| QxDbError("asynchronous PostgreSQL pool state is poisoned".into()))?;
+        idle.push(driver);
+        Ok(())
+    }
+}
+
+impl Drop for QxAsyncPostgresLease {
+    fn drop(&mut self) {
+        let Some(driver) = self.driver.take() else { return; };
+        if driver.transaction_active || driver.client.is_closed()
+            || self.inner.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut idle) = self.inner.idle.lock() {
+            idle.push(driver);
+        }
+    }
+}
+
+impl QxAsyncDatabaseDriver for QxAsyncPostgresLease {
+    fn execute_async<'a>(
+        &'a mut self,
+        statement: &'a QxSqlStatement,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<QxDbResult, QxDbError>> {
+        Box::pin(async move { self.driver_mut()?.execute_async(statement, cancellation).await })
+    }
+
+    fn begin_async<'a>(
+        &'a mut self,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<(), QxDbError>> {
+        Box::pin(async move { self.driver_mut()?.begin_async(cancellation).await })
+    }
+
+    fn commit_async<'a>(
+        &'a mut self,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<(), QxDbError>> {
+        Box::pin(async move { self.driver_mut()?.commit_async(cancellation).await })
+    }
+
+    fn rollback_async<'a>(
+        &'a mut self,
+        cancellation: &'a QxCancellationToken,
+    ) -> crate::network::QxFuture<'a, Result<(), QxDbError>> {
+        Box::pin(async move { self.driver_mut()?.rollback_async(cancellation).await })
+    }
+}
+
 /// Concrete synchronous PostgreSQL driver with TLS required by default.
 pub struct QxPostgresDriver {
     client: Option<postgres::Client>,
