@@ -260,7 +260,7 @@ cargo run -- ui-tree examples/counter.qvx
 cargo run -- ui-event examples/counter.qvx 0 click
 ```
 
-The element index is zero-based and refers to a direct child of the component root. Supported events are `click`, `input`, `change`, and `submit`. This is now a connected, executable platform-neutral UI runtime slice; native platform drawing/input adapters and the broader general-language module/import integration are still separate milestones.
+The element index is zero-based and refers to a direct child of the component root. Supported events are `click`, `input`, `change`, and `submit`. This is now a connected, executable platform-neutral UI runtime slice; native platform drawing/input adapters and the broader general-language module/import integration are still separate milestones. The UI IR now distinguishes button, text, text-input, checkbox, image, group, and application accessibility roles; these roles are preserved in the typed JSON manifest so native adapters do not have to infer control semantics from visual widget names.
 
 
 ## Qorvexa Framework (first-party full-stack framework)
