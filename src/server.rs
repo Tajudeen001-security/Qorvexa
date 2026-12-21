@@ -297,8 +297,26 @@ where
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
 
-    let bound = listener.local_addr().map_err(|error| error.to_string())?;
     let limit = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
+    serve_async_listener_with_limit(listener, app, handlers, shutdown, limit).await
+}
+
+async fn serve_async_listener_with_limit<F>(
+    listener: tokio::net::TcpListener,
+    app: &ApplicationDefinition,
+    handlers: &str,
+    shutdown: F,
+    max_connections: usize,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = ()>,
+{
+    use tokio::sync::Semaphore;
+    use tokio::task::JoinSet;
+    use tokio::io::AsyncWriteExt;
+
+    let bound = listener.local_addr().map_err(|error| error.to_string())?;
+    let limit = max_connections.max(1).min(MAX_WORKERS);
     let permits = Arc::new(Semaphore::new(limit));
     let app = Arc::new(app.clone());
     let handlers: Arc<str> = Arc::from(handlers);
@@ -315,24 +333,24 @@ where
             }
         }
 
-        let permit = tokio::select! {
-            _ = &mut shutdown => break,
-            result = permits.clone().acquire_owned() => {
-                result.map_err(|_| "Qorvexa async connection limiter closed".to_string())?
-            }
-        };
         let accepted = tokio::select! {
-            _ = &mut shutdown => {
-                drop(permit);
-                break;
-            }
+            _ = &mut shutdown => break,
             result = listener.accept() => result,
         };
-        let (stream, _) = match accepted {
+        let (mut stream, _) = match accepted {
             Ok(connection) => connection,
             Err(error) => {
-                drop(permit);
                 eprintln!("Qorvexa async accept error: {error}");
+                continue;
+            }
+        };
+        let permit = match permits.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                // Reject overload synchronously in the accept loop. This keeps
+                // rejection work bounded instead of spawning unlimited tasks.
+                let response = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\nRetry-After: 1\r\n\r\n";
+                let _ = tokio::time::timeout(Duration::from_secs(1), stream.write_all(response)).await;
                 continue;
             }
         };
@@ -483,6 +501,51 @@ async fn write_async_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn async_server_rejects_connections_when_capacity_is_full() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use tokio::sync::oneshot;
+
+        let app = framework::parse_application_source(
+            "application CapacityTestApp {\n route GET \"/\" => hello\n}"
+        ).unwrap();
+        let handlers = "fn hello(request) { return \"capacity ok\"; }";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            serve_async_listener_with_limit(listener, &app, handlers, async {
+                let _ = shutdown_rx.await;
+            }, 1).await
+        });
+
+        let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
+        first.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n").await.unwrap();
+
+        let mut overloaded = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut rejection = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            overloaded.read_to_end(&mut rejection)
+        ).await.unwrap().unwrap();
+        let rejection = String::from_utf8(rejection).unwrap();
+        assert!(rejection.starts_with("HTTP/1.1 503 Service Unavailable"));
+        assert!(rejection.contains("Retry-After: 1"));
+
+        first.write_all(b"\r\n").await.unwrap();
+        let mut success = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), first.read_to_end(&mut success))
+            .await.unwrap().unwrap();
+        let success = String::from_utf8(success).unwrap();
+        assert!(success.starts_with("HTTP/1.1 200 OK"));
+        assert!(success.ends_with("capacity ok"));
+
+        shutdown_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await.unwrap().unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn async_server_drains_concurrent_requests_before_shutdown() {
