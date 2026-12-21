@@ -699,9 +699,6 @@ impl QxUiSession {
             QxAccessibilityAction::Activate => match widget.kind {
                 WidgetKind::Button => {
                     self.dispatch_and_present(path, QxEventKind::Activate, None, backend)?;
-                    self.accessibility_events.push(QxAccessibilityEvent {
-                        kind: QxAccessibilityEventKind::Activated, path: path.to_vec(), label, value: None,
-                    });
                     return Ok(true);
                 }
                 WidgetKind::Checkbox => {
@@ -711,10 +708,6 @@ impl QxUiSession {
                         _ => return Err(QxUiError("checkbox state is not boolean".into())),
                     };
                     self.dispatch_and_present(path, QxEventKind::Change, Some(QxValue::Boolean(checked)), backend)?;
-                    self.accessibility_events.push(QxAccessibilityEvent {
-                        kind: QxAccessibilityEventKind::ValueChanged, path: path.to_vec(), label,
-                        value: Some(if checked { "checked" } else { "not checked" }.into()),
-                    });
                     return Ok(true);
                 }
                 _ => return Ok(false),
@@ -751,10 +744,7 @@ impl QxUiSession {
                 };
                 if current != checked {
                     self.dispatch_and_present(path, QxEventKind::Change, Some(QxValue::Boolean(checked)), backend)?;
-                    self.accessibility_events.push(QxAccessibilityEvent {
-                        kind: QxAccessibilityEventKind::ValueChanged, path: path.to_vec(), label,
-                        value: Some(if checked { "checked" } else { "not checked" }.into()),
-                    });
+
                 }
                 return Ok(true);
             }
