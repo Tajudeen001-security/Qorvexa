@@ -916,7 +916,16 @@ impl QxUiSession {
     pub fn present<B: QxRenderBackend>(&self, backend: &mut B) -> Result<QxRenderFrame, QxUiError> {
         let document = self.runtime.resolved_document()?;
         let layout = layout_document_with_config(&document, self.viewport, self.layout.clone())?;
-        let frame = build_render_frame(&document, &layout)?;
+        let mut frame = build_render_frame(&document, &layout)?;
+        if let Some(path) = self.focused_path.as_ref() {
+            if widget_at_path(&self.runtime.document.root, path)
+                .is_some_and(|widget| widget.kind == WidgetKind::TextInput)
+            {
+                frame.focused_path = Some(path.clone());
+                frame.cursor_byte = Some(self.cursor_byte);
+                frame.selection = self.text_selection();
+            }
+        }
         render_frame(backend, &frame)?;
         Ok(frame)
     }
@@ -1177,6 +1186,10 @@ pub struct QxRenderFrame {
     pub component_name: String,
     pub viewport: QxRect,
     pub commands: Vec<QxRenderCommand>,
+    /// Focus and text-editing metadata consumed by renderers that support it.
+    pub focused_path: Option<Vec<usize>>,
+    pub cursor_byte: Option<usize>,
+    pub selection: Option<std::ops::Range<usize>>,
 }
 
 /// Platform boundary: native Android/iOS/desktop adapters implement this
@@ -1285,6 +1298,9 @@ pub fn build_render_frame(
         component_name: document.component_name.clone(),
         viewport: layout.viewport,
         commands,
+        focused_path: None,
+        cursor_byte: None,
+        selection: None,
     })
 }
 
@@ -1727,6 +1743,36 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn presented_frame_carries_focus_cursor_and_selection_metadata() {
+        struct CaptureBackend { frame: Option<QxRenderFrame> }
+        impl QxRenderBackend for CaptureBackend {
+            fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String> {
+                self.frame = Some(frame.clone());
+                Ok(())
+            }
+        }
+        let source = r#"
+            component Form {
+                state value: string = "hello"
+                text_input("Value", "Type", value)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 240.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        session.focus_next(false);
+        session.move_cursor_left(true);
+        let mut backend = CaptureBackend { frame: None };
+        session.present(&mut backend).unwrap();
+        let frame = backend.frame.unwrap();
+        assert_eq!(frame.focused_path, Some(vec![0]));
+        assert_eq!(frame.cursor_byte, Some(4));
+        assert_eq!(frame.selection, Some(4..5));
+    }
+
     #[test]
     fn text_editing_supports_clipboard_navigation_delete_and_history() {
         struct RecordingBackend;
