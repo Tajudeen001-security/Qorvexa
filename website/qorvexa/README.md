@@ -86,3 +86,21 @@ The builder validates the application declaration, resolves every route handler 
 - `build.json` — deterministic build metadata and artifact inventory.
 
 Files are written through temporary files and renamed into place. The build fails if a route component is missing or cannot compile. CI now builds the Academy bundle and checks its route and page artifacts. This is a first build pipeline, not yet a native executable, static-site packager, server deployer or Android/iOS compiler; those require dedicated target backends and conformance tests.
+
+
+## Static browser target v1
+
+Build the Academy as a static browser application with:
+
+```sh
+cargo run -- build-browser website/qorvexa/academy_app.qvx dist/qorvexa-academy website/runtime
+```
+
+The browser target extends the core bundle with:
+
+- `index.html` — a generated application shell with the Qorvexa page host, route manifest declaration and compiler-generated page map.
+- `runtime/` — the first-party UI, navigation, page-composition JavaScript and CSS assets copied into the output.
+- `netlify.toml` — a single-page application history fallback for Netlify deployments.
+- `browser.json` — target metadata describing the entry point and artifact directories.
+
+The page runtime now accepts a same-origin page map generated from the application route declarations, so the root route and additional Qorvexa pages can resolve to manifests in the compiled bundle. This is a static browser target, not a server runtime: API route execution, authentication, persistence and server-side rendering are not bundled as executable services. Hosting still requires deploying the generated output to a static host with history fallback configured. Browser end-to-end testing and CI success are still required before calling this production-ready.
