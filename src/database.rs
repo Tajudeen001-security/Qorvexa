@@ -1261,6 +1261,20 @@ mod async_postgres_pool_tests {
     }
 
     #[tokio::test]
+    async fn async_pool_bounds_leases_and_times_out_when_capacity_is_held() {
+        let runtime = tokio::runtime::Handle::current();
+        let mut pool = QxAsyncPostgresPool::new("host=localhost", runtime, 1).unwrap();
+        std::sync::Arc::get_mut(&mut pool.inner).unwrap().acquire_timeout =
+            std::time::Duration::from_millis(10);
+        let held = pool.inner.permits.clone().acquire_owned().await.unwrap();
+        assert_eq!(pool.inner.permits.available_permits(), 0);
+        let error = pool.acquire().await.err().unwrap();
+        assert!(error.to_string().contains("timed out"));
+        drop(held);
+        assert_eq!(pool.inner.permits.available_permits(), 1);
+    }
+
+    #[tokio::test]
     async fn closed_async_pool_rejects_acquisition_without_network_access() {
         let runtime = tokio::runtime::Handle::current();
         let pool = QxAsyncPostgresPool::new("host=localhost", runtime, 2).unwrap();
