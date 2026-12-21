@@ -15,6 +15,25 @@ extern "C" {
 #define QX_NATIVE_EVENT_ACTIVATED 3u
 #define QX_NATIVE_EVENT_VALUE_CHANGED 4u
 
+
+#define QX_NATIVE_ACTION_FOCUS 1u
+#define QX_NATIVE_ACTION_CLEAR_FOCUS 2u
+#define QX_NATIVE_ACTION_ACTIVATE 3u
+#define QX_NATIVE_ACTION_SET_TEXT 4u
+#define QX_NATIVE_ACTION_SET_CHECKED 5u
+
+/* Native-to-Qorvexa action. All pointers are borrowed for the call duration. */
+typedef struct QxNativeAccessibilityActionV1 {
+    uint32_t abi_version;
+    uint32_t struct_size;
+    uint32_t kind;
+    const uint64_t *path;
+    size_t path_len;
+    const uint8_t *text_utf8;
+    size_t text_len;
+    uint8_t checked;
+} QxNativeAccessibilityActionV1;
+
 /*
  * Pointers are borrowed for the duration of the callback only.
  * Text fields contain UTF-8 bytes and are not NUL-terminated.
