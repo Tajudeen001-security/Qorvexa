@@ -1268,6 +1268,6 @@ mod async_postgres_pool_tests {
         assert_eq!(pool.idle_count().unwrap(), 0);
         pool.close();
         assert!(pool.is_closed());
-        assert!(pool.acquire().await.unwrap_err().to_string().contains("pool is closed"));
+        assert!(pool.acquire().await.err().unwrap().to_string().contains("pool is closed"));
     }
 }
