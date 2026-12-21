@@ -14,4 +14,4 @@ The action sink must marshal calls onto the Qorvexa runtime's owning thread. Con
 
 ## Current limits
 
-This is an Android source adapter, not yet a complete Android application/library module: no Gradle project, JNI implementation, packaging, manifest, emulator build, or device verification is included. Required/invalid state and live-region semantics still need explicit Android mapping. TalkBack behavior must be tested on an emulator or real device before claiming support.
+This is now a standalone Android library module with Gradle settings, Android library configuration, and a manifest. JNI implementation, integration into a consuming app, emulator build, and device verification are still outstanding. Required/invalid state and live-region semantics still need explicit Android mapping. TalkBack behavior must be tested on an emulator or real device before claiming support.
