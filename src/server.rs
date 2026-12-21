@@ -274,8 +274,6 @@ where
     F: std::future::Future<Output = ()>,
 {
     use tokio::net::TcpListener as TokioTcpListener;
-    use tokio::sync::Semaphore;
-    use tokio::task::JoinSet;
 
     framework::validate_application_handlers(app, handlers)
         .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
@@ -284,6 +282,27 @@ where
     }
     let listener = TokioTcpListener::bind(address).await
         .map_err(|error| format!("cannot bind Qorvexa async HTTP server: {error}"))?;
+    serve_async_listener(listener, app, handlers, shutdown).await
+}
+
+async fn serve_async_listener<F>(
+    listener: tokio::net::TcpListener,
+    app: &ApplicationDefinition,
+    handlers: &str,
+    shutdown: F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = ()>,
+{
+    use tokio::net::TcpListener as TokioTcpListener;
+    use tokio::sync::Semaphore;
+    use tokio::task::JoinSet;
+
+    framework::validate_application_handlers(app, handlers)
+        .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
+    if !app.services.is_empty() {
+        return Err("the async HTTP host does not yet construct declared external services".into());
+    }
     let bound = listener.local_addr().map_err(|error| error.to_string())?;
     let limit = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
     let permits = Arc::new(Semaphore::new(limit));
@@ -341,6 +360,8 @@ where
     }
     println!("Qorvexa async HTTP server stopped gracefully");
     Ok(())
+}
+
 }
 
 async fn handle_async_connection(
@@ -472,13 +493,60 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn async_server_shutdown_future_stops_listener_cleanly() {
+    async fn async_server_drains_concurrent_requests_before_shutdown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use tokio::sync::oneshot;
+
         let app = framework::parse_application_source(
-            "application TestApp {\n route GET \"/\" => hello\n}"
+            "application LoadTestApp {\n route GET \"/\" => hello\n}"
         ).unwrap();
         let handlers = "fn hello(request) { return \"Hello from Qorvexa\"; }";
-        let result = serve_async_with_shutdown("127.0.0.1:0", &app, handlers, async {}).await;
-        assert!(result.is_ok());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            serve_async_listener(listener, &app, handlers, async {
+                let _ = shutdown_rx.await;
+            }).await
+        });
+
+        let mut requests = Vec::new();
+        for _ in 0..8 {
+            requests.push(tokio::spawn(async move {
+                let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+                let mut response = Vec::new();
+                client.read_to_end(&mut response).await.unwrap();
+                let response = String::from_utf8(response).unwrap();
+                assert!(response.starts_with("HTTP/1.1 200 OK"));
+                assert!(response.ends_with("Hello from Qorvexa"));
+            }));
+        }
+        for request in requests {
+            tokio::time::timeout(std::time::Duration::from_secs(3), request)
+                .await.unwrap().unwrap();
+        }
+
+        // Hold one accepted request mid-header while shutdown starts. The server
+        // must stop accepting, but finish this in-flight request after its header
+        // is completed rather than aborting its task.
+        let mut in_flight = tokio::net::TcpStream::connect(address).await.unwrap();
+        in_flight.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n").await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        shutdown_tx.send(()).unwrap();
+        in_flight.write_all(b"\r\n").await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            in_flight.read_to_end(&mut response)
+        ).await.unwrap().unwrap();
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.ends_with("Hello from Qorvexa"));
+
+        tokio::time::timeout(std::time::Duration::from_secs(3), server)
+            .await.unwrap().unwrap().unwrap();
     }
 
     #[test]
