@@ -4,13 +4,108 @@
 //! valid only until the callback returns. Hosts must copy data they retain.
 
 use std::ffi::c_void;
-use crate::qx_ui::{QxAccessibilityBridge, QxAccessibilityEvent, QxAccessibilityEventKind};
+use crate::qx_ui::{QxAccessibilityAction, QxAccessibilityBridge, QxAccessibilityEvent, QxAccessibilityEventKind};
 
 pub const QX_NATIVE_ACCESSIBILITY_ABI_VERSION: u32 = 1;
 pub const QX_NATIVE_EVENT_FOCUSED: u32 = 1;
 pub const QX_NATIVE_EVENT_FOCUS_CLEARED: u32 = 2;
 pub const QX_NATIVE_EVENT_ACTIVATED: u32 = 3;
 pub const QX_NATIVE_EVENT_VALUE_CHANGED: u32 = 4;
+
+
+pub const QX_NATIVE_ACTION_FOCUS: u32 = 1;
+pub const QX_NATIVE_ACTION_CLEAR_FOCUS: u32 = 2;
+pub const QX_NATIVE_ACTION_ACTIVATE: u32 = 3;
+pub const QX_NATIVE_ACTION_SET_TEXT: u32 = 4;
+pub const QX_NATIVE_ACTION_SET_CHECKED: u32 = 5;
+pub const QX_NATIVE_MAX_ACTION_PATH: usize = 1024;
+pub const QX_NATIVE_MAX_ACTION_TEXT_BYTES: usize = 1_048_576;
+
+/// Versioned action payload sent from a native host into Qorvexa.
+/// All pointers are borrowed for the duration of the receiving call.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct QxNativeAccessibilityActionV1 {
+    pub abi_version: u32,
+    pub struct_size: u32,
+    pub kind: u32,
+    pub path: *const u64,
+    pub path_len: usize,
+    pub text_utf8: *const u8,
+    pub text_len: usize,
+    pub checked: u8,
+}
+
+/// Validate and decode a native action payload into a Qorvexa action.
+/// # Safety
+/// The payload must point to a readable structure. Its path and text pointers
+/// must reference readable buffers of the stated lengths for this call.
+/// Null is allowed only for zero length.
+pub unsafe fn decode_native_accessibility_action_v1(
+    payload: *const QxNativeAccessibilityActionV1,
+) -> Result<(Vec<usize>, QxAccessibilityAction), String> {
+    if payload.is_null() {
+        return Err("native accessibility action is null".to_string());
+    }
+    // SAFETY: caller guarantees payload points to a readable structure.
+    let action = unsafe { &*payload };
+    if action.abi_version != QX_NATIVE_ACCESSIBILITY_ABI_VERSION {
+        return Err("unsupported native accessibility ABI version".to_string());
+    }
+    if (action.struct_size as usize) < std::mem::size_of::<QxNativeAccessibilityActionV1>() {
+        return Err("native accessibility action structure is truncated".to_string());
+    }
+    if action.path_len > QX_NATIVE_MAX_ACTION_PATH {
+        return Err("native accessibility action path is too long".to_string());
+    }
+    if action.path_len > 0 && action.path.is_null() {
+        return Err("native accessibility action path is null".to_string());
+    }
+    // SAFETY: caller guarantees the path buffer is valid for path_len entries.
+    let raw_path = if action.path_len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(action.path, action.path_len) }
+    };
+    let mut path = Vec::with_capacity(raw_path.len());
+    for index in raw_path {
+        let index = usize::try_from(*index)
+            .map_err(|_| "native accessibility path index is out of range".to_string())?;
+        path.push(index);
+    }
+    let decoded = match action.kind {
+        QX_NATIVE_ACTION_FOCUS => QxAccessibilityAction::Focus,
+        QX_NATIVE_ACTION_CLEAR_FOCUS => {
+            return Err("clear-focus is a host focus operation, not a widget action".to_string());
+        }
+        QX_NATIVE_ACTION_ACTIVATE => QxAccessibilityAction::Activate,
+        QX_NATIVE_ACTION_SET_TEXT => {
+            if action.text_len > QX_NATIVE_MAX_ACTION_TEXT_BYTES {
+                return Err("native accessibility text is too long".to_string());
+            }
+            if action.text_len > 0 && action.text_utf8.is_null() {
+                return Err("native accessibility text pointer is null".to_string());
+            }
+            // SAFETY: caller guarantees text buffer is valid for text_len bytes.
+            let bytes = if action.text_len == 0 {
+                &[][..]
+            } else {
+                unsafe { std::slice::from_raw_parts(action.text_utf8, action.text_len) }
+            };
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| "native accessibility text is not valid UTF-8".to_string())?;
+            QxAccessibilityAction::SetText(text.to_string())
+        }
+        QX_NATIVE_ACTION_SET_CHECKED => {
+            if action.checked > 1 {
+                return Err("native checked flag must be zero or one".to_string());
+            }
+            QxAccessibilityAction::SetChecked(action.checked == 1)
+        }
+        _ => return Err("unknown native accessibility action kind".to_string()),
+    };
+    Ok((path, decoded))
+}
 
 /// C-compatible event payload. Strings are UTF-8 byte slices and may contain
 /// embedded NUL bytes. A null pointer with length zero represents no value.
