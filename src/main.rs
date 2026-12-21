@@ -24,6 +24,7 @@ mod database;
 mod config;
 mod vm;
 mod playground;
+mod build;
 
 use checker::Checker;
 use interpreter::Interpreter;
@@ -56,6 +57,7 @@ fn usage(program: &str) {
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
     eprintln!("  {program} framework           Inspect Qorvexa full-stack framework modules");
     eprintln!("  {program} app-check <app.qvx> [handlers.qvx] Parse app declarations and optionally bind routes to Qorvexa functions");
+    eprintln!("  {program} build <app.qvx> <output-dir> Compile route components into a reproducible application bundle");
     eprintln!("  {program} app-route <app.qvx> <METHOD> <PATH> Resolve an exact framework route");
     eprintln!("  {program} app-exec <app.qvx> <handlers.qvx> <METHOD> <PATH> [BODY] Execute one in-process route handler");
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
@@ -293,6 +295,20 @@ fn run() -> Result<(), String> {
             }
             Err(error) => Err(format!("{} {}: {}", method.as_str(), route_path, error)),
         }?;
+        return Ok(());
+    }
+
+    if args.len() == 4 && args[1] == "build" {
+        let app_path = args[2].as_str();
+        let output_dir = std::path::Path::new(&args[3]);
+        let app_source = read_source(app_path)?;
+        let app = framework::parse_application_source(&app_source)
+            .map_err(|error| format!("{app_path}: framework application error: {error}"))?;
+        let report = build::build_application(&app, std::path::Path::new(app_path), output_dir)?;
+        println!("Qorvexa build complete: {}", report.application);
+        println!("Pages: {}; routes: {}", report.page_count, report.route_count);
+        println!("Output: {}", report.output_dir.display());
+        for file in report.files { println!("  {}", file.display()); }
         return Ok(());
     }
 
