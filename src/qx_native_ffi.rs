@@ -98,6 +98,6 @@ mod tests {
     #[test]
     fn native_event_layout_is_c_compatible() {
         assert_eq!(std::mem::align_of::<QxNativeAccessibilityEventV1>(), std::mem::align_of::<usize>());
-        assert!(std::mem::size_of::<QxNativeAccessibilityEventV1>() >= 48);
+        assert!(std::mem::size_of::<QxNativeAccessibilityEventV1>() >= 12 + 6 * std::mem::size_of::<usize>());
     }
 }
