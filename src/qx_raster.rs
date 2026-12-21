@@ -1,6 +1,7 @@
 use crate::qx_ui::{
     QxRenderBackend, QxRenderCommand, QxRenderFrame, QxRenderPrimitive, QxRect,
 };
+use std::collections::HashMap;
 
 /// RGBA color used by Qorvexa's deterministic CPU renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,68 @@ pub struct QxRasterImage {
 }
 
 impl QxRasterImage {
+    /// Decode a bounded Netpbm P3 (ASCII) or P6 (binary) RGB image.
+    /// Dimensions are limited to 4096x4096 and samples to 8 bits.
+    pub fn from_ppm(bytes: &[u8]) -> Result<Self, String> {
+        let mut cursor = 0usize;
+        let magic = ppm_token(bytes, &mut cursor)?;
+        if magic != b"P3" && magic != b"P6" {
+            return Err("unsupported image format; expected PPM P3 or P6".into());
+        }
+        let width = ppm_number(bytes, &mut cursor, "width")?;
+        let height = ppm_number(bytes, &mut cursor, "height")?;
+        let max_value = ppm_number(bytes, &mut cursor, "maximum sample")?;
+        if width == 0 || height == 0 || width > 4096 || height > 4096 {
+            return Err("PPM dimensions must be between 1 and 4096 pixels".into());
+        }
+        if max_value == 0 || max_value > 255 {
+            return Err("PPM maximum sample must be between 1 and 255".into());
+        }
+        let pixel_count = width.checked_mul(height)
+            .ok_or_else(|| "PPM pixel count overflow".to_string())?;
+        let rgb_len = pixel_count.checked_mul(3)
+            .ok_or_else(|| "PPM image size overflow".to_string())?;
+        let mut pixels = Vec::with_capacity(pixel_count * 4);
+        if magic == b"P3" {
+            for _ in 0..rgb_len {
+                let sample = ppm_number(bytes, &mut cursor, "color sample")?;
+                if sample > max_value {
+                    return Err("PPM color sample exceeds declared maximum".into());
+                }
+                pixels.push(((sample * 255 + max_value / 2) / max_value) as u8);
+                if pixels.len() % 3 == 0 {
+                    pixels.push(255);
+                }
+            }
+            if ppm_token(bytes, &mut cursor).is_ok() {
+                return Err("PPM P3 contains more samples than declared".into());
+            }
+        } else {
+            if cursor >= bytes.len() || !bytes[cursor].is_ascii_whitespace() {
+                return Err("PPM P6 header must end with whitespace".into());
+            }
+            if bytes[cursor] == b'\r' && bytes.get(cursor + 1) == Some(&b'\n') {
+                cursor += 2;
+            } else {
+                cursor += 1;
+            }
+            let data = bytes.get(cursor..).ok_or_else(|| "invalid PPM pixel data".to_string())?;
+            if data.len() != rgb_len {
+                return Err("PPM P6 pixel data length does not match its dimensions".into());
+            }
+            for (index, sample) in data.iter().enumerate() {
+                pixels.push(((*sample as u16 * 255 + max_value as u16 / 2) / max_value as u16) as u8);
+                if index % 3 == 2 {
+                    pixels.push(255);
+                }
+                if *sample as u16 > max_value as u16 {
+                    return Err("PPM color sample exceeds declared maximum".into());
+                }
+            }
+        }
+        Ok(Self { width, height, pixels })
+    }
+
     pub fn pixel(&self, x: u32, y: u32) -> Option<QxColor> {
         if x >= self.width || y >= self.height { return None; }
         let offset = ((y as usize * self.width as usize) + x as usize) * 4;
@@ -71,6 +134,7 @@ impl QxRasterImage {
 pub struct QxRasterRenderer {
     pub theme: QxRasterTheme,
     image: Option<QxRasterImage>,
+    assets: HashMap<String, QxRasterImage>,
 }
 
 impl Default for QxRasterRenderer {
@@ -78,7 +142,25 @@ impl Default for QxRasterRenderer {
 }
 
 impl QxRasterRenderer {
-    pub fn new(theme: QxRasterTheme) -> Self { Self { theme, image: None } }
+    pub fn new(theme: QxRasterTheme) -> Self {
+        Self { theme, image: None, assets: HashMap::new() }
+    }
+
+    /// Register an image asset under the exact source string used by an Image widget.
+    pub fn register_image(&mut self, source: impl Into<String>, image: QxRasterImage) -> Result<(), String> {
+        validate_raster_image(&image)?;
+        self.assets.insert(source.into(), image);
+        Ok(())
+    }
+
+    /// Decode and register a PPM P3/P6 image for Image widgets.
+    pub fn register_image_ppm(&mut self, source: impl Into<String>, bytes: &[u8]) -> Result<(), String> {
+        self.register_image(source, QxRasterImage::from_ppm(bytes)?)
+    }
+
+    pub fn remove_image(&mut self, source: &str) -> bool {
+        self.assets.remove(source).is_some()
+    }
 
     pub fn image(&self) -> Option<&QxRasterImage> { self.image.as_ref() }
 
@@ -124,10 +206,14 @@ impl QxRasterRenderer {
                 fill_rect(image, rect, self.theme.accent);
                 draw_text(image, inset(rect, 8.0, 4.0), label, self.theme.foreground);
             }
-            QxRenderPrimitive::Image { alt, .. } => {
-                fill_rect(image, rect, self.theme.surface);
-                stroke_rect(image, rect, self.theme.border);
-                if !alt.is_empty() { draw_text(image, inset(rect, 4.0, 4.0), alt, self.theme.muted); }
+            QxRenderPrimitive::Image { source, alt } => {
+                if let Some(asset) = self.assets.get(source) {
+                    draw_image_scaled(image, rect, asset);
+                } else {
+                    fill_rect(image, rect, self.theme.surface);
+                    stroke_rect(image, rect, self.theme.border);
+                    if !alt.is_empty() { draw_text(image, inset(rect, 4.0, 4.0), alt, self.theme.muted); }
+                }
             }
             QxRenderPrimitive::TextInput { value, label, placeholder } => {
                 fill_rect(image, rect, self.theme.surface);
@@ -163,6 +249,69 @@ impl QxRenderBackend for QxRasterRenderer {
 impl QxRenderCommand {
     fn primitive_is_text(&self) -> bool {
         matches!(&self.primitive, QxRenderPrimitive::Text { .. })
+    }
+}
+
+fn validate_raster_image(image: &QxRasterImage) -> Result<(), String> {
+    if image.width == 0 || image.height == 0 || image.width > 4096 || image.height > 4096 {
+        return Err("registered image dimensions must be between 1 and 4096 pixels".into());
+    }
+    let expected = (image.width as usize).checked_mul(image.height as usize)
+        .and_then(|count| count.checked_mul(4))
+        .ok_or_else(|| "registered image size overflow".to_string())?;
+    if image.pixels.len() != expected {
+        return Err("registered RGBA image buffer has an invalid length".into());
+    }
+    Ok(())
+}
+
+fn ppm_skip_space_and_comments(bytes: &[u8], cursor: &mut usize) {
+    loop {
+        while *cursor < bytes.len() && bytes[*cursor].is_ascii_whitespace() {
+            *cursor += 1;
+        }
+        if bytes.get(*cursor) != Some(&b'#') { break; }
+        while *cursor < bytes.len() && bytes[*cursor] != b'\n' {
+            *cursor += 1;
+        }
+    }
+}
+
+fn ppm_token<'a>(bytes: &'a [u8], cursor: &mut usize) -> Result<&'a [u8], String> {
+    ppm_skip_space_and_comments(bytes, cursor);
+    let start = *cursor;
+    while *cursor < bytes.len()
+        && !bytes[*cursor].is_ascii_whitespace()
+        && bytes[*cursor] != b'#'
+    {
+        *cursor += 1;
+    }
+    if start == *cursor {
+        return Err("unexpected end of PPM header or pixel data".into());
+    }
+    Ok(&bytes[start..*cursor])
+}
+
+fn ppm_number(bytes: &[u8], cursor: &mut usize, field: &str) -> Result<u32, String> {
+    let token = ppm_token(bytes, cursor)?;
+    let text = std::str::from_utf8(token)
+        .map_err(|_| format!("PPM {field} is not ASCII"))?;
+    text.parse::<u32>().map_err(|_| format!("PPM {field} is not a valid unsigned integer"))
+}
+
+fn draw_image_scaled(target: &mut QxRasterImage, rect: QxRect, source: &QxRasterImage) {
+    let Some((left, top, right, bottom)) = clipped_bounds(target, rect) else { return; };
+    for y in top..bottom {
+        let relative_y = ((y as f32 - rect.y) / rect.height).clamp(0.0, 0.999_999);
+        let source_y = (relative_y * source.height as f32) as u32;
+        for x in left..right {
+            let relative_x = ((x as f32 - rect.x) / rect.width).clamp(0.0, 0.999_999);
+            let source_x = (relative_x * source.width as f32) as u32;
+            let source_offset = ((source_y as usize * source.width as usize) + source_x as usize) * 4;
+            let target_offset = ((y as usize * target.width as usize) + x as usize) * 4;
+            target.pixels[target_offset..target_offset + 4]
+                .copy_from_slice(&source.pixels[source_offset..source_offset + 4]);
+        }
     }
 }
 
@@ -290,6 +439,49 @@ mod tests {
         build_render_frame, layout_document, lower_component, QxRect, QxUiRuntime,
     };
     use crate::ui_dsl::parse_component_source;
+
+
+    #[test]
+    fn ppm_decoder_reads_ascii_and_binary_images() {
+        let ascii = b"P3\n# small red and green image\n2 1\n255\n255 0 0 0 255 0\n";
+        let decoded = QxRasterImage::from_ppm(ascii).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 1));
+        assert_eq!(decoded.pixel(0, 0), Some(QxColor::rgb(255, 0, 0)));
+        assert_eq!(decoded.pixel(1, 0), Some(QxColor::rgb(0, 255, 0)));
+
+        let binary = b"P6\n1 1\n255\n".iter().copied().chain([0, 0, 255]).collect::<Vec<_>>();
+        let decoded = QxRasterImage::from_ppm(&binary).unwrap();
+        assert_eq!(decoded.pixel(0, 0), Some(QxColor::rgb(0, 0, 255)));
+    }
+
+    #[test]
+    fn ppm_decoder_rejects_invalid_dimensions_and_samples() {
+        assert!(QxRasterImage::from_ppm(b"P3 0 1 255 0 0 0").is_err());
+        assert!(QxRasterImage::from_ppm(b"P3 1 1 255 256 0 0").is_err());
+        assert!(QxRasterImage::from_ppm(b"P6 1 1 255").is_err());
+    }
+
+    #[test]
+    fn registered_ppm_assets_are_scaled_into_image_widgets() {
+        let mut renderer = QxRasterRenderer::default();
+        renderer.register_image_ppm("logo", b"P3 1 1 255 255 0 0").unwrap();
+        let frame = QxRenderFrame {
+            component_name: "image".into(),
+            viewport: QxRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 },
+            commands: vec![QxRenderCommand {
+                path: vec![0],
+                bounds: QxRect { x: 1.0, y: 1.0, width: 4.0, height: 4.0 },
+                primitive: QxRenderPrimitive::Image { source: "logo".into(), alt: "logo".into() },
+                accessibility: crate::qx_ui::QxAccessibility::default(),
+            }],
+        };
+        renderer.submit_frame(&frame).unwrap();
+        let output = renderer.image().unwrap();
+        assert_eq!(output.pixel(2, 2), Some(QxColor::rgb(255, 0, 0)));
+        assert_eq!(output.pixel(0, 0), Some(renderer.theme.background));
+        assert!(renderer.remove_image("logo"));
+        assert!(!renderer.remove_image("logo"));
+    }
 
     #[test]
     fn raster_renderer_produces_rgba_framebuffer_for_ui() {
