@@ -118,7 +118,7 @@ Run it with the same command:
 cargo run -- serve examples/http_app.qvx examples/http_handlers.qvx
 ```
 
-This is a hybrid async host, not yet an async language interpreter or a complete production server. It still handles one request per connection and has no TLS, chunked transfer decoding, multipart support, persistent connections, authentication/session store, or host-managed external service lifecycle. The async CLI host currently has no signal-driven graceful shutdown; the earlier synchronous host API retains an explicit shutdown-flag entry point for embedding and tests. Do not expose it directly to untrusted public traffic.
+This is a hybrid async host, not yet an async language interpreter or a complete production server. It still handles one request per connection and has no TLS, chunked transfer decoding, multipart support, persistent connections, authentication/session store, or host-managed external service lifecycle. The CLI wires Ctrl+C and (on Unix) SIGTERM into graceful shutdown. The async host also exposes a shutdown-future API for embedding and tests. Do not expose it directly to untrusted public traffic.
 
 A Tokio TCP integration test exercises the async socket path. Rust CI must pass before describing this milestone as verified.
 
