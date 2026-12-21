@@ -93,6 +93,7 @@ jobs:
           print("Qorvexa browser target package smoke test passed")
           PY
           cargo run -- app-check website/qorvexa/academy_app.qvx
+          cargo run -- app-check examples/http_app.qvx examples/http_handlers.qvx
           cargo run -- ui-check website/qorvexa/academy_lessons.qvx
           cargo run -- ui-check website/qorvexa/academy_playground.qvx
 
