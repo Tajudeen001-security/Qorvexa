@@ -732,6 +732,7 @@ impl QxUiSession {
                     if let Some(QxValue::String(value)) = self.runtime.state(name) {
                         self.selection_anchor = Some(0);
                         self.cursor_byte = value.len();
+                        self.preferred_column = None;
                     }
                 }
             }
@@ -978,6 +979,7 @@ impl QxUiSession {
         let mut next = current.clone();
         next.replace_range(range.clone(), "");
         self.cursor_byte = range.start;
+        self.preferred_column = None;
         self.selection_anchor = None;
         self.dispatch_and_present(&path, QxEventKind::Input, Some(QxValue::String(next)), backend).map(Some)
     }
@@ -1099,6 +1101,7 @@ impl QxUiSession {
             self.selection_anchor = Some(self.cursor_byte);
         }
         self.cursor_byte = text_byte_at_pointer(text, bounds, x);
+        self.preferred_column = None;
         self.present(backend).map(Some)
     }
 
