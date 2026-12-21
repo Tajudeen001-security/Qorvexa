@@ -100,7 +100,7 @@ The browser target extends the core bundle with:
 
 - `index.html` — a generated application shell with the Qorvexa page host, route manifest declaration and compiler-generated page map.
 - `runtime/` — the first-party UI, navigation, page-composition JavaScript and CSS assets copied into the output.
-- `netlify.toml` — a single-page application history fallback for Netlify deployments.
+- `netlify.toml` and `vercel.json` — single-page application history fallbacks for Netlify and Vercel deployments.
 - `browser.json` — target metadata describing the entry point and artifact directories.
 
 The page runtime now accepts a same-origin page map generated from the application route declarations, so the root route and additional Qorvexa pages can resolve to manifests in the compiled bundle. This is a static browser target, not a server runtime: API route execution, authentication, persistence and server-side rendering are not bundled as executable services. Hosting still requires deploying the generated output to a static host with history fallback configured. Browser end-to-end testing and CI success are still required before calling this production-ready.
