@@ -25,6 +25,88 @@ pub enum WidgetKind { Surface, Button, Text, Image, TextInput, Checkbox }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutMode { Flow, Row, Column, Overlay }
 
+/// A rectangle in logical, device-independent UI coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QxRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Geometry assigned to one widget. Paths are child indexes from the root.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QxLayoutBox {
+    pub path: Vec<usize>,
+    pub bounds: QxRect,
+}
+
+/// Result of laying out a complete UI document in a logical viewport.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QxLayoutResult {
+    pub viewport: QxRect,
+    pub boxes: Vec<QxLayoutBox>,
+}
+
+const QX_LAYOUT_GAP: f32 = 8.0;
+
+/// Calculate deterministic logical geometry for a Qorvexa widget tree.
+///
+/// Row divides available width evenly; Column and Flow divide available
+/// height evenly; Overlay gives every child the full parent bounds. This
+/// initial engine deliberately has no font measurement or intrinsic sizing:
+/// platform renderers may refine drawing, but must preserve this geometry
+/// contract unless a future layout specification says otherwise.
+pub fn layout_document(document: &QxUiDocument, viewport: QxRect) -> Result<QxLayoutResult, QxUiError> {
+    if !viewport.x.is_finite() || !viewport.y.is_finite()
+        || !viewport.width.is_finite() || !viewport.height.is_finite()
+        || viewport.width < 0.0 || viewport.height < 0.0
+    {
+        return Err(QxUiError("layout viewport must contain finite coordinates and non-negative dimensions".into()));
+    }
+    let mut boxes = Vec::new();
+    layout_widget(&document.root, viewport, &mut Vec::new(), &mut boxes)?;
+    Ok(QxLayoutResult { viewport, boxes })
+}
+
+fn layout_widget(
+    widget: &QxWidget,
+    bounds: QxRect,
+    path: &mut Vec<usize>,
+    output: &mut Vec<QxLayoutBox>,
+) -> Result<(), QxUiError> {
+    output.push(QxLayoutBox { path: path.clone(), bounds });
+    let count = widget.children.len();
+    if count == 0 { return Ok(()); }
+
+    if widget.layout == LayoutMode::Overlay {
+        for (index, child) in widget.children.iter().enumerate() {
+            path.push(index);
+            layout_widget(child, bounds, path, output)?;
+            path.pop();
+        }
+        return Ok(());
+    }
+
+    let horizontal = widget.layout == LayoutMode::Row;
+    let extent = if horizontal { bounds.width } else { bounds.height };
+    let gaps = QX_LAYOUT_GAP * count.saturating_sub(1) as f32;
+    let available = (extent - gaps).max(0.0);
+    let slot = available / count as f32;
+    for (index, child) in widget.children.iter().enumerate() {
+        let offset = (slot + QX_LAYOUT_GAP) * index as f32;
+        let child_bounds = if horizontal {
+            QxRect { x: bounds.x + offset, y: bounds.y, width: slot, height: bounds.height }
+        } else {
+            QxRect { x: bounds.x, y: bounds.y + offset, width: bounds.width, height: slot }
+        };
+        path.push(index);
+        layout_widget(child, child_bounds, path, output)?;
+        path.pop();
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessibilityRole { Application, Group, Button, Text, TextInput, Checkbox, Image }
 
@@ -584,6 +666,48 @@ mod tests {
         assert_eq!(document.root.children[0].event_bindings[0].event, QxEventKind::Activate);
         assert_eq!(document.root.children[0].event_bindings[0].operation, QxStateOperation::Increment(1));
         assert_eq!(document.root.children[1].value, Some(QxValue::Binding("count".into())));
+    }
+
+    #[test]
+    fn logical_layout_engine_assigns_nested_row_and_column_geometry() {
+        let source = r#"
+            component Dashboard {
+                surface {
+                    row {
+                        text("Left")
+                        column {
+                            text("Top")
+                            text("Bottom")
+                        }
+                    }
+                }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let result = layout_document(&document, QxRect {
+            x: 10.0, y: 20.0, width: 400.0, height: 200.0,
+        }).unwrap();
+        assert_eq!(result.boxes[0].bounds, result.viewport);
+        let left = result.boxes.iter().find(|item| item.path == vec![0, 0]).unwrap();
+        let right = result.boxes.iter().find(|item| item.path == vec![0, 1]).unwrap();
+        assert_eq!(left.bounds.width, 196.0);
+        assert_eq!(right.bounds.x, 214.0);
+        assert_eq!(right.bounds.width, 196.0);
+        let top = result.boxes.iter().find(|item| item.path == vec![0, 1, 0]).unwrap();
+        let bottom = result.boxes.iter().find(|item| item.path == vec![0, 1, 1]).unwrap();
+        assert_eq!(top.bounds.height, 96.0);
+        assert_eq!(bottom.bounds.y, 124.0);
+    }
+
+    #[test]
+    fn logical_layout_rejects_invalid_viewports() {
+        let document = lower_component(&parse_component_source("component Empty { text(\\"Hi\\") }").unwrap());
+        assert!(layout_document(&document, QxRect {
+            x: 0.0, y: 0.0, width: f32::NAN, height: 100.0,
+        }).is_err());
+        assert!(layout_document(&document, QxRect {
+            x: 0.0, y: 0.0, width: -1.0, height: 100.0,
+        }).is_err());
     }
 
     #[test]
