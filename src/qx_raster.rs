@@ -832,7 +832,7 @@ mod tests {
         draw_text_selection_viewport(&mut image, clip, "A\\nB", Some(&(2..3)), accent, 9.0);
         draw_text_cursor_viewport(&mut image, clip, "A\\nB", 3, foreground, 9.0);
         assert_eq!(image.pixel(6, 2), Some(QxColor { alpha: 150, ..accent }));
-        assert_eq!(image.pixel(2, 1), Some(QxColor::default()));
+        assert_eq!(image.pixel(2, 1), Some(QxColor { red: 0, green: 0, blue: 0, alpha: 0 }));
         assert_eq!(image.pixel(8, 2), Some(foreground));
     }
 
