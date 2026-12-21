@@ -474,9 +474,9 @@ mod tests {
     #[tokio::test]
     async fn async_server_shutdown_future_stops_listener_cleanly() {
         let app = framework::parse_application_source(
-            "application TestApp {\\n route GET \\"/\\" => hello\\n}"
+            "application TestApp {\n route GET \"/\" => hello\n}"
         ).unwrap();
-        let handlers = "fn hello(request) { return \\"Hello from Qorvexa\\"; }";
+        let handlers = "fn hello(request) { return \"Hello from Qorvexa\"; }";
         let result = serve_async_with_shutdown("127.0.0.1:0", &app, handlers, async {}).await;
         assert!(result.is_ok());
     }
