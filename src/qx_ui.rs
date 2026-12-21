@@ -1415,6 +1415,26 @@ impl QxUiSession {
                 }
                 _ => continue,
             };
+            if self.focused_path.as_ref() != Some(&item.path) {
+                self.focused_path = Some(item.path.clone());
+                self.cursor_byte = 0;
+                self.selection_anchor = None;
+                self.preferred_column = None;
+                self.accessibility_events.push(QxAccessibilityEvent {
+                    kind: QxAccessibilityEventKind::Focused,
+                    path: item.path.clone(),
+                    label: widget.accessibility.label.clone(),
+                    value: match widget.value.as_ref() {
+                        Some(QxValue::Binding(name)) => self.runtime.state(name).map(|current| match current {
+                            QxValue::Boolean(checked) => if *checked { "checked".into() } else { "not checked".into() },
+                            QxValue::String(text) => text.clone(),
+                            QxValue::Integer(number) => number.to_string(),
+                            QxValue::Binding(_) => String::new(),
+                        }),
+                        _ => None,
+                    },
+                });
+            }
             let result = self.dispatch_and_present(&item.path, event, value, backend)?;
             return Ok(Some(result));
         }
@@ -2428,9 +2448,10 @@ mod tests {
         let y = button.y + button.height / 2.0;
         session.dispatch_pointer_release(x, y, &mut backend).unwrap();
         let activated = session.take_accessibility_events();
-        assert_eq!(activated.len(), 1);
-        assert_eq!(activated[0].kind, QxAccessibilityEventKind::Activated);
-        assert_eq!(activated[0].label.as_deref(), Some("Continue"));
+        assert_eq!(activated.len(), 2);
+        assert_eq!(activated[0].kind, QxAccessibilityEventKind::Focused);
+        assert_eq!(activated[1].kind, QxAccessibilityEventKind::Activated);
+        assert_eq!(activated[1].label.as_deref(), Some("Continue"));
     }
 
     #[test]
