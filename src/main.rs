@@ -274,7 +274,37 @@ fn run() -> Result<(), String> {
             .enable_all()
             .build()
             .map_err(|error| format!("cannot start Qorvexa Tokio runtime: {error}"))?;
-        return runtime.block_on(server::serve_async(address, &app, &handlers_source));
+        let shutdown_signal = async {
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{signal, SignalKind};
+                let mut terminate = match signal(SignalKind::terminate()) {
+                    Ok(signal) => signal,
+                    Err(error) => {
+                        eprintln!("cannot register Qorvexa SIGTERM handler: {error}");
+                        return;
+                    }
+                };
+                tokio::select! {
+                    result = tokio::signal::ctrl_c() => {
+                        if let Err(error) = result {
+                            eprintln!("Qorvexa Ctrl-C signal listener failed: {error}");
+                        }
+                    }
+                    _ = terminate.recv() => {}
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                if let Err(error) = tokio::signal::ctrl_c().await {
+                    eprintln!("Qorvexa Ctrl-C signal listener failed: {error}");
+                }
+            }
+            println!("Qorvexa shutdown signal received; draining active requests...");
+        };
+        return runtime.block_on(server::serve_async_with_shutdown(
+            address, &app, &handlers_source, shutdown_signal
+        ));
     }
 
     if (args.len() == 6 || args.len() == 7) && args[1] == "app-exec" {
