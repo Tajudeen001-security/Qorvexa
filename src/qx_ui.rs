@@ -673,6 +673,7 @@ impl QxUiSession {
         &mut self, path: &[usize], action: QxAccessibilityAction, backend: &mut B,
     ) -> Result<bool, QxUiError> {
         let widget = widget_at_path(&self.runtime.document.root, path)
+            .cloned()
             .ok_or_else(|| QxUiError("accessibility action path does not exist".into()))?;
         let label = widget.accessibility.label.clone();
         match action {
