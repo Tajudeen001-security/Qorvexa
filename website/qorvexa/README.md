@@ -104,3 +104,24 @@ The browser target extends the core bundle with:
 - `browser.json` — target metadata describing the entry point and artifact directories.
 
 The page runtime now accepts a same-origin page map generated from the application route declarations, so the root route and additional Qorvexa pages can resolve to manifests in the compiled bundle. This is a static browser target, not a server runtime: API route execution, authentication, persistence and server-side rendering are not bundled as executable services. Hosting still requires deploying the generated output to a static host with history fallback configured. Browser end-to-end testing and CI success are still required before calling this production-ready.
+
+
+## HTTP server host v1
+
+Qorvexa now includes an experimental TCP/HTTP host adapter that connects real HTTP/1.x requests to the existing in-process framework executor. It parses a bounded request, resolves the declared application route, constructs a Qorvexa request value, runs declared middleware and the selected handler, then serializes the resulting Qorvexa HTTP response.
+
+Run the example locally:
+
+```sh
+cargo run -- serve examples/http_app.qvx examples/http_handlers.qvx
+```
+
+The development server listens on `127.0.0.1:3000` by default. Open `http://127.0.0.1:3000/` or `http://127.0.0.1:3000/health`. A different bind address can be supplied as the final argument:
+
+```sh
+cargo run -- serve examples/http_app.qvx examples/http_handlers.qvx 0.0.0.0:3000
+```
+
+The host currently supports GET, POST, PUT, PATCH and DELETE, one request per connection, UTF-8 request bodies up to 1 MiB, headers up to 16 KiB, a five-second socket timeout, duplicate Content-Length rejection, and explicit rejection of Transfer-Encoding until chunked framing is implemented. It returns 404 and 405 for route misses and does not expose interpreter error details to clients.
+
+This is an early development HTTP host, not a production-grade internet server. It currently handles connections sequentially, closes every connection after one response, does not provide TLS, chunked transfer decoding, multipart parsing, graceful shutdown, rate limiting, persistent service adapters, or authentication/session storage. Declared external application services are rejected until host lifecycle adapters are wired into this server. Put a hardened reverse proxy in front of it for experiments and do not expose it directly to untrusted public traffic. The server has parser boundary tests and a real local TCP request test; CI must pass before treating the implementation as verified.
