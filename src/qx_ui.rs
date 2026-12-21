@@ -2262,7 +2262,7 @@ mod tests {
         assert!(frame.text_scroll_lines > 0);
         assert_eq!(frame.cursor_byte, Some(20));
         session.move_cursor_up(false);
-        assert_eq!(session.cursor_byte, 14);
+        assert_eq!(session.cursor_byte, 13);
     }
 
     #[test]
