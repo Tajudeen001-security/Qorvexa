@@ -712,7 +712,6 @@ mod tests {
             selection: None,
             text_scroll_lines: 0,
             accessibility_nodes: Vec::new(),
-            accessibility_nodes: Vec::new(),
             commands: vec![QxRenderCommand {
                 path: vec![0],
                 bounds: QxRect { x: 1.0, y: 1.0, width: 4.0, height: 4.0 },
@@ -800,6 +799,7 @@ mod tests {
             cursor_byte: Some(2),
             selection: Some(1..3),
             text_scroll_lines: 0,
+            accessibility_nodes: Vec::new(),
             commands: vec![QxRenderCommand {
                 path: vec![0],
                 bounds,
@@ -816,6 +816,7 @@ mod tests {
             cursor_byte: Some(2),
             selection: Some(1..3),
             text_scroll_lines: 0,
+            accessibility_nodes: Vec::new(),
         };
         renderer.submit_frame(&frame).unwrap();
         let image = renderer.image().unwrap();
