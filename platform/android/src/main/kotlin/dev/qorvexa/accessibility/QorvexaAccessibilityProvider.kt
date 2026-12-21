@@ -288,3 +288,85 @@ class QorvexaAccessibilityHostView(
         qorvexaProvider.rootVirtualIds().forEach { info.addChild(this, it) }
     }
 }
+
+
+/**
+ * JNI-backed native action port. The Rust library must be packaged as
+ * libqorvexa.so for each Android ABI supported by the consuming application.
+ */
+class QorvexaJniNativeActionPort private constructor(
+    private val handle: Long
+) : QorvexaNativeActionPort, AutoCloseable {
+    @Volatile
+    private var closed = false
+
+    override fun dispatch(action: QorvexaNativeAction): Boolean {
+        if (closed) return false
+        val kind: Int
+        val path: LongArray
+        val text: String
+        val checked: Boolean
+        when (action) {
+            is QorvexaNativeAction.Focus -> {
+                kind = ACTION_FOCUS; path = action.path; text = ""; checked = false
+            }
+            is QorvexaNativeAction.ClearFocus -> {
+                kind = ACTION_CLEAR_FOCUS; path = action.path; text = ""; checked = false
+            }
+            is QorvexaNativeAction.Activate -> {
+                kind = ACTION_ACTIVATE; path = action.path; text = ""; checked = false
+            }
+            is QorvexaNativeAction.SetText -> {
+                kind = ACTION_SET_TEXT; path = action.path; text = action.text; checked = false
+            }
+            is QorvexaNativeAction.SetChecked -> {
+                kind = ACTION_SET_CHECKED; path = action.path; text = ""; checked = action.checked
+            }
+        }
+        return nativeDispatch(handle, kind, path.copyOf(), text, checked)
+    }
+
+    @Synchronized
+    override fun close() {
+        if (!closed) {
+            closed = true
+            nativeDestroySession(handle)
+        }
+    }
+
+    private external fun nativeDispatch(
+        handle: Long,
+        kind: Int,
+        path: LongArray,
+        text: String,
+        checked: Boolean
+    ): Boolean
+
+    companion object {
+        private const val ACTION_FOCUS = 1
+        private const val ACTION_CLEAR_FOCUS = 2
+        private const val ACTION_ACTIVATE = 3
+        private const val ACTION_SET_TEXT = 4
+        private const val ACTION_SET_CHECKED = 5
+
+        init {
+            System.loadLibrary("qorvexa")
+        }
+
+        @JvmStatic
+        private external fun nativeCreateSession(
+            source: String,
+            width: Float,
+            height: Float
+        ): Long
+
+        @JvmStatic
+        private external fun nativeDestroySession(handle: Long)
+
+        /** Returns null if source parsing, layout validation, or native setup fails. */
+        fun create(source: String, width: Float, height: Float): QorvexaJniNativeActionPort? {
+            val handle = nativeCreateSession(source, width, height)
+            return if (handle > 0L) QorvexaJniNativeActionPort(handle) else null
+        }
+    }
+}
