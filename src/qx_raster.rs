@@ -821,6 +821,22 @@ mod tests {
     }
 
     #[test]
+    fn raster_scrolled_text_clips_and_keeps_selection_and_caret_aligned() {
+        let mut image = QxRasterImage {
+            width: 48, height: 20, pixels: vec![0; 48 * 20 * 4],
+        };
+        let clip = QxRect { x: 2.0, y: 2.0, width: 30.0, height: 9.0 };
+        let foreground = QxColor::rgb(255, 255, 255);
+        let accent = QxColor::rgb(20, 80, 200);
+        draw_text_viewport(&mut image, clip, "A\\nB", foreground, 9.0);
+        draw_text_selection_viewport(&mut image, clip, "A\\nB", Some(&(2..3)), accent, 9.0);
+        draw_text_cursor_viewport(&mut image, clip, "A\\nB", 3, foreground, 9.0);
+        assert_eq!(image.pixel(2, 2), Some(QxColor { alpha: 150, ..accent }));
+        assert_eq!(image.pixel(2, 1), Some(QxColor::default()));
+        assert_eq!(image.pixel(8, 2), Some(foreground));
+    }
+
+    #[test]
     fn raster_text_cursor_and_selection_follow_explicit_newlines() {
         let mut image = QxRasterImage {
             width: 80, height: 40, pixels: vec![0; 80 * 40 * 4],
