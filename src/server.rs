@@ -260,6 +260,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shutdown_flag_stops_server_and_joins_workers() {
+        use std::sync::atomic::AtomicBool;
+        let app = framework::parse_application_source(
+            "application TestApp {\n route GET \"/\" => hello\n}"
+        ).unwrap();
+        let handlers = "fn hello(request) { return \"Hello from Qorvexa\"; }";
+        let shutdown = Arc::new(AtomicBool::new(true));
+        let result = serve_with_shutdown("127.0.0.1:0", &app, handlers, shutdown);
+        assert!(result.is_ok());
+    }
+
+    #[test]
     fn parses_http_request_line_and_headers() {
         let head = parse_head("POST /items?limit=2 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\n").unwrap();
         assert_eq!(head.method, "POST");
