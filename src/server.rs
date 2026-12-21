@@ -294,9 +294,6 @@ async fn serve_async_listener<F>(
 where
     F: std::future::Future<Output = ()>,
 {
-    use tokio::sync::Semaphore;
-    use tokio::task::JoinSet;
-
     let limit = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
     serve_async_listener_with_limit(listener, app, handlers, shutdown, limit).await
 }
