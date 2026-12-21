@@ -569,6 +569,7 @@ pub struct QxUiSession {
     cursor_byte: usize,
     preferred_column: Option<usize>,
     text_scroll_lines: usize,
+    preserve_text_scroll: bool,
     selection_anchor: Option<usize>,
     clipboard: Option<String>,
     undo_stack: Vec<(Vec<usize>, String, usize, Option<usize>)>,
@@ -578,7 +579,7 @@ pub struct QxUiSession {
 impl QxUiSession {
     pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
         layout_document_with_config(&document, viewport, layout.clone())?;
-        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, preferred_column: None, text_scroll_lines: 0, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, preferred_column: None, text_scroll_lines: 0, preserve_text_scroll: false, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
     }
 
     pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
@@ -753,6 +754,7 @@ impl QxUiSession {
     }
 
     fn update_selection_anchor(&mut self, extend_selection: bool, previous_cursor: usize) {
+        self.preserve_text_scroll = false;
         if extend_selection {
             if self.selection_anchor.is_none() {
                 self.selection_anchor = Some(previous_cursor);
@@ -1025,6 +1027,7 @@ impl QxUiSession {
         } else {
             self.text_scroll_lines.saturating_add(delta as usize).min(maximum)
         }.min(maximum);
+        self.preserve_text_scroll = true;
         self.present(backend).map(Some)
     }
 
@@ -1041,10 +1044,12 @@ impl QxUiSession {
                 frame.cursor_byte = Some(self.cursor_byte);
                 frame.selection = self.text_selection();
                 if let Some(value) = self.focused_text_value() {
-                    if let Some((bounds, visual)) = self.text_layout_for_path(path, &value, &layout) {
-                        self.text_scroll_lines = visual.scroll_to_caret(
-                            self.cursor_byte, self.text_scroll_lines, (bounds.height - 8.0).max(0.0),
-                        );
+                    if !self.preserve_text_scroll {
+                        if let Some((bounds, visual)) = self.text_layout_for_path(path, &value, &layout) {
+                            self.text_scroll_lines = visual.scroll_to_caret(
+                                self.cursor_byte, self.text_scroll_lines, (bounds.height - 8.0).max(0.0),
+                            );
+                        }
                     }
                 }
                 frame.text_scroll_lines = self.text_scroll_lines;
@@ -1083,6 +1088,7 @@ impl QxUiSession {
                 };
                 self.focused_path = Some(item.path.clone());
                 self.text_scroll_lines = 0;
+                self.preserve_text_scroll = false;
                 self.cursor_byte = self.text_layout_for_path(&item.path, text, &layout)
                     .and_then(|(_, visual)| visual.hit_test(x - bounds.x - 6.0, y - bounds.y - 4.0))
                     .unwrap_or_else(|| text_byte_at_pointer(text, bounds, x));
