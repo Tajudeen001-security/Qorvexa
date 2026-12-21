@@ -75,7 +75,32 @@ fn plain(status: u16, message: &str) -> HttpResponse {
     HttpResponse::new(status, message).expect("static HTTP status is valid")
 }
 
+fn validate_wire_response(response: &HttpResponse) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    if !(200..=599).contains(&response.status) {
+        return Err(Error::new(ErrorKind::InvalidInput, "HTTP response status must be between 200 and 599"));
+    }
+    let mut content_type_count = 0usize;
+    for (name, value) in &response.headers {
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, 33 | 35..=39 | 42..=43 | 45..=46 | 94..=96 | 124 | 126)) {
+            return Err(Error::new(ErrorKind::InvalidInput, "invalid HTTP response header name"));
+        }
+        if value.bytes().any(|b| b == 13 || b == 10 || b == 0x7f || (b < 0x20 && b != 9) || !b.is_ascii()) {
+            return Err(Error::new(ErrorKind::InvalidInput, "invalid HTTP response header value"));
+        }
+        if name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("connection") || name.eq_ignore_ascii_case("transfer-encoding") || name.eq_ignore_ascii_case("x-content-type-options") {
+            return Err(Error::new(ErrorKind::InvalidInput, "response header is controlled by the Qorvexa HTTP host"));
+        }
+        if name.eq_ignore_ascii_case("content-type") {
+            content_type_count += 1;
+            if content_type_count > 1 { return Err(Error::new(ErrorKind::InvalidInput, "duplicate Content-Type response header")); }
+        }
+    }
+    Ok(())
+}
+
 fn write_response(stream: &mut TcpStream, response: HttpResponse) -> std::io::Result<()> {
+    validate_wire_response(&response)?;
     let reason = match response.status {
         200 => "OK", 201 => "Created", 204 => "No Content", 301 => "Moved Permanently",
         302 => "Found", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden",
@@ -510,6 +535,7 @@ async fn write_async_response(
     stream: &mut tokio::net::TcpStream,
     response: HttpResponse,
 ) -> std::io::Result<()> {
+    validate_wire_response(&response)?;
     use tokio::io::AsyncWriteExt;
     let reason = match response.status {
         200 => "OK", 201 => "Created", 204 => "No Content", 301 => "Moved Permanently",
@@ -835,6 +861,36 @@ mod tests {
         many.push_str("\r\n");
         assert_eq!(parse_head(&many).unwrap_err().0, 431);
         assert_eq!(parse_head("POST / HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n\r\n").unwrap_err().0, 417);
+    }
+
+    #[test]
+    fn rejects_response_header_injection_and_invalid_names() {
+        let mut response = HttpResponse::new(200, "ok").unwrap();
+        response.headers.push(("X-Test".into(), "safe\r\nX-Injected: yes".into()));
+        assert_eq!(validate_wire_response(&response).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        let mut response = HttpResponse::new(200, "ok").unwrap();
+        response.headers.push(("X Bad".into(), "value".into()));
+        assert_eq!(validate_wire_response(&response).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn reserves_response_framing_and_security_headers() {
+        for name in ["Content-Length", "Connection", "Transfer-Encoding", "X-Content-Type-Options"] {
+            let mut response = HttpResponse::new(200, "ok").unwrap();
+            response.headers.push((name.into(), "unsafe override".into()));
+            assert_eq!(validate_wire_response(&response).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_status_and_duplicate_content_type() {
+        let mut response = HttpResponse::new(200, "ok").unwrap();
+        response.status = 700;
+        assert_eq!(validate_wire_response(&response).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        let mut response = HttpResponse::new(200, "ok").unwrap();
+        response.headers.push(("Content-Type".into(), "text/plain".into()));
+        response.headers.push(("content-type".into(), "application/json".into()));
+        assert_eq!(validate_wire_response(&response).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
     }
 
     #[test]
