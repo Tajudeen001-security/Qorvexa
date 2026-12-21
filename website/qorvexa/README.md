@@ -26,7 +26,7 @@ The component uses the currently implemented Qorvexa UI DSL: typed state, nested
 
 This is a real Qorvexa source component and application declaration, but the current public Academy pages are still served by the existing HTML/CSS/JavaScript shell. The current UI compiler emits initial markup and the platform-neutral runtime can dispatch typed events, but a browser hydration/event adapter and full page composition system are not yet connected to the public site. The route declaration is a framework contract, not a deployed HTTP server.
 
-Do not describe the whole public website as fully Qorvexa-native until those integration milestones are implemented and tested. The Qorvexa source is the language-owned starting point; the next milestone is a reproducible build step that compiles .qvx components and a browser adapter that connects Qorvexa state/events to rendered components without making HTML or JavaScript the source language.
+Do not describe the whole public website as fully Qorvexa-native until the remaining hosting, hydration and target integration milestones are implemented and tested. Qorvexa source remains the language-owned starting point; the builder below now packages route components into deterministic artifacts.
 
 ## Browser runtime v1
 
@@ -69,3 +69,20 @@ Qorvexa now has a first-party page composition adapter in `website/runtime/qorve
 - The homepage links into the Qorvexa routes using the History API. Static route folders provide refresh/deep-link entry points.
 
 This is an initial composition layer: page manifests are committed build artifacts, but are now generated reproducibly from page-level `.qvx` component declarations using `qorvexa page-manifest`. CI checks that the committed artifacts match compiler output. The playground route currently explains and links to the existing isolated compiler panel; it is not yet a separate full editor implementation.
+
+
+## Application build bundle v1
+
+The CLI now provides a reproducible, host-neutral application bundle command:
+
+```sh
+cargo run -- build website/qorvexa/academy_app.qvx dist/qorvexa-academy
+```
+
+The builder validates the application declaration, resolves every route handler to a sibling `.qvx` component, compiles each component to a typed UI manifest, and writes:
+
+- `pages/<handler>.manifest.json` — compiled page UI manifests.
+- `routes.json` — route method, path and page mapping derived from the application source.
+- `build.json` — deterministic build metadata and artifact inventory.
+
+Files are written through temporary files and renamed into place. The build fails if a route component is missing or cannot compile. CI now builds the Academy bundle and checks its route and page artifacts. This is a first build pipeline, not yet a native executable, static-site packager, server deployer or Android/iOS compiler; those require dedicated target backends and conformance tests.
