@@ -110,7 +110,7 @@ The page runtime now accepts a same-origin page map generated from the applicati
 
 The CLI HTTP server now uses a Tokio multi-thread runtime and a non-blocking TCP listener. Per-connection request parsing and response writing use Tokio asynchronous socket I/O. A semaphore applies backpressure before accepting more connections, with the connection limit capped at eight. Handler execution is dispatched to Tokio's blocking pool because the current Qorvexa interpreter is synchronous; this prevents interpreter work from blocking the async network reactor.
 
-On Ctrl+C or SIGTERM, the CLI stops accepting new connections and gives accepted requests a ten-second shutdown grace period. If the deadline expires, remaining async connection tasks are cancelled and joined before the host exits. A synchronous interpreter operation already running on Tokio's blocking pool cannot be forcibly interrupted; cancellation stops its async connection task from waiting for or replying with that result.
+On Ctrl+C or SIGTERM, the CLI stops accepting new connections and gives accepted requests a ten-second shutdown grace period. If the deadline expires, remaining async connection tasks are cancelled and joined before the host exits. A synchronous interpreter operation already running on Tokio's blocking pool cannot be forcibly interrupted; cancellation stops its async connection task from waiting for or replying with that result. The CLI also bounds Tokio runtime teardown to one additional second, so a stuck blocking operation cannot hold process shutdown indefinitely (the operation itself may continue on a detached blocking thread until process exit).
 
 Run it with the same command:
 
