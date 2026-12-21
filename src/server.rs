@@ -2,11 +2,15 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::time::Duration;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
 use crate::framework::{self, ApplicationDefinition, HttpMethod, HttpRequest, HttpResponse};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_QUEUED_CONNECTIONS: usize = 128;
+const MAX_WORKERS: usize = 8;
 
 #[derive(Debug)]
 struct ParsedHead {
@@ -146,18 +150,49 @@ fn handle_connection(mut stream: TcpStream, app: &ApplicationDefinition, handler
 
 /// Bind and serve until the process is stopped. The CLI defaults to loopback.
 pub fn serve<A: ToSocketAddrs>(address: A, app: &ApplicationDefinition, handlers: &str) -> Result<(), String> {
-    app.validate().map_err(|error| error.to_string())?;
+    framework::validate_application_handlers(app, handlers)
+        .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
     if !app.services.is_empty() {
         return Err("this server host does not yet construct declared external services; use explicit service adapters through the in-process runtime".into());
     }
     let listener = TcpListener::bind(address).map_err(|error| format!("cannot bind Qorvexa HTTP server: {error}"))?;
     let bound = listener.local_addr().map_err(|error| error.to_string())?;
+    let workers = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
+    let (sender, receiver) = mpsc::sync_channel::<TcpStream>(MAX_QUEUED_CONNECTIONS);
+    let receiver = Arc::new(Mutex::new(receiver));
+    let app = Arc::new(app.clone());
+    let handlers: Arc<str> = Arc::from(handlers);
     println!("Qorvexa server for {} listening on http://{}", app.name, bound);
+    println!("Worker pool: {} workers; queue capacity: {}", workers, MAX_QUEUED_CONNECTIONS);
+
+    for worker_id in 0..workers {
+        let receiver = Arc::clone(&receiver);
+        let app = Arc::clone(&app);
+        let handlers = Arc::clone(&handlers);
+        thread::Builder::new()
+            .name(format!("qorvexa-http-{worker_id}"))
+            .spawn(move || loop {
+                let connection = match receiver.lock() {
+                    Ok(queue) => queue.recv(),
+                    Err(_) => return,
+                };
+                match connection {
+                    Ok(stream) => if let Err(error) = handle_connection(stream, &app, &handlers) {
+                        eprintln!("Qorvexa worker {worker_id} connection error: {error}");
+                    },
+                    Err(_) => return,
+                }
+            })
+            .map_err(|error| format!("cannot start Qorvexa worker {worker_id}: {error}"))?;
+    }
+
     for incoming in listener.incoming() {
         match incoming {
-            Ok(stream) => if let Err(error) = handle_connection(stream, app, handlers) {
-                eprintln!("Qorvexa connection error: {error}");
-            },
+            Ok(stream) => {
+                if sender.send(stream).is_err() {
+                    return Err("all Qorvexa HTTP workers have stopped".into());
+                }
+            }
             Err(error) => eprintln!("Qorvexa accept error: {error}"),
         }
     }
