@@ -567,12 +567,15 @@ pub struct QxUiSession {
     focused_path: Option<Vec<usize>>,
     cursor_byte: usize,
     selection_anchor: Option<usize>,
+    clipboard: Option<String>,
+    undo_stack: Vec<(Vec<usize>, String, usize, Option<usize>)>,
+    redo_stack: Vec<(Vec<usize>, String, usize, Option<usize>)>,
 }
 
 impl QxUiSession {
     pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
         layout_document_with_config(&document, viewport, layout.clone())?;
-        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, selection_anchor: None })
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
     }
 
     pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
@@ -672,6 +675,162 @@ impl QxUiSession {
         }
     }
 
+    /// Move the cursor to the beginning of the focused text.
+    pub fn move_cursor_home(&mut self, extend_selection: bool) {
+        let previous = self.cursor_byte;
+        self.cursor_byte = 0;
+        self.update_selection_anchor(extend_selection, previous);
+    }
+
+    /// Move the cursor to the end of the focused text.
+    pub fn move_cursor_end(&mut self, extend_selection: bool) {
+        let previous = self.cursor_byte;
+        if let Some(value) = self.focused_text_value() {
+            self.cursor_byte = value.len();
+        }
+        self.update_selection_anchor(extend_selection, previous);
+    }
+
+    /// Copy the current selection into the session clipboard.
+    /// A platform adapter can read clipboard_contents() and synchronize the OS clipboard.
+    pub fn copy_focused_text(&mut self) -> Option<String> {
+        let range = self.text_selection()?;
+        let value = self.focused_text_value()?;
+        let copied = value.get(range)?.to_owned();
+        self.clipboard = Some(copied.clone());
+        Some(copied)
+    }
+
+    pub fn clipboard_contents(&self) -> Option<&str> {
+        self.clipboard.as_deref()
+    }
+
+    /// Cut the current selection, returning the copied text.
+    pub fn cut_focused_text<B: QxRenderBackend>(
+        &mut self, backend: &mut B,
+    ) -> Result<Option<(String, usize, QxRenderFrame)>, QxUiError> {
+        let copied = match self.copy_focused_text() {
+            Some(value) => value,
+            None => return Ok(None),
+        };
+        let result = self.delete_focused_range(backend)?;
+        Ok(result.map(|(count, frame)| (copied, count, frame)))
+    }
+
+    /// Paste text from the session clipboard at the cursor or over the selection.
+    pub fn paste_focused_text<B: QxRenderBackend>(
+        &mut self, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        let value = match self.clipboard.clone() {
+            Some(value) => value,
+            None => return Ok(None),
+        };
+        self.dispatch_focused_text(&value, backend)
+    }
+
+    /// Delete the selected range, or the next Unicode scalar value when no selection exists.
+    pub fn delete_focused_text<B: QxRenderBackend>(
+        &mut self, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        let path = match self.focused_path.clone() {
+            Some(path) => path,
+            None => return Ok(None),
+        };
+        let current = match self.focused_text_value() {
+            Some(value) => value,
+            None => return Ok(None),
+        };
+        let range = self.text_selection().unwrap_or_else(|| {
+            self.cursor_byte..next_char_boundary(&current, self.cursor_byte)
+        });
+        self.apply_text_deletion(path, current, range, backend)
+    }
+
+    fn delete_focused_range<B: QxRenderBackend>(
+        &mut self, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        let path = match self.focused_path.clone() {
+            Some(path) => path,
+            None => return Ok(None),
+        };
+        let current = match self.focused_text_value() {
+            Some(value) => value,
+            None => return Ok(None),
+        };
+        let range = match self.text_selection() {
+            Some(range) => range,
+            None => return Ok(None),
+        };
+        self.apply_text_deletion(path, current, range, backend)
+    }
+
+    fn apply_text_deletion<B: QxRenderBackend>(
+        &mut self, path: Vec<usize>, current: String, range: std::ops::Range<usize>,
+        backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        if range.is_empty() { return Ok(None); }
+        self.record_undo(&path, &current);
+        let mut updated = current;
+        updated.replace_range(range.clone(), "");
+        self.cursor_byte = range.start;
+        self.selection_anchor = None;
+        self.dispatch_and_present(&path, QxEventKind::Input, Some(QxValue::String(updated)), backend).map(Some)
+    }
+
+    /// Undo the most recent text edit in this UI session.
+    pub fn undo_focused_text<B: QxRenderBackend>(
+        &mut self, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        let (path, value, cursor, anchor) = match self.undo_stack.pop() {
+            Some(snapshot) => snapshot,
+            None => return Ok(None),
+        };
+        let current = match self.focused_text_value() {
+            Some(value) => value,
+            None => { self.undo_stack.push((path, value, cursor, anchor)); return Ok(None); }
+        };
+        self.redo_stack.push((path.clone(), current, self.cursor_byte, self.selection_anchor));
+        self.cursor_byte = cursor;
+        self.selection_anchor = anchor;
+        self.dispatch_and_present(&path, QxEventKind::Input, Some(QxValue::String(value)), backend).map(Some)
+    }
+
+    /// Redo the most recently undone text edit.
+    pub fn redo_focused_text<B: QxRenderBackend>(
+        &mut self, backend: &mut B,
+    ) -> Result<Option<(usize, QxRenderFrame)>, QxUiError> {
+        let (path, value, cursor, anchor) = match self.redo_stack.pop() {
+            Some(snapshot) => snapshot,
+            None => return Ok(None),
+        };
+        let current = match self.focused_text_value() {
+            Some(value) => value,
+            None => { self.redo_stack.push((path, value, cursor, anchor)); return Ok(None); }
+        };
+        self.undo_stack.push((path.clone(), current, self.cursor_byte, self.selection_anchor));
+        self.cursor_byte = cursor;
+        self.selection_anchor = anchor;
+        self.dispatch_and_present(&path, QxEventKind::Input, Some(QxValue::String(value)), backend).map(Some)
+    }
+
+    fn focused_text_value(&self) -> Option<String> {
+        let path = self.focused_path.as_ref()?;
+        let widget = widget_at_path(&self.runtime.document.root, path)?;
+        let name = match widget.value.as_ref()? {
+            QxValue::Binding(name) if widget.kind == WidgetKind::TextInput => name,
+            _ => return None,
+        };
+        match self.runtime.state(name)? {
+            QxValue::String(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    fn record_undo(&mut self, path: &[usize], current: &str) {
+        self.undo_stack.push((path.to_vec(), current.to_owned(), self.cursor_byte, self.selection_anchor));
+        self.redo_stack.clear();
+    }
+
     /// Deliver committed text to the focused text input using its Input binding.
     pub fn dispatch_focused_text<B: QxRenderBackend>(
         &mut self, text: &str, backend: &mut B,
@@ -695,8 +854,9 @@ impl QxUiSession {
             _ => return Err(QxUiError("focused text input state is not a string".into())),
         };
         let range = self.text_selection().unwrap_or(self.cursor_byte..self.cursor_byte);
-        let mut updated = current;
+        let mut updated = current.clone();
         updated.replace_range(range.clone(), text);
+        self.record_undo(&path, &current);
         self.cursor_byte = range.start + text.len();
         self.selection_anchor = None;
         let next = QxValue::String(updated);
@@ -729,6 +889,7 @@ impl QxUiSession {
             start..self.cursor_byte
         };
         if range.is_empty() { return Ok(None); }
+        self.record_undo(&path, current);
         let mut next = current.clone();
         next.replace_range(range.clone(), "");
         self.cursor_byte = range.start;
@@ -1558,6 +1719,46 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn text_editing_supports_clipboard_navigation_delete_and_history() {
+        struct RecordingBackend;
+        impl QxRenderBackend for RecordingBackend {
+            fn submit_frame(&mut self, _frame: &QxRenderFrame) -> Result<(), String> { Ok(()) }
+        }
+        let source = r#"
+            component Form {
+                state value: string = "alpha beta"
+                text_input("Value", "Type here", value)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 240.0, height: 80.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let mut backend = RecordingBackend;
+        session.focus_next(false);
+        session.move_cursor_home(false);
+        session.move_cursor_right(false);
+        session.move_cursor_right(true);
+        assert_eq!(session.copy_focused_text().as_deref(), Some("l"));
+        assert_eq!(session.clipboard_contents(), Some("l"));
+        session.cut_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("value"), Some(&QxValue::String("apha beta".into())));
+        session.undo_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("value"), Some(&QxValue::String("alpha beta".into())));
+        session.redo_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("value"), Some(&QxValue::String("apha beta".into())));
+        session.paste_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("value"), Some(&QxValue::String("alpha beta".into())));
+        session.move_cursor_end(false);
+        session.delete_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("value"), Some(&QxValue::String("alpha beta".into())));
+        session.move_cursor_home(false);
+        session.delete_focused_text(&mut backend).unwrap();
+        assert_eq!(session.runtime().state("value"), Some(&QxValue::String("lpha beta".into())));
+    }
+
     #[test]
     fn text_cursor_selection_and_replacement_are_unicode_safe() {
         struct RecordingBackend;
