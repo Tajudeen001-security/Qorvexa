@@ -1140,6 +1140,9 @@ impl QxUiSession {
                 .is_some_and(|widget| widget.kind == WidgetKind::TextInput)
             {
                 frame.focused_path = Some(path.clone());
+                for node in &mut frame.accessibility_nodes {
+                    node.focused = node.path == *path;
+                }
                 frame.cursor_byte = Some(self.cursor_byte);
                 frame.selection = self.text_selection();
                 if let Some(value) = self.focused_text_value() {
@@ -1546,12 +1549,28 @@ pub struct QxRenderCommand {
     pub accessibility: QxAccessibility,
 }
 
+/// A screen-reader-ready semantic node derived from a positioned UI command.
+/// Native adapters map these stable fields to Android accessibility nodes,
+/// iOS UIAccessibility elements, or desktop accessibility APIs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxAccessibilityNode {
+    pub path: Vec<usize>,
+    pub role: AccessibilityRole,
+    pub label: Option<String>,
+    pub value: Option<String>,
+    pub focusable: bool,
+    pub focused: bool,
+    pub enabled: bool,
+}
+
 /// Complete frame submitted to a platform renderer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QxRenderFrame {
     pub component_name: String,
     pub viewport: QxRect,
     pub commands: Vec<QxRenderCommand>,
+    /// Semantic accessibility tree in visual/document traversal order.
+    pub accessibility_nodes: Vec<QxAccessibilityNode>,
     /// Focus and text-editing metadata consumed by renderers that support it.
     pub focused_path: Option<Vec<usize>>,
     pub cursor_byte: Option<usize>,
@@ -1662,10 +1681,29 @@ pub fn build_render_frame(
     if commands.len() != bounds_by_path.len() {
         return Err(QxUiError("layout contains boxes that do not match the UI document".into()));
     }
+    let accessibility_nodes = commands.iter().map(|command| {
+        let value = match &command.primitive {
+            QxRenderPrimitive::Text { text } => Some(text.clone()),
+            QxRenderPrimitive::Button { label } => Some(label.clone()),
+            QxRenderPrimitive::TextInput { value, .. } => Some(value.clone()),
+            QxRenderPrimitive::Checkbox { checked, .. } => Some(if *checked { "checked" } else { "not checked" }.to_owned()),
+            QxRenderPrimitive::Image { .. } | QxRenderPrimitive::Surface => None,
+        };
+        QxAccessibilityNode {
+            path: command.path.clone(),
+            role: command.accessibility.role,
+            label: command.accessibility.label.clone(),
+            value,
+            focusable: command.accessibility.focusable,
+            focused: false,
+            enabled: true,
+        }
+    }).collect();
     Ok(QxRenderFrame {
         component_name: document.component_name.clone(),
         viewport: layout.viewport,
         commands,
+        accessibility_nodes,
         focused_path: None,
         cursor_byte: None,
         selection: None,
