@@ -206,7 +206,7 @@ impl QxRasterRenderer {
                     if let QxRenderPrimitive::TextInput { value, label, placeholder } = &command.primitive {
                         self.draw_focused_text_input(
                             &mut image, command.bounds, value, label, placeholder.as_deref(),
-                            frame.selection.as_ref(), frame.cursor_byte,
+                            frame.selection.as_ref(), frame.cursor_byte, frame.text_scroll_lines,
                         );
                     } else {
                         self.draw_command(&mut image, command);
@@ -223,25 +223,29 @@ impl QxRasterRenderer {
         &self, image: &mut QxRasterImage, rect: QxRect, value: &str,
         label: &str, placeholder: Option<&str>,
         selection: Option<&std::ops::Range<usize>>, cursor: Option<usize>,
+        scroll_lines: usize,
     ) {
         fill_rect(image, rect, self.theme.surface);
         stroke_rect(image, rect, self.theme.accent);
+        let content = inset(rect, 6.0, 4.0);
+        let scroll_pixels = (scroll_lines as f32 * 9.0).min(1_000_000.0);
         if !value.is_empty() {
-            draw_text_selection(image, rect, value, selection, self.theme.accent);
+            draw_text_selection_viewport(image, content, value, selection, self.theme.accent, scroll_pixels);
         }
-        let content = if value.is_empty() { placeholder.unwrap_or(label) } else { value };
-        draw_text(
-            image, inset(rect, 6.0, 4.0), content,
+        let displayed = if value.is_empty() { placeholder.unwrap_or(label) } else { value };
+        draw_text_viewport(
+            image, content, displayed,
             if value.is_empty() { self.theme.muted } else { self.theme.foreground },
+            scroll_pixels,
         );
         if !value.is_empty() {
             if let Some(cursor) = cursor {
-                draw_text_cursor(image, rect, value, cursor, self.theme.foreground);
+                draw_text_cursor_viewport(image, content, value, cursor, self.theme.foreground, scroll_pixels);
             }
         } else if cursor == Some(0) {
-            fill_rect(image, QxRect {
-                x: rect.x + 6.0, y: rect.y + 3.0, width: 1.0, height: 9.0,
-            }, self.theme.foreground);
+            fill_rect_clipped(image, QxRect {
+                x: content.x, y: content.y, width: 1.0, height: 9.0,
+            }, self.theme.foreground, content);
         }
     }
 
@@ -474,6 +478,96 @@ fn draw_text_cursor(image: &mut QxRasterImage, rect: QxRect, text: &str, cursor:
         fill_rect(image, QxRect {
             x: x as f32, y: (y - 1) as f32, width: 1.0, height: 9.0,
         }, color);
+    }
+}
+
+fn fill_rect_clipped(image: &mut QxRasterImage, rect: QxRect, color: QxColor, clip: QxRect) {
+    let x0 = rect.x.max(clip.x).ceil().max(0.0) as i32;
+    let y0 = rect.y.max(clip.y).ceil().max(0.0) as i32;
+    let x1 = (rect.x + rect.width).min(clip.x + clip.width).floor().min(image.width as f32) as i32;
+    let y1 = (rect.y + rect.height).min(clip.y + clip.height).floor().min(image.height as f32) as i32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let offset = ((y as usize * image.width as usize) + x as usize) * 4;
+            image.pixels[offset] = color.red;
+            image.pixels[offset + 1] = color.green;
+            image.pixels[offset + 2] = color.blue;
+            image.pixels[offset + 3] = color.alpha;
+        }
+    }
+}
+
+fn draw_text_viewport(image: &mut QxRasterImage, clip: QxRect, text: &str, color: QxColor, scroll_pixels: f32) {
+    let mut x = clip.x.floor() as i32;
+    let mut y = (clip.y - scroll_pixels).floor() as i32;
+    let start_x = x;
+    let max_x = (clip.x + clip.width).floor() as i32;
+    for character in text.chars() {
+        if character == '\\n' { x = start_x; y += 9; continue; }
+        if x + 5 > max_x { x = start_x; y += 9; }
+        let rows = glyph(character);
+        for (row, bits) in rows.iter().enumerate() {
+            for column in 0..5 {
+                if bits & (1 << (4 - column)) != 0 {
+                    fill_rect_clipped(image, QxRect {
+                        x: (x + column) as f32, y: (y + row as i32) as f32,
+                        width: 1.0, height: 1.0,
+                    }, color, clip);
+                }
+            }
+        }
+        x += 6;
+    }
+}
+
+fn draw_text_selection_viewport(
+    image: &mut QxRasterImage, clip: QxRect, text: &str,
+    selection: Option<&std::ops::Range<usize>>, color: QxColor, scroll_pixels: f32,
+) {
+    let Some(range) = selection else { return; };
+    if range.start >= range.end || range.end > text.len()
+        || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) { return; }
+    let mut x = clip.x.floor() as i32;
+    let mut y = (clip.y - scroll_pixels).floor() as i32;
+    let start_x = x;
+    let max_x = (clip.x + clip.width).floor() as i32;
+    for (byte, character) in text.char_indices() {
+        if character == '\\n' { x = start_x; y += 9; continue; }
+        if x + 5 > max_x { x = start_x; y += 9; }
+        let end = byte + character.len_utf8();
+        if byte < range.end && end > range.start {
+            fill_rect_clipped(image, QxRect {
+                x: x as f32, y: (y - 1) as f32, width: 6.0, height: 9.0,
+            }, QxColor { alpha: 150, ..color }, clip);
+        }
+        x += 6;
+    }
+}
+
+fn draw_text_cursor_viewport(
+    image: &mut QxRasterImage, clip: QxRect, text: &str, cursor: usize,
+    color: QxColor, scroll_pixels: f32,
+) {
+    if cursor > text.len() || !text.is_char_boundary(cursor) { return; }
+    let mut x = clip.x.floor() as i32;
+    let mut y = (clip.y - scroll_pixels).floor() as i32;
+    let start_x = x;
+    let max_x = (clip.x + clip.width).floor() as i32;
+    for (byte, character) in text.char_indices() {
+        if byte == cursor {
+            fill_rect_clipped(image, QxRect {
+                x: x as f32, y: (y - 1) as f32, width: 1.0, height: 9.0,
+            }, color, clip);
+            return;
+        }
+        if character == '\\n' { x = start_x; y += 9; continue; }
+        if x + 5 > max_x { x = start_x; y += 9; }
+        x += 6;
+    }
+    if cursor == text.len() {
+        fill_rect_clipped(image, QxRect {
+            x: x as f32, y: (y - 1) as f32, width: 1.0, height: 9.0,
+        }, color, clip);
     }
 }
 
