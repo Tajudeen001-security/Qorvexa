@@ -138,7 +138,7 @@ pub fn build_browser_application(
     }
     let page_map_json = serde_json::to_string(&page_map).map_err(|error| error.to_string())?;
     let title = html_escape(&app.name);
-    let index = format!(r#"<!doctype html>
+    let index = format!(r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -156,7 +156,7 @@ pub fn build_browser_application(
 <script src="/runtime/qorvexa-navigation.js" defer></script>
 </body>
 </html>
-"#);
+"##);
     let index_path = output_dir.join("index.html");
     write_atomic(&index_path, &index)?;
     report.files.push(index_path);
