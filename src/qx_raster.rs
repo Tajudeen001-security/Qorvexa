@@ -277,6 +277,7 @@ mod tests {
     fn raster_renderer_produces_rgba_framebuffer_for_ui() {
         let source = r#"
             component RasterDemo {
+                state ready: boolean = false
                 text("QORVEXA")
                 button("START")
                 checkbox("READY", ready)
