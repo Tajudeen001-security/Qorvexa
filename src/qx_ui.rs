@@ -350,6 +350,27 @@ pub struct QxKeyModifiers {
     pub alt: bool,
 }
 
+/// Actions exposed to native assistive-technology adapters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QxAccessibilityAction {
+    Focus,
+    Activate,
+    SetText(String),
+    SetChecked(bool),
+}
+
+/// Semantic notifications for host screen-reader/event bridges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QxAccessibilityEventKind { Focused, Activated, ValueChanged }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxAccessibilityEvent {
+    pub kind: QxAccessibilityEventKind,
+    pub path: Vec<usize>,
+    pub label: Option<String>,
+    pub value: Option<String>,
+}
+
 /// A single host key event. Platform adapters translate native key codes
 /// and platform command shortcuts into this stable representation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -626,18 +647,119 @@ pub struct QxUiSession {
     clipboard: Option<String>,
     undo_stack: Vec<(Vec<usize>, String, usize, Option<usize>)>,
     redo_stack: Vec<(Vec<usize>, String, usize, Option<usize>)>,
+    accessibility_events: Vec<QxAccessibilityEvent>,
 }
 
 impl QxUiSession {
     pub fn new(document: QxUiDocument, viewport: QxRect, layout: QxLayoutConfig) -> Result<Self, QxUiError> {
         layout_document_with_config(&document, viewport, layout.clone())?;
-        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, preferred_column: None, text_scroll_lines: 0, preserve_text_scroll: false, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new() })
+        Ok(Self { runtime: QxUiRuntime::new(document)?, viewport, layout, focused_path: None, cursor_byte: 0, preferred_column: None, text_scroll_lines: 0, preserve_text_scroll: false, selection_anchor: None, clipboard: None, undo_stack: Vec::new(), redo_stack: Vec::new(), accessibility_events: Vec::new() })
     }
 
     pub fn runtime(&self) -> &QxUiRuntime { &self.runtime }
     pub fn viewport(&self) -> QxRect { self.viewport }
     pub fn focused_path(&self) -> Option<&[usize]> {
         self.focused_path.as_deref()
+    }
+
+    /// Drain semantic accessibility events for a native screen-reader bridge.
+    pub fn take_accessibility_events(&mut self) -> Vec<QxAccessibilityEvent> {
+        std::mem::take(&mut self.accessibility_events)
+    }
+
+    /// Apply an assistive-technology action to a widget path and submit the
+    /// resulting frame. Unsupported role/action combinations return Ok(false).
+    pub fn dispatch_accessibility_action<B: QxRenderBackend>(
+        &mut self, path: &[usize], action: QxAccessibilityAction, backend: &mut B,
+    ) -> Result<bool, QxUiError> {
+        let widget = widget_at_path(&self.runtime.document.root, path)
+            .ok_or_else(|| QxUiError("accessibility action path does not exist".into()))?;
+        let label = widget.accessibility.label.clone();
+        match action {
+            QxAccessibilityAction::Focus => {
+                if !widget.accessibility.focusable { return Ok(false); }
+                if self.focused_path.as_deref() != Some(path) {
+                    self.focused_path = Some(path.to_vec());
+                    self.selection_anchor = None;
+                    self.preferred_column = None;
+                    self.text_scroll_lines = 0;
+                    self.preserve_text_scroll = false;
+                    self.cursor_byte = match widget.value.as_ref() {
+                        Some(QxValue::Binding(name)) => match self.runtime.state(name) {
+                            Some(QxValue::String(value)) => value.len(), _ => 0,
+                        },
+                        _ => 0,
+                    };
+                    self.accessibility_events.push(QxAccessibilityEvent {
+                        kind: QxAccessibilityEventKind::Focused, path: path.to_vec(), label, value: None,
+                    });
+                }
+            }
+            QxAccessibilityAction::Activate => match widget.kind {
+                WidgetKind::Button => {
+                    self.dispatch_and_present(path, QxEventKind::Activate, None, backend)?;
+                    self.accessibility_events.push(QxAccessibilityEvent {
+                        kind: QxAccessibilityEventKind::Activated, path: path.to_vec(), label, value: None,
+                    });
+                    return Ok(true);
+                }
+                WidgetKind::Checkbox => {
+                    let Some(QxValue::Binding(name)) = widget.value.as_ref() else { return Ok(false); };
+                    let checked = match self.runtime.state(name) {
+                        Some(QxValue::Boolean(value)) => !value,
+                        _ => return Err(QxUiError("checkbox state is not boolean".into())),
+                    };
+                    self.dispatch_and_present(path, QxEventKind::Change, Some(QxValue::Boolean(checked)), backend)?;
+                    self.accessibility_events.push(QxAccessibilityEvent {
+                        kind: QxAccessibilityEventKind::ValueChanged, path: path.to_vec(), label,
+                        value: Some(if checked { "checked" } else { "not checked" }.into()),
+                    });
+                    return Ok(true);
+                }
+                _ => return Ok(false),
+            },
+            QxAccessibilityAction::SetText(value) => {
+                if widget.kind != WidgetKind::TextInput { return Ok(false); }
+                let Some(QxValue::Binding(name)) = widget.value.as_ref() else {
+                    return Err(QxUiError("text input has no string state binding".into()));
+                };
+                if !matches!(self.runtime.state(name), Some(QxValue::String(_))) {
+                    return Err(QxUiError("text input state is not a string".into()));
+                }
+                self.focused_path = Some(path.to_vec());
+                self.runtime.dispatch_path_with_value(path, QxEventKind::Input, Some(QxValue::String(value.clone())))?;
+                self.cursor_byte = value.len();
+                self.selection_anchor = None;
+                self.preferred_column = None;
+                self.undo_stack.retain(|(entry_path, _, _, _)| entry_path != path);
+                self.redo_stack.retain(|(entry_path, _, _, _)| entry_path != path);
+                self.present(backend)?;
+                self.accessibility_events.push(QxAccessibilityEvent {
+                    kind: QxAccessibilityEventKind::ValueChanged, path: path.to_vec(), label, value: Some(value),
+                });
+                return Ok(true);
+            }
+            QxAccessibilityAction::SetChecked(checked) => {
+                if widget.kind != WidgetKind::Checkbox { return Ok(false); }
+                let Some(QxValue::Binding(name)) = widget.value.as_ref() else {
+                    return Err(QxUiError("checkbox has no boolean state binding".into()));
+                };
+                let current = match self.runtime.state(name) {
+                    Some(QxValue::Boolean(value)) => *value,
+                    _ => return Err(QxUiError("checkbox state is not boolean".into())),
+                };
+                if current != checked {
+                    self.dispatch_and_present(path, QxEventKind::Change, Some(QxValue::Boolean(checked)), backend)?;
+                    self.accessibility_events.push(QxAccessibilityEvent {
+                        kind: QxAccessibilityEventKind::ValueChanged, path: path.to_vec(), label,
+                        value: Some(if checked { "checked" } else { "not checked" }.into()),
+                    });
+                }
+                return Ok(true);
+            }
+        }
+        self.present(backend)?;
+        Ok(true)
     }
 
     /// Move keyboard focus through focusable controls in document order.
