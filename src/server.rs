@@ -145,6 +145,13 @@ fn handle_connection(mut stream: TcpStream, app: &ApplicationDefinition, handler
             }
         },
     };
+    let response = match response.validate() {
+        Ok(()) => response,
+        Err(error) => {
+            eprintln!("Qorvexa rejected an invalid response from a route handler: {error}");
+            plain(500, "Internal Server Error")
+        }
+    };
     write_response(&mut stream, response)
 }
 
