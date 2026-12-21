@@ -537,3 +537,7 @@ This is a model/validation layer, not yet a database engine or migration system.
 
 The sync and async hosts share one HTTP reason-phrase table, map synchronous read timeouts to 408, validate handler headers before serialization (falling back to a generic 500), and reject bodies for 204, 205, and 304 responses. UTF-8 response lengths are measured in bytes.
 \n\nThe HTTP parser also rejects ambiguous request-line whitespace, URI fragments, invalid method tokens, and whitespace before header colons to reduce request-smuggling and parser-differential risks. It rejects control characters other than horizontal tab, DEL, and non-ASCII bytes in request header values; horizontal tab remains permitted.\n
+
+### CPU renderer image assets
+
+The CPU renderer can now decode bounded Netpbm P3 (ASCII) and P6 (binary) RGB images without a third-party image crate. Hosts register an image under the exact source string referenced by an Image widget using `QxRasterRenderer::register_image_ppm` or `register_image`; the renderer scales the decoded RGBA pixels into the widget bounds. PPM dimensions are limited to 4096 by 4096, sample values are validated, and malformed/truncated buffers are rejected. Unknown image sources still render the accessible labelled placeholder. PNG, JPEG, animated formats, filesystem/network asset loading, color profiles, and GPU/native presentation are not implemented by this decoder.
