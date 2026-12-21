@@ -166,6 +166,13 @@ pub fn build_browser_application(
     write_atomic(&netlify_path, netlify)?;
     report.files.push(netlify_path);
 
+    let vercel = serde_json::json!({
+        "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+    });
+    let vercel_path = output_dir.join("vercel.json");
+    write_atomic(&vercel_path, &serde_json::to_string_pretty(&vercel).map_err(|error| error.to_string())?)?;
+    report.files.push(vercel_path);
+
     let browser_manifest = serde_json::json!({
         "schemaVersion": 1,
         "target": "browser",
@@ -174,7 +181,7 @@ pub fn build_browser_application(
         "routeManifest": "routes.json",
         "pageDirectory": "pages/",
         "runtimeDirectory": "runtime/",
-        "historyFallback": "netlify.toml",
+        "historyFallback": ["netlify.toml", "vercel.json"],
     });
     let target_path = output_dir.join("browser.json");
     write_atomic(&target_path, &serde_json::to_string_pretty(&browser_manifest).map_err(|error| error.to_string())?)?;
@@ -223,6 +230,7 @@ mod tests {
         assert!(output.join("runtime/qorvexa-pages.js").is_file());
         assert!(output.join("runtime/qorvexa-web.css").is_file());
         assert!(fs::read_to_string(output.join("netlify.toml")).unwrap().contains("status = 200"));
+        assert!(fs::read_to_string(output.join("vercel.json")).unwrap().contains("/index.html"));
         let target: serde_json::Value = serde_json::from_str(&fs::read_to_string(output.join("browser.json")).unwrap()).unwrap();
         assert_eq!(target["target"], "browser");
         let _ = fs::remove_dir_all(output);
