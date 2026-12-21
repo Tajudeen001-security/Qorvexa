@@ -622,6 +622,7 @@ impl QxUiSession {
 
     /// Move the focused text cursor by one Unicode scalar value.
     pub fn move_cursor_left(&mut self, extend_selection: bool) {
+        let previous_cursor = self.cursor_byte;
         if let Some(path) = self.focused_path.as_ref() {
             if let Some(widget) = widget_at_path(&self.runtime.document.root, path) {
                 if let Some(QxValue::Binding(name)) = widget.value.as_ref() {
@@ -631,10 +632,11 @@ impl QxUiSession {
                 }
             }
         }
-        self.update_selection_anchor(extend_selection);
+        self.update_selection_anchor(extend_selection, previous_cursor);
     }
 
     pub fn move_cursor_right(&mut self, extend_selection: bool) {
+        let previous_cursor = self.cursor_byte;
         if let Some(path) = self.focused_path.as_ref() {
             if let Some(widget) = widget_at_path(&self.runtime.document.root, path) {
                 if let Some(QxValue::Binding(name)) = widget.value.as_ref() {
@@ -644,7 +646,7 @@ impl QxUiSession {
                 }
             }
         }
-        self.update_selection_anchor(extend_selection);
+        self.update_selection_anchor(extend_selection, previous_cursor);
     }
 
     pub fn select_all_focused_text(&mut self) {
@@ -660,10 +662,10 @@ impl QxUiSession {
         }
     }
 
-    fn update_selection_anchor(&mut self, extend_selection: bool) {
+    fn update_selection_anchor(&mut self, extend_selection: bool, previous_cursor: usize) {
         if extend_selection {
             if self.selection_anchor.is_none() {
-                self.selection_anchor = Some(self.cursor_byte);
+                self.selection_anchor = Some(previous_cursor);
             }
         } else {
             self.selection_anchor = None;
