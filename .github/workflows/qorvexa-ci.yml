@@ -89,6 +89,7 @@ jobs:
           for asset in ("qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"):
               assert (root / "runtime" / asset).is_file(), asset
           assert "status = 200" in (root / "netlify.toml").read_text()
+          assert "/index.html" in (root / "vercel.json").read_text()
           print("Qorvexa browser target package smoke test passed")
           PY
           cargo run -- app-check website/qorvexa/academy_app.qvx
