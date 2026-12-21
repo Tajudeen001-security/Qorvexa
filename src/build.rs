@@ -207,6 +207,28 @@ mod tests {
     }
 
     #[test]
+    fn browser_target_contains_entry_runtime_page_map_and_host_fallback() {
+        let app_path = Path::new("website/qorvexa/academy_app.qvx");
+        let source = fs::read_to_string(app_path).unwrap();
+        let app = framework::parse_application_source(&source).unwrap();
+        let output = std::env::temp_dir().join(format!("qorvexa-browser-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&output);
+        let report = build_browser_application(&app, app_path, &output, Path::new("website/runtime")).unwrap();
+        assert_eq!(report.page_count, 3);
+        let index = fs::read_to_string(output.join("index.html")).unwrap();
+        assert!(index.contains("data-qvx-routes=\"/routes.json\""));
+        assert!(index.contains("\"academy_home\":\"/pages/academy_home.manifest.json\""));
+        assert!(output.join("runtime/qorvexa-web.js").is_file());
+        assert!(output.join("runtime/qorvexa-navigation.js").is_file());
+        assert!(output.join("runtime/qorvexa-pages.js").is_file());
+        assert!(output.join("runtime/qorvexa-web.css").is_file());
+        assert!(fs::read_to_string(output.join("netlify.toml")).unwrap().contains("status = 200"));
+        let target: serde_json::Value = serde_json::from_str(&fs::read_to_string(output.join("browser.json")).unwrap()).unwrap();
+        assert_eq!(target["target"], "browser");
+        let _ = fs::remove_dir_all(output);
+    }
+
+    #[test]
     fn builder_rejects_missing_route_component_without_reporting_success() {
         let app = framework::parse_application_source(r#"application Missing {
  route GET "/" => missing_page
