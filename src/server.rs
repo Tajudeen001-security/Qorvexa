@@ -259,8 +259,23 @@ pub fn serve_with_shutdown<A: ToSocketAddrs>(
 /// Tokio HTTP host. Socket reads/writes are asynchronous; interpreter execution is
 /// isolated on Tokio's blocking pool because the current interpreter is synchronous.
 pub async fn serve_async(address: &str, app: &ApplicationDefinition, handlers: &str) -> Result<(), String> {
+    serve_async_with_shutdown(address, app, handlers, std::future::pending()).await
+}
+
+/// Runs the async HTTP host until the supplied shutdown future completes. New
+/// connections stop immediately; already accepted requests are allowed to finish.
+pub async fn serve_async_with_shutdown<F>(
+    address: &str,
+    app: &ApplicationDefinition,
+    handlers: &str,
+    shutdown: F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = ()>,
+{
     use tokio::net::TcpListener as TokioTcpListener;
     use tokio::sync::Semaphore;
+    use tokio::task::JoinSet;
 
     framework::validate_application_handlers(app, handlers)
         .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
@@ -274,13 +289,33 @@ pub async fn serve_async(address: &str, app: &ApplicationDefinition, handlers: &
     let permits = Arc::new(Semaphore::new(limit));
     let app = Arc::new(app.clone());
     let handlers: Arc<str> = Arc::from(handlers);
+    let mut shutdown = Box::pin(shutdown);
+    let mut tasks = JoinSet::new();
     println!("Qorvexa async server for {} listening on http://{}", app.name, bound);
     println!("Async connection limit: {limit}; interpreter tasks use Tokio blocking pool");
 
     loop {
-        let permit = permits.clone().acquire_owned().await
-            .map_err(|_| "Qorvexa async connection limiter closed".to_string())?;
-        let (stream, _) = match listener.accept().await {
+        // Reap completed tasks so the JoinSet does not retain finished task records.
+        while let Some(result) = tasks.try_join_next() {
+            if let Err(error) = result {
+                eprintln!("Qorvexa async request task failed: {error}");
+            }
+        }
+
+        let permit = tokio::select! {
+            _ = &mut shutdown => break,
+            result = permits.clone().acquire_owned() => {
+                result.map_err(|_| "Qorvexa async connection limiter closed".to_string())?
+            }
+        };
+        let accepted = tokio::select! {
+            _ = &mut shutdown => {
+                drop(permit);
+                break;
+            }
+            result = listener.accept() => result,
+        };
+        let (stream, _) = match accepted {
             Ok(connection) => connection,
             Err(error) => {
                 drop(permit);
@@ -290,13 +325,22 @@ pub async fn serve_async(address: &str, app: &ApplicationDefinition, handlers: &
         };
         let app = Arc::clone(&app);
         let handlers = Arc::clone(&handlers);
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let _permit = permit;
             if let Err(error) = handle_async_connection(stream, app, handlers).await {
                 eprintln!("Qorvexa async connection error: {error}");
             }
         });
     }
+
+    drop(listener);
+    while let Some(result) = tasks.join_next().await {
+        if let Err(error) = result {
+            eprintln!("Qorvexa async request task failed during shutdown: {error}");
+        }
+    }
+    println!("Qorvexa async HTTP server stopped gracefully");
+    Ok(())
 }
 
 async fn handle_async_connection(
@@ -426,6 +470,16 @@ async fn write_async_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn async_server_shutdown_future_stops_listener_cleanly() {
+        let app = framework::parse_application_source(
+            "application TestApp {\\n route GET \\"/\\" => hello\\n}"
+        ).unwrap();
+        let handlers = "fn hello(request) { return \\"Hello from Qorvexa\\"; }";
+        let result = serve_async_with_shutdown("127.0.0.1:0", &app, handlers, async {}).await;
+        assert!(result.is_ok());
+    }
 
     #[test]
     fn shutdown_flag_stops_server_and_joins_workers() {
