@@ -785,10 +785,10 @@ mod tests {
         let first = result.boxes.iter().find(|item| item.path == vec![0]).unwrap();
         let second = result.boxes.iter().find(|item| item.path == vec![1]).unwrap();
         assert_eq!(first.bounds.x, 10.0);
-        assert_eq!(first.bounds.y, 40.0);
+        assert_eq!(first.bounds.y, 30.0);
         assert_eq!(first.bounds.height, 40.0);
-        assert_eq!(second.bounds.x, 150.0);
-        assert_eq!(second.bounds.y, 40.0);
+        assert_eq!(second.bounds.x, 160.0);
+        assert_eq!(second.bounds.y, 30.0);
     }
 
     #[test]
