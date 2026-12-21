@@ -65,6 +65,8 @@ pub struct QxLayoutConfig {
     pub cross_size: Option<f32>,
     /// Optional fixed size along the row/column direction.
     pub main_size: Option<f32>,
+    /// Per-container flex weights, keyed by the container's child-index path.
+    pub flex_weights: BTreeMap<Vec<usize>, Vec<f32>>,
 }
 
 impl Default for QxLayoutConfig {
@@ -76,6 +78,7 @@ impl Default for QxLayoutConfig {
             cross_alignment: QxCrossAlignment::Stretch,
             cross_size: None,
             main_size: None,
+            flex_weights: BTreeMap::new(),
         }
     }
 }
@@ -141,8 +144,21 @@ fn layout_widget(
     let cross_extent = if horizontal { inner.height } else { inner.width };
     let gaps = config.gap * count.saturating_sub(1) as f32;
     let available = (extent - gaps).max(0.0);
-    let slot = config.main_size.unwrap_or(available / count as f32).min(extent);
-    let used = slot * count as f32 + gaps;
+    let weights = config.flex_weights.get(path);
+    if let Some(weights) = weights {
+        if weights.len() != count || weights.iter().any(|weight| !weight.is_finite() || *weight <= 0.0) {
+            return Err(QxUiError(format!("invalid flex weights for layout path {:?}", path)));
+        }
+    }
+    let weight_total = weights.map(|items| items.iter().sum::<f32>()).unwrap_or(0.0);
+    if !weight_total.is_finite() {
+        return Err(QxUiError("flex weight total must be finite".into()));
+    }
+    let default_slot = config.main_size.unwrap_or(available / count as f32).min(extent);
+    let sizes: Vec<f32> = (0..count).map(|index| {
+        weights.map(|items| available * items[index] / weight_total).unwrap_or(default_slot)
+    }).collect();
+    let used = sizes.iter().sum::<f32>() + gaps;
     let leading = match config.main_alignment {
         QxMainAlignment::Start | QxMainAlignment::SpaceBetween => 0.0,
         QxMainAlignment::Center => (extent - used).max(0.0) / 2.0,
@@ -153,7 +169,8 @@ fn layout_widget(
     } else { config.gap };
 
     for (index, child) in widget.children.iter().enumerate() {
-        let main_offset = leading + (slot + effective_gap) * index as f32;
+        let main_offset = leading + sizes.iter().take(index).sum::<f32>() + effective_gap * index as f32;
+        let child_main = sizes[index];
         let child_cross = if config.cross_alignment == QxCrossAlignment::Stretch {
             cross_extent
         } else {
@@ -165,9 +182,9 @@ fn layout_widget(
             QxCrossAlignment::End => cross_extent - child_cross,
         };
         let child_bounds = if horizontal {
-            QxRect { x: inner.x + main_offset, y: inner.y + cross_offset, width: slot, height: child_cross }
+            QxRect { x: inner.x + main_offset, y: inner.y + cross_offset, width: child_main, height: child_cross }
         } else {
-            QxRect { x: inner.x + cross_offset, y: inner.y + main_offset, width: child_cross, height: slot }
+            QxRect { x: inner.x + cross_offset, y: inner.y + main_offset, width: child_cross, height: child_main }
         };
         path.push(index);
         layout_widget(child, child_bounds, config, path, output)?;
@@ -796,6 +813,41 @@ mod tests {
         assert_eq!(second.bounds.x, 230.0);
         assert_eq!(second.bounds.width, 60.0);
         assert_eq!(second.bounds.y, 30.0);
+    }
+
+    #[test]
+    fn flex_weights_distribute_main_axis_space_proportionally() {
+        let source = r#"
+            component Pair {
+                row { text("A") text("B") }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut config = QxLayoutConfig { gap: 10.0, ..QxLayoutConfig::default() };
+        config.flex_weights.insert(vec![], vec![1.0, 2.0]);
+        let result = layout_document_with_config(&document, QxRect {
+            x: 0.0, y: 0.0, width: 310.0, height: 80.0,
+        }, config).unwrap();
+        let first = result.boxes.iter().find(|item| item.path == vec![0]).unwrap();
+        let second = result.boxes.iter().find(|item| item.path == vec![1]).unwrap();
+        assert_eq!(first.bounds.width, 100.0);
+        assert_eq!(second.bounds.width, 200.0);
+        assert_eq!(second.bounds.x, 110.0);
+    }
+
+    #[test]
+    fn invalid_flex_weights_are_rejected() {
+        let source = r#"
+            component Pair {
+                row { text("A") text("B") }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut config = QxLayoutConfig::default();
+        config.flex_weights.insert(vec![], vec![1.0, f32::NAN]);
+        assert!(layout_document_with_config(&document, QxRect {
+            x: 0.0, y: 0.0, width: 200.0, height: 80.0,
+        }, config).is_err());
     }
 
     #[test]
