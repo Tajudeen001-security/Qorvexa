@@ -98,7 +98,15 @@ impl QxRasterRenderer {
         let mut image = QxRasterImage { width, height, pixels: vec![0; byte_len] };
         fill_rect(&mut image, frame.viewport, self.theme.background);
         for command in &frame.commands {
-            self.draw_command(&mut image, command);
+            let is_embedded_placeholder = command.primitive_is_text()
+                && !command.path.is_empty()
+                && frame.commands.iter().any(|parent| {
+                    parent.path.as_slice() == &command.path[..command.path.len() - 1]
+                        && matches!(parent.primitive, QxRenderPrimitive::TextInput { .. })
+                });
+            if !is_embedded_placeholder {
+                self.draw_command(&mut image, command);
+            }
         }
         Ok(image)
     }
@@ -149,6 +157,12 @@ impl QxRenderBackend for QxRasterRenderer {
     fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String> {
         self.image = Some(self.render(frame)?);
         Ok(())
+    }
+}
+
+impl QxRenderCommand {
+    fn primitive_is_text(&self) -> bool {
+        matches!(self.primitive, QxRenderPrimitive::Text { .. })
     }
 }
 
