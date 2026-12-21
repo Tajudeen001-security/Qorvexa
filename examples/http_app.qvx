@@ -1,0 +1,7 @@
+application QorvexaHttpExample {
+    use qx.server
+    use qx.api
+
+    route GET "/" => home
+    route GET "/health" => health
+}
