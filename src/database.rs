@@ -1241,3 +1241,33 @@ mod async_postgres_contract_tests {
             .unwrap_err().to_string().contains("invalid JSON"));
     }
 }
+
+
+#[cfg(test)]
+mod async_postgres_pool_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn async_pool_rejects_invalid_capacity() {
+        let runtime = tokio::runtime::Handle::current();
+        assert!(QxAsyncPostgresPool::new("host=localhost", runtime.clone(), 0).is_err());
+        assert!(QxAsyncPostgresPool::new("host=localhost", runtime, 129).is_err());
+    }
+
+    #[tokio::test]
+    async fn async_pool_rejects_empty_connection_string() {
+        let runtime = tokio::runtime::Handle::current();
+        assert!(QxAsyncPostgresPool::new("   ", runtime, 2).is_err());
+    }
+
+    #[tokio::test]
+    async fn closed_async_pool_rejects_acquisition_without_network_access() {
+        let runtime = tokio::runtime::Handle::current();
+        let pool = QxAsyncPostgresPool::new("host=localhost", runtime, 2).unwrap();
+        assert_eq!(pool.max_size(), 2);
+        assert_eq!(pool.idle_count().unwrap(), 0);
+        pool.close();
+        assert!(pool.is_closed());
+        assert!(pool.acquire().await.unwrap_err().to_string().contains("pool is closed"));
+    }
+}
