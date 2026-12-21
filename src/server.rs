@@ -403,13 +403,22 @@ async fn drain_async_tasks(
 }
 
 async fn handle_async_connection(
-    mut stream: tokio::net::TcpStream,
+    stream: tokio::net::TcpStream,
     app: Arc<ApplicationDefinition>,
     handlers: Arc<str>,
 ) -> std::io::Result<()> {
+    handle_async_connection_with_timeout(stream, app, handlers, READ_TIMEOUT).await
+}
+
+async fn handle_async_connection_with_timeout(
+    mut stream: tokio::net::TcpStream,
+    app: Arc<ApplicationDefinition>,
+    handlers: Arc<str>,
+    request_timeout: Duration,
+) -> std::io::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let request_result = tokio::time::timeout(READ_TIMEOUT, async {
+    let request_result = tokio::time::timeout(request_timeout, async {
         let mut header = Vec::with_capacity(1024);
         let mut byte = [0u8; 1];
         while header.len() < MAX_HEADER_BYTES {
@@ -529,6 +538,84 @@ async fn write_async_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn run_async_connection_case(
+        request: &'static [u8],
+        timeout: Duration,
+    ) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let app = framework::parse_application_source(
+            "application RequestCaseApp {\n route GET \"/\" => hello\n}"
+        ).unwrap();
+        let handlers: Arc<str> = Arc::from("fn hello(request) { return \"ok\"; }");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Arc::new(app);
+        let server_app = Arc::clone(&app);
+        let server_handlers = Arc::clone(&handlers);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle_async_connection_with_timeout(
+                stream, server_app, server_handlers, timeout
+            ).await.unwrap();
+        });
+
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        client.write_all(request).await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut response))
+            .await.unwrap().unwrap();
+        server.await.unwrap();
+        String::from_utf8(response).unwrap()
+    }
+
+    #[tokio::test]
+    async fn async_host_times_out_slow_request_headers_with_408() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+
+        let app = framework::parse_application_source(
+            "application SlowClientApp {\n route GET \"/\" => hello\n}"
+        ).unwrap();
+        let handlers: Arc<str> = Arc::from("fn hello(request) { return \"ok\"; }");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle_async_connection_with_timeout(
+                stream, Arc::new(app), handlers, Duration::from_millis(40)
+            ).await.unwrap();
+        });
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\nHost:").await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut response))
+            .await.unwrap().unwrap();
+        server.await.unwrap();
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 408 Request Timeout"));
+    }
+
+    #[tokio::test]
+    async fn async_host_rejects_incomplete_request_body_with_400() {
+        let response = run_async_connection_case(
+            b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nxy",
+            Duration::from_secs(1),
+        ).await;
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+        assert!(response.contains("Incomplete request body"));
+    }
+
+    #[tokio::test]
+    async fn async_host_rejects_oversized_request_body_with_413() {
+        let response = run_async_connection_case(
+            b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n",
+            Duration::from_secs(1),
+        ).await;
+        assert!(response.starts_with("HTTP/1.1 413 Payload Too Large"));
+    }
 
     #[tokio::test]
     async fn async_server_rejects_connections_when_capacity_is_full() {
