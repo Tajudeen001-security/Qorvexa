@@ -294,15 +294,9 @@ async fn serve_async_listener<F>(
 where
     F: std::future::Future<Output = ()>,
 {
-    use tokio::net::TcpListener as TokioTcpListener;
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
 
-    framework::validate_application_handlers(app, handlers)
-        .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
-    if !app.services.is_empty() {
-        return Err("the async HTTP host does not yet construct declared external services".into());
-    }
     let bound = listener.local_addr().map_err(|error| error.to_string())?;
     let limit = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
     let permits = Arc::new(Semaphore::new(limit));
@@ -360,8 +354,6 @@ where
     }
     println!("Qorvexa async HTTP server stopped gracefully");
     Ok(())
-}
-
 }
 
 async fn handle_async_connection(
