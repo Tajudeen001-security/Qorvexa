@@ -1,0 +1,241 @@
+package dev.qorvexa.accessibility
+
+import android.content.Context
+import android.graphics.Rect
+import android.os.Bundle
+import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
+
+/** Immutable semantic node snapshot. Bounds are relative to the host view. */
+data class QorvexaAccessibilityNode(
+    val virtualId: Int,
+    val path: LongArray,
+    val parentVirtualId: Int?,
+    val childVirtualIds: List<Int> = emptyList(),
+    val role: Role,
+    val label: String? = null,
+    val value: String? = null,
+    val description: String? = null,
+    val hint: String? = null,
+    val bounds: Rect,
+    val focusable: Boolean = false,
+    val focused: Boolean = false,
+    val enabled: Boolean = true,
+    val clickable: Boolean = false,
+    val checkable: Boolean = false,
+    val checked: Boolean = false,
+    val editable: Boolean = false,
+    val password: Boolean = false,
+    val selected: Boolean = false,
+    val required: Boolean = false,
+    val invalid: Boolean = false
+) {
+    enum class Role { APPLICATION, GROUP, BUTTON, TEXT, TEXT_INPUT, CHECKBOX, IMAGE }
+}
+
+/** Dispatches native assistive-technology actions into the Qorvexa host runtime. */
+interface QorvexaAccessibilityActionSink {
+    fun focus(path: LongArray): Boolean
+    fun clearFocus(path: LongArray): Boolean
+    fun activate(path: LongArray): Boolean
+    fun setText(path: LongArray, text: String): Boolean
+    fun setChecked(path: LongArray, checked: Boolean): Boolean
+}
+
+/**
+ * Android virtual-node provider for Qorvexa's semantic UI tree.
+ * The host must marshal action-sink calls onto the runtime's owning thread.
+ */
+class QorvexaAccessibilityProvider(
+    private val host: View,
+    private val actionSink: QorvexaAccessibilityActionSink
+) : AccessibilityNodeProvider() {
+    private val nodes = LinkedHashMap<Int, QorvexaAccessibilityNode>()
+    private var accessibilityFocusedId: Int? = null
+
+    @Synchronized
+    fun submitSnapshot(snapshot: List<QorvexaAccessibilityNode>) {
+        require(snapshot.all { it.virtualId > 0 }) { "virtual IDs must be positive" }
+        require(snapshot.map { it.virtualId }.toSet().size == snapshot.size) {
+            "virtual IDs must be unique"
+        }
+        val ids = snapshot.map { it.virtualId }.toSet()
+        require(snapshot.all { node ->
+            (node.parentVirtualId == null || node.parentVirtualId in ids) &&
+                node.childVirtualIds.all { it in ids } &&
+                node.bounds.width() >= 0 && node.bounds.height() >= 0 &&
+                node.path.all { it >= 0 }
+        }) { "snapshot contains invalid relationships, path, or bounds" }
+
+        nodes.clear()
+        snapshot.forEach { node ->
+            nodes[node.virtualId] = node.copy(path = node.path.copyOf(), bounds = Rect(node.bounds))
+        }
+        if (accessibilityFocusedId !in nodes.keys) accessibilityFocusedId = null
+        host.invalidate()
+        host.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+    }
+
+    @Synchronized
+    fun rootVirtualIds(): List<Int> =
+        nodes.values.filter { it.parentVirtualId == null }.map { it.virtualId }
+
+    @Synchronized
+    override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+        val node = nodes[virtualViewId] ?: return null
+        val info = AccessibilityNodeInfo.obtain(host, virtualViewId)
+        info.packageName = host.context.packageName
+        info.className = className(node.role)
+        info.setSource(host, virtualViewId)
+        if (node.parentVirtualId == null) info.setParent(host)
+        else info.setParent(host, node.parentVirtualId)
+        node.childVirtualIds.forEach { childId -> info.addChild(host, childId) }
+
+        info.text = node.value ?: node.label
+        info.contentDescription = node.description ?: node.label
+        info.hintText = node.hint
+        info.isEnabled = node.enabled
+        info.isFocusable = node.focusable
+        info.isFocused = node.focused
+        info.isSelected = node.selected
+        info.isClickable = node.clickable
+        info.isCheckable = node.checkable
+        info.isChecked = node.checked
+        info.isPassword = node.password
+        info.isEditable = node.editable
+        info.setBoundsInParent(Rect(node.bounds))
+        info.isVisibleToUser = host.visibility == View.VISIBLE &&
+            host.windowVisibility == View.VISIBLE
+
+        if (node.focusable) info.addAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        if (node.clickable || node.role == QorvexaAccessibilityNode.Role.BUTTON ||
+            node.checkable) info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (node.editable) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)
+        }
+        if (accessibilityFocusedId == virtualViewId) {
+            info.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
+        } else {
+            info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        }
+        return info
+    }
+
+    @Synchronized
+    override fun findAccessibilityNodeInfosByText(
+        text: String,
+        virtualViewId: Int
+    ): List<AccessibilityNodeInfo> {
+        if (text.isBlank()) return emptyList()
+        return nodes.values.asSequence()
+            .filter { node ->
+                (virtualViewId == View.NO_ID ||
+                    node.virtualId == virtualViewId ||
+                    isDescendantOf(node, virtualViewId)) &&
+                    listOfNotNull(node.label, node.value, node.description)
+                        .any { it.contains(text, ignoreCase = true) }
+            }
+            .mapNotNull { createAccessibilityNodeInfo(it.virtualId) }
+            .toList()
+    }
+
+    @Synchronized
+    override fun performAction(
+        virtualViewId: Int,
+        action: Int,
+        arguments: Bundle?
+    ): Boolean {
+        val node = nodes[virtualViewId] ?: return false
+        val path = node.path.copyOf()
+        return when (action) {
+            AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
+                if (accessibilityFocusedId == virtualViewId) return true
+                val previous = accessibilityFocusedId
+                accessibilityFocusedId = virtualViewId
+                if (!actionSink.focus(path)) {
+                    accessibilityFocusedId = previous
+                    false
+                } else {
+                    sendVirtualEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+                    true
+                }
+            }
+            AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> {
+                if (accessibilityFocusedId != virtualViewId) return false
+                if (!actionSink.clearFocus(path)) return false
+                accessibilityFocusedId = null
+                sendVirtualEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+                true
+            }
+            AccessibilityNodeInfo.ACTION_FOCUS -> actionSink.focus(path)
+            AccessibilityNodeInfo.ACTION_CLEAR_FOCUS -> actionSink.clearFocus(path)
+            AccessibilityNodeInfo.ACTION_CLICK -> {
+                val handled = if (node.checkable) actionSink.setChecked(path, !node.checked)
+                    else actionSink.activate(path)
+                if (handled) sendVirtualEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED)
+                handled
+            }
+            AccessibilityNodeInfo.ACTION_SET_TEXT -> {
+                val text = arguments?.getCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
+                )?.toString() ?: return false
+                val handled = actionSink.setText(path, text)
+                if (handled) sendVirtualEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
+                handled
+            }
+            else -> false
+        }
+    }
+
+    private fun isDescendantOf(node: QorvexaAccessibilityNode, ancestorId: Int): Boolean {
+        var parent = node.parentVirtualId
+        while (parent != null) {
+            if (parent == ancestorId) return true
+            parent = nodes[parent]?.parentVirtualId
+        }
+        return false
+    }
+
+    private fun sendVirtualEvent(virtualId: Int, eventType: Int) {
+        val node = nodes[virtualId] ?: return
+        val event = AccessibilityEvent.obtain(eventType)
+        event.packageName = host.context.packageName
+        event.className = className(node.role)
+        event.isEnabled = node.enabled
+        event.setSource(host, virtualId)
+        host.parent?.requestSendAccessibilityEvent(host, event)
+    }
+
+    private fun className(role: QorvexaAccessibilityNode.Role): String = when (role) {
+        QorvexaAccessibilityNode.Role.APPLICATION,
+        QorvexaAccessibilityNode.Role.GROUP -> "android.view.View"
+        QorvexaAccessibilityNode.Role.BUTTON -> "android.widget.Button"
+        QorvexaAccessibilityNode.Role.TEXT -> "android.widget.TextView"
+        QorvexaAccessibilityNode.Role.TEXT_INPUT -> "android.widget.EditText"
+        QorvexaAccessibilityNode.Role.CHECKBOX -> "android.widget.CheckBox"
+        QorvexaAccessibilityNode.Role.IMAGE -> "android.widget.ImageView"
+    }
+}
+
+/** View that exposes the Qorvexa virtual semantic tree to Android accessibility. */
+class QorvexaAccessibilityHostView(
+    context: Context,
+    actionSink: QorvexaAccessibilityActionSink
+) : View(context) {
+    val qorvexaProvider = QorvexaAccessibilityProvider(this, actionSink)
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        isFocusable = true
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = qorvexaProvider
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.view.ViewGroup"
+        qorvexaProvider.rootVirtualIds().forEach { info.addChild(this, it) }
+    }
+}
