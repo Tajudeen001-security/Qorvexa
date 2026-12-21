@@ -892,6 +892,7 @@ mod tests {
             cross_size: Some(40.0),
             main_size: Some(60.0),
             flex_weights: BTreeMap::new(),
+            intrinsic_sizes: BTreeMap::new(),
         };
         let result = layout_document_with_config(&document, QxRect {
             x: 0.0, y: 0.0, width: 300.0, height: 100.0,
@@ -963,6 +964,58 @@ mod tests {
         let first = result.boxes.iter().find(|item| item.path == vec![0]).unwrap();
         let second = result.boxes.iter().find(|item| item.path == vec![1]).unwrap();
         assert_eq!(second.bounds.x - (first.bounds.x + first.bounds.width), 30.0);
+    }
+
+    #[test]
+    fn intrinsic_sizes_drive_child_geometry_and_cross_alignment() {
+        let source = r#"
+            component Pair {
+                row { text("Short") text("Longer") }
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut config = QxLayoutConfig {
+            cross_alignment: QxCrossAlignment::Center,
+            ..QxLayoutConfig::default()
+        };
+        config.intrinsic_sizes.insert(vec![0], QxSize { width: 70.0, height: 20.0 });
+        config.intrinsic_sizes.insert(vec![1], QxSize { width: 100.0, height: 30.0 });
+        let result = layout_document_with_config(&document, QxRect {
+            x: 0.0, y: 0.0, width: 300.0, height: 100.0,
+        }, config).unwrap();
+        let first = result.boxes.iter().find(|item| item.path == vec![0]).unwrap();
+        let second = result.boxes.iter().find(|item| item.path == vec![1]).unwrap();
+        assert_eq!(first.bounds.width, 70.0);
+        assert_eq!(first.bounds.height, 20.0);
+        assert_eq!(first.bounds.y, 40.0);
+        assert_eq!(second.bounds.width, 100.0);
+        assert_eq!(second.bounds.height, 30.0);
+        assert_eq!(second.bounds.x, 78.0);
+        assert_eq!(second.bounds.y, 35.0);
+    }
+
+    #[test]
+    fn text_measurement_supports_newlines_and_wrapping() {
+        let measured = measure_text("Qorvexa UI", QxTextMetrics {
+            glyph_advance: 8.0,
+            line_height: 18.0,
+            max_width: Some(40.0),
+        }).unwrap();
+        assert_eq!(measured.width, 40.0);
+        assert_eq!(measured.height, 36.0);
+        let multiline = measure_text("Qorvexa\nUI", QxTextMetrics {
+            glyph_advance: 8.0,
+            line_height: 18.0,
+            max_width: None,
+        }).unwrap();
+        assert_eq!(multiline.height, 36.0);
+    }
+
+    #[test]
+    fn invalid_text_metrics_are_rejected() {
+        assert!(measure_text("text", QxTextMetrics {
+            glyph_advance: 0.0, line_height: 18.0, max_width: None,
+        }).is_err());
     }
 
     #[test]
