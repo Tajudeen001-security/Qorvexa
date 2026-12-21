@@ -67,6 +67,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-library          List Qorvexa standard UI components");
     eprintln!("  {program} ui-check <source.qvx> Parse and validate a component source file");
     eprintln!("  {program} ui-tree <source.qvx>  Lower a component into native Qorvexa UI IR");
+    eprintln!("  {program} ui-render-ppm <source.qvx> <output.ppm> <width> <height> Render a component to a binary PPM image");
     eprintln!("  {program} ui-manifest <source.qvx> Export a typed JSON manifest for the Qorvexa Web Runtime");
     eprintln!("  {program} page-manifest <page.qvx> Compile a Qorvexa page component into a browser manifest");
     eprintln!("  {program} ui-event <source.qvx> <element-index> <click|input|change|submit> Dispatch an event through the Qorvexa UI runtime");
@@ -252,6 +253,44 @@ fn run() -> Result<(), String> {
         println!("Event operations applied: {applied}");
         println!("Resolved Qorvexa UI tree:");
         println!("{resolved:#?}");
+        return Ok(());
+    }
+
+
+    if args.len() == 6 && args[1] == "ui-render-ppm" {
+        let source_path = args[2].as_str();
+        let output_path = args[3].as_str();
+        let width = args[4].parse::<u32>()
+            .map_err(|_| "UI render width must be an integer from 1 to 4096".to_string())?;
+        let height = args[5].parse::<u32>()
+            .map_err(|_| "UI render height must be an integer from 1 to 4096".to_string())?;
+        if width == 0 || height == 0 || width > 4096 || height > 4096 {
+            return Err("UI render dimensions must be between 1 and 4096 pixels".into());
+        }
+        let source = read_source(source_path)?;
+        let component = ui_dsl::parse_component_source(&source)
+            .map_err(|error| format!("{source_path}:{}:{}: {}", error.line, error.column, error.message))?;
+        let document = qx_ui::lower_component(&component);
+        let runtime = qx_ui::QxUiRuntime::new(document)
+            .map_err(|error| format!("{source_path}: UI runtime error: {error}"))?;
+        let resolved = runtime.resolved_document()
+            .map_err(|error| format!("{source_path}: UI binding error: {error}"))?;
+        let viewport = qx_ui::QxRect {
+            x: 0.0, y: 0.0, width: width as f32, height: height as f32,
+        };
+        let layout = qx_ui::layout_document(&resolved, viewport)
+            .map_err(|error| format!("{source_path}: layout error: {error}"))?;
+        let frame = qx_ui::build_render_frame(&resolved, &layout)
+            .map_err(|error| format!("{source_path}: render frame error: {error}"))?;
+        let mut renderer = qx_raster::QxRasterRenderer::default();
+        qx_raster::QxRenderBackend::submit_frame(&mut renderer, &frame)
+            .map_err(|error| format!("{source_path}: raster render error: {error}"))?;
+        let image = renderer.image()
+            .ok_or_else(|| "Qorvexa renderer did not produce an image".to_string())?;
+        let ppm = image.to_ppm()?;
+        fs::write(output_path, ppm)
+            .map_err(|error| format!("cannot write rendered image {output_path}: {error}"))?;
+        println!("Rendered {} ({}x{}) to {output_path}", runtime.component_name(), width, height);
         return Ok(());
     }
 
