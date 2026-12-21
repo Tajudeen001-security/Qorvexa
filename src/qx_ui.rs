@@ -2228,6 +2228,44 @@ mod tests {
     }
 
     #[test]
+    fn visual_wrapping_drives_pointer_caret_vertical_navigation_and_scroll_metadata() {
+        struct CaptureBackend { frame: Option<QxRenderFrame> }
+        impl QxRenderBackend for CaptureBackend {
+            fn submit_frame(&mut self, frame: &QxRenderFrame) -> Result<(), String> {
+                self.frame = Some(frame.clone());
+                Ok(())
+            }
+        }
+        let source = r#"
+            component Form {
+                state value: string = "abcdefghijklmnopqrst"
+                text_input("Value", "Type", value)
+            }
+        "#;
+        let document = lower_component(&parse_component_source(source).unwrap());
+        let mut session = QxUiSession::new(
+            document, QxRect { x: 0.0, y: 0.0, width: 54.0, height: 27.0 },
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let layout = layout_document_with_config(
+            &session.runtime().resolved_document().unwrap(), session.viewport(),
+            QxLayoutConfig::default(),
+        ).unwrap();
+        let bounds = layout.boxes.iter().find(|item| item.path == vec![0]).unwrap().bounds;
+        let mut backend = CaptureBackend { frame: None };
+        session.dispatch_pointer_release(
+            bounds.x + 6.0 + 6.0, bounds.y + 4.0 + 9.0, &mut backend,
+        ).unwrap();
+        assert_eq!(session.cursor_byte, 8);
+        session.move_cursor_end(false);
+        let frame = session.present(&mut backend).unwrap();
+        assert!(frame.text_scroll_lines > 0);
+        assert_eq!(frame.cursor_byte, Some(20));
+        session.move_cursor_up(false);
+        assert_eq!(session.cursor_byte, 14);
+    }
+
+    #[test]
     fn pointer_drag_extends_text_selection_from_clicked_caret() {
         struct CaptureBackend;
         impl QxRenderBackend for CaptureBackend {
