@@ -14,4 +14,4 @@ The action sink must marshal calls onto the Qorvexa runtime's owning thread. Con
 
 ## Current limits
 
-This is now a standalone Android library module with Gradle settings, Android library configuration, and a manifest. JNI implementation, integration into a consuming app, emulator build, and device verification are still outstanding. Required/invalid state and live-region semantics still need explicit Android mapping. TalkBack behavior must be tested on an emulator or real device before claiming support.
+This is now a standalone Android library module with Gradle settings, Android library configuration, and a manifest. JNI implementation, integration into a consuming app, emulator build, and device verification are still outstanding. Invalid state maps to Android's content-invalid flag, live-region modes map to Android live-region constants, and required state is exposed as a namespaced node extra for host-specific tooling. TalkBack behavior must be tested on an emulator or real device before claiming support.
