@@ -120,7 +120,7 @@ impl QxRasterImage {
         let rgb_len = (self.width as usize).checked_mul(self.height as usize)
             .and_then(|count| count.checked_mul(3))
             .ok_or_else(|| "PPM output size overflow".to_string())?;
-        let mut output = format!("P6\\n{} {}\\n255\\n", self.width, self.height).into_bytes();
+        let mut output = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
         output.reserve(rgb_len);
         for rgba in self.pixels.chunks_exact(4) {
             output.extend_from_slice(&rgba[..3]);
@@ -464,7 +464,7 @@ mod tests {
             pixels: vec![255, 0, 0, 255, 0, 255, 0, 128],
         };
         let encoded = image.to_ppm().unwrap();
-        assert!(encoded.starts_with(b"P6\\n2 1\\n255\\n"));
+        assert!(encoded.starts_with(b"P6\n2 1\n255\n"));
         let decoded = QxRasterImage::from_ppm(&encoded).unwrap();
         assert_eq!(decoded.pixel(0, 0), Some(QxColor::rgb(255, 0, 0)));
         assert_eq!(decoded.pixel(1, 0), Some(QxColor::rgb(0, 255, 0)));
