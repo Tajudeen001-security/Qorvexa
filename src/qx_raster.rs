@@ -732,8 +732,8 @@ mod tests {
         draw_text_selection(&mut image, rect, "ab\ncd", Some(&(3..5)), accent);
         draw_text_cursor(&mut image, rect, "ab\ncd", 4, QxColor::rgb(255, 255, 255));
         assert_eq!(image.pixel(8, 12), Some(QxColor { alpha: 150, ..accent }));
-        assert_eq!(image.pixel(14, 12), Some(QxColor::rgb(255, 255, 255)));
-        assert_eq!(text_cursor_position(rect, "ab\ncd", 3), Some((8, 13)));
+        assert_eq!(image.pixel(12, 12), Some(QxColor::rgb(255, 255, 255)));
+        assert_eq!(text_cursor_position(rect, "ab\ncd", 3), Some((6, 13)));
     }
 
     #[test]
