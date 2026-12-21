@@ -114,6 +114,20 @@ impl QxRasterImage {
         Ok(Self { width, height, pixels })
     }
 
+    /// Encode the framebuffer as a binary PPM P6 image (alpha is discarded).
+    pub fn to_ppm(&self) -> Result<Vec<u8>, String> {
+        validate_raster_image(self)?;
+        let rgb_len = (self.width as usize).checked_mul(self.height as usize)
+            .and_then(|count| count.checked_mul(3))
+            .ok_or_else(|| "PPM output size overflow".to_string())?;
+        let mut output = format!("P6\\n{} {}\\n255\\n", self.width, self.height).into_bytes();
+        output.reserve(rgb_len);
+        for rgba in self.pixels.chunks_exact(4) {
+            output.extend_from_slice(&rgba[..3]);
+        }
+        Ok(output)
+    }
+
     pub fn pixel(&self, x: u32, y: u32) -> Option<QxColor> {
         if x >= self.width || y >= self.height { return None; }
         let offset = ((y as usize * self.width as usize) + x as usize) * 4;
@@ -440,6 +454,21 @@ mod tests {
     };
     use crate::ui_dsl::parse_component_source;
 
+
+
+    #[test]
+    fn ppm_export_round_trips_rendered_rgba_pixels() {
+        let image = QxRasterImage {
+            width: 2,
+            height: 1,
+            pixels: vec![255, 0, 0, 255, 0, 255, 0, 128],
+        };
+        let encoded = image.to_ppm().unwrap();
+        assert!(encoded.starts_with(b"P6\\n2 1\\n255\\n"));
+        let decoded = QxRasterImage::from_ppm(&encoded).unwrap();
+        assert_eq!(decoded.pixel(0, 0), Some(QxColor::rgb(255, 0, 0)));
+        assert_eq!(decoded.pixel(1, 0), Some(QxColor::rgb(0, 255, 0)));
+    }
 
     #[test]
     fn ppm_decoder_reads_ascii_and_binary_images() {
