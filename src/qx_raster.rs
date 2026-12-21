@@ -269,9 +269,9 @@ fn glyph(character: char) -> [u8; 7] {
 mod tests {
     use super::*;
     use crate::qx_ui::{
-        build_render_frame, layout_document, lower_component, parse_component_source,
-        QxRect, QxUiRuntime,
+        build_render_frame, layout_document, lower_component, QxRect, QxUiRuntime,
     };
+    use crate::ui_dsl::parse_component_source;
 
     #[test]
     fn raster_renderer_produces_rgba_framebuffer_for_ui() {
