@@ -1173,6 +1173,8 @@ mod tests {
     fn render_frame_lowers_widgets_to_semantic_primitives() {
         let source = r#"
             component RenderDemo {
+                state email: string = ""
+                state accepted: boolean = false
                 text("Hello Qorvexa")
                 button("Continue")
                 image("/assets/logo.png", "Qorvexa logo")
