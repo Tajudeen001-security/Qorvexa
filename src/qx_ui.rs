@@ -361,7 +361,7 @@ pub enum QxAccessibilityAction {
 
 /// Semantic notifications for host screen-reader/event bridges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QxAccessibilityEventKind { Focused, Activated, ValueChanged }
+pub enum QxAccessibilityEventKind { Focused, FocusCleared, Activated, ValueChanged }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxAccessibilityEvent {
@@ -793,7 +793,25 @@ impl QxUiSession {
             self.selection_anchor = None;
             self.preferred_column = None;
         }
-        self.focused_path = Some(next_path);
+        let changed = self.focused_path.as_ref() != Some(&next_path);
+        self.focused_path = Some(next_path.clone());
+        if changed {
+            let widget = widget_at_path(&self.runtime.document.root, &next_path);
+            self.accessibility_events.push(QxAccessibilityEvent {
+                kind: QxAccessibilityEventKind::Focused,
+                path: next_path.clone(),
+                label: widget.and_then(|item| item.accessibility.label.clone()),
+                value: widget.and_then(|item| match item.value.as_ref() {
+                    Some(QxValue::Binding(name)) => self.runtime.state(name).map(|value| match value {
+                        QxValue::String(text) => text.clone(),
+                        QxValue::Boolean(checked) => if *checked { "checked".into() } else { "not checked".into() },
+                        QxValue::Integer(number) => number.to_string(),
+                        QxValue::Binding(_) => String::new(),
+                    }),
+                    _ => None,
+                }),
+            });
+        }
         self.focused_path.clone()
     }
 
@@ -1244,7 +1262,16 @@ impl QxUiSession {
                 Ok(true)
             }
             Escape => {
-                self.focused_path = None;
+                if let Some(previous_path) = self.focused_path.take() {
+                    let label = widget_at_path(&self.runtime.document.root, &previous_path)
+                        .and_then(|widget| widget.accessibility.label.clone());
+                    self.accessibility_events.push(QxAccessibilityEvent {
+                        kind: QxAccessibilityEventKind::FocusCleared,
+                        path: previous_path,
+                        label,
+                        value: None,
+                    });
+                }
                 self.selection_anchor = None;
                 self.preferred_column = None;
                 self.text_scroll_lines = 0;
@@ -1339,6 +1366,14 @@ impl QxUiSession {
                     Some(QxValue::String(value)) => value,
                     _ => return Err(QxUiError("text input state is not a string".into())),
                 };
+                if self.focused_path.as_ref() != Some(&item.path) {
+                    self.accessibility_events.push(QxAccessibilityEvent {
+                        kind: QxAccessibilityEventKind::Focused,
+                        path: item.path.clone(),
+                        label: widget.accessibility.label.clone(),
+                        value: Some(text.clone()),
+                    });
+                }
                 self.focused_path = Some(item.path.clone());
                 self.text_scroll_lines = 0;
                 self.preserve_text_scroll = false;
@@ -1442,7 +1477,32 @@ impl QxUiSession {
         &mut self, path: &[usize], event: QxEventKind, value: Option<QxValue>,
         backend: &mut B,
     ) -> Result<(usize, QxRenderFrame), QxUiError> {
+        let widget = widget_at_path(&self.runtime.document.root, path)
+            .cloned()
+            .ok_or_else(|| QxUiError("event path does not exist in UI document".into()))?;
         let applied = self.runtime.dispatch_path_with_value(path, event, value)?;
+        let accessibility_value = match widget.value.as_ref() {
+            Some(QxValue::Binding(name)) => self.runtime.state(name).map(|current| match current {
+                QxValue::String(text) => text.clone(),
+                QxValue::Boolean(checked) => if *checked { "checked".into() } else { "not checked".into() },
+                QxValue::Integer(number) => number.to_string(),
+                QxValue::Binding(_) => String::new(),
+            }),
+            _ => None,
+        };
+        let kind = match event {
+            QxEventKind::Activate => Some(QxAccessibilityEventKind::Activated),
+            QxEventKind::Input | QxEventKind::Change => Some(QxAccessibilityEventKind::ValueChanged),
+            QxEventKind::Submit => None,
+        };
+        if let Some(kind) = kind {
+            self.accessibility_events.push(QxAccessibilityEvent {
+                kind,
+                path: path.to_vec(),
+                label: widget.accessibility.label.clone(),
+                value: accessibility_value,
+            });
+        }
         let frame = self.present(backend)?;
         Ok((applied, frame))
     }
