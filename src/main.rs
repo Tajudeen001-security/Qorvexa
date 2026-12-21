@@ -255,7 +255,7 @@ fn run() -> Result<(), String> {
     }
 
     if args.len() == 2 && args[1] == "targets" {
-        println!("Qorvexa compilation targets (roadmap; not yet buildable):");
+        println!("Qorvexa compilation targets and implementation maturity:");
         for target in target::TARGETS {
             println!("  {:<10} {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
         }
