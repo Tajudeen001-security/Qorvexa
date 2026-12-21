@@ -894,6 +894,52 @@ mod tests {
     }
 
     #[test]
+    fn sync_writer_emits_no_bytes_for_invalid_response_headers() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let writer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut response = HttpResponse::new(200, "ok").unwrap();
+            response.headers.push(("X-Test".into(), "bad\r\ninjected: yes".into()));
+            assert_eq!(write_response(&mut stream, response).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut bytes = Vec::new();
+        client.read_to_end(&mut bytes).unwrap();
+        writer.join().unwrap();
+        assert!(bytes.is_empty(), "invalid response must be rejected before writing status or headers");
+    }
+
+    #[tokio::test]
+    async fn async_writer_emits_no_bytes_for_invalid_response_headers() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let writer = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut response = HttpResponse::new(200, "ok").unwrap();
+            response.headers.push(("X-Test".into(), "bad\r\ninjected: yes".into()));
+            assert_eq!(write_async_response(&mut stream, response).await.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        });
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut bytes)).await.unwrap().unwrap();
+        writer.await.unwrap();
+        assert!(bytes.is_empty(), "invalid response must be rejected before writing status or headers");
+    }
+
+    #[test]
+    fn allows_repeated_set_cookie_headers_and_horizontal_tabs() {
+        let mut response = HttpResponse::new(200, "ok").unwrap();
+        response.headers.push(("Set-Cookie".into(), "session=one; Path=/".into()));
+        response.headers.push(("Set-Cookie".into(), "theme=dark; Path=/".into()));
+        response.headers.push(("X-Label".into(), "two\twords".into()));
+        assert!(validate_wire_response(&response).is_ok());
+    }
+    #[test]
     fn rejects_transfer_encoding_until_chunked_parser_exists() {
         assert_eq!(parse_head("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap_err().0, 501);
     }
