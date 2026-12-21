@@ -607,7 +607,7 @@ impl QxUiSession {
             if x < bounds.x || y < bounds.y || x >= bounds.x + bounds.width || y >= bounds.y + bounds.height {
                 continue;
             }
-            let widget = widget_at_path(&document.root, &item.path)
+            let widget = widget_at_path(&self.runtime.document.root, &item.path)
                 .ok_or_else(|| QxUiError("layout path does not exist in UI document".into()))?;
             let (event, value) = match widget.kind {
                 WidgetKind::Button => (QxEventKind::Activate, None),
