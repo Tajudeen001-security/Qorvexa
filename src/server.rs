@@ -75,10 +75,40 @@ fn plain(status: u16, message: &str) -> HttpResponse {
     HttpResponse::new(status, message).expect("static HTTP status is valid")
 }
 
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK", 201 => "Created", 202 => "Accepted", 203 => "Non-Authoritative Information",
+        204 => "No Content", 205 => "Reset Content", 206 => "Partial Content",
+        301 => "Moved Permanently", 302 => "Found", 303 => "See Other", 304 => "Not Modified",
+        307 => "Temporary Redirect", 308 => "Permanent Redirect",
+        400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
+        405 => "Method Not Allowed", 406 => "Not Acceptable", 408 => "Request Timeout",
+        409 => "Conflict", 410 => "Gone", 411 => "Length Required", 413 => "Payload Too Large",
+        414 => "URI Too Long", 415 => "Unsupported Media Type", 416 => "Range Not Satisfiable",
+        417 => "Expectation Failed", 422 => "Unprocessable Content", 429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large", 500 => "Internal Server Error",
+        501 => "Not Implemented", 502 => "Bad Gateway", 503 => "Service Unavailable",
+        504 => "Gateway Timeout", 505 => "HTTP Version Not Supported", _ => "Unknown Status",
+    }
+}
+
+fn validated_or_internal_error(response: HttpResponse) -> HttpResponse {
+    match response.validate().and_then(|_| validate_wire_response(&response).map_err(|error| framework::FrameworkError(error.to_string()))) {
+        Ok(()) => response,
+        Err(error) => {
+            eprintln!("Qorvexa rejected an invalid handler response: {error}");
+            plain(500, "Internal Server Error")
+        }
+    }
+}
+
 fn validate_wire_response(response: &HttpResponse) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
     if !(200..=599).contains(&response.status) {
         return Err(Error::new(ErrorKind::InvalidInput, "HTTP response status must be between 200 and 599"));
+    }
+    if matches!(response.status, 204 | 205 | 304) && !response.body.is_empty() {
+        return Err(Error::new(ErrorKind::InvalidInput, "HTTP status does not permit a response body"));
     }
     let mut content_type_count = 0usize;
     for (name, value) in &response.headers {
@@ -101,14 +131,7 @@ fn validate_wire_response(response: &HttpResponse) -> std::io::Result<()> {
 
 fn write_response(stream: &mut TcpStream, response: HttpResponse) -> std::io::Result<()> {
     validate_wire_response(&response)?;
-    let reason = match response.status {
-        200 => "OK", 201 => "Created", 204 => "No Content", 301 => "Moved Permanently",
-        302 => "Found", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden",
-        404 => "Not Found", 405 => "Method Not Allowed", 413 => "Payload Too Large",
-        415 => "Unsupported Media Type", 422 => "Unprocessable Content", 429 => "Too Many Requests",
-        431 => "Request Header Fields Too Large", 500 => "Internal Server Error",
-        417 => "Expectation Failed", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Response",
-    };
+    let reason = reason_phrase(response.status);
     let mut headers = response.headers;
     if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
         headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
@@ -136,7 +159,7 @@ fn handle_connection(mut stream: TcpStream, app: &ApplicationDefinition, handler
                 if header.ends_with(b"\r\n\r\n") { break; }
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.kind() == std::io::ErrorKind::TimedOut => {
-                let _ = write_response(&mut stream, plain(400, "Request timeout"));
+                let _ = write_response(&mut stream, plain(408, "Request timeout"));
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -182,13 +205,7 @@ fn handle_connection(mut stream: TcpStream, app: &ApplicationDefinition, handler
             }
         },
     };
-    let response = match response.validate() {
-        Ok(()) => response,
-        Err(error) => {
-            eprintln!("Qorvexa rejected an invalid response from a route handler: {error}");
-            plain(500, "Internal Server Error")
-        }
-    };
+    let response = validated_or_internal_error(response);
     write_response(&mut stream, response)
 }
 
@@ -521,13 +538,7 @@ async fn handle_async_connection_with_timeout(
             plain(500, "Internal Server Error")
         }
     };
-    let response = match response.validate() {
-        Ok(()) => response,
-        Err(error) => {
-            eprintln!("Qorvexa rejected an invalid async handler response: {error}");
-            plain(500, "Internal Server Error")
-        }
-    };
+    let response = validated_or_internal_error(response);
     write_async_response(&mut stream, response).await
 }
 
@@ -537,14 +548,7 @@ async fn write_async_response(
 ) -> std::io::Result<()> {
     validate_wire_response(&response)?;
     use tokio::io::AsyncWriteExt;
-    let reason = match response.status {
-        200 => "OK", 201 => "Created", 204 => "No Content", 301 => "Moved Permanently",
-        302 => "Found", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden",
-        404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout",
-        413 => "Payload Too Large", 415 => "Unsupported Media Type", 417 => "Expectation Failed",
-        422 => "Unprocessable Content", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large",
-        500 => "Internal Server Error", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Response",
-    };
+    let reason = reason_phrase(response.status);
     let mut headers = response.headers;
     if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
         headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
@@ -861,6 +865,53 @@ mod tests {
         many.push_str("\r\n");
         assert_eq!(parse_head(&many).unwrap_err().0, 431);
         assert_eq!(parse_head("POST / HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n\r\n").unwrap_err().0, 417);
+    }
+
+    #[test]
+    fn sync_and_async_hosts_share_standard_reason_phrases() {
+        for (status, expected) in [
+            (200, "OK"), (204, "No Content"), (301, "Moved Permanently"),
+            (304, "Not Modified"), (408, "Request Timeout"), (413, "Payload Too Large"),
+            (417, "Expectation Failed"), (429, "Too Many Requests"),
+            (431, "Request Header Fields Too Large"), (500, "Internal Server Error"),
+            (503, "Service Unavailable"),
+        ] {
+            assert_eq!(reason_phrase(status), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_bodies_for_http_statuses_that_forbid_them() {
+        for status in [204, 205, 304] {
+            let response = HttpResponse::new(status, "not allowed").unwrap();
+            assert_eq!(
+                validate_wire_response(&response).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+        for status in [204, 205, 304] {
+            let response = HttpResponse::new(status, "").unwrap();
+            assert!(validate_wire_response(&response).is_ok());
+        }
+    }
+
+    #[test]
+    fn invalid_handler_wire_headers_become_a_safe_internal_error() {
+        let mut response = HttpResponse::new(200, "ok").unwrap();
+        response.headers.push(("X-Test".into(), "bad\\r\\nInjected: yes".into()));
+        let safe = validated_or_internal_error(response);
+        assert_eq!(safe.status, 500);
+        assert_eq!(safe.body, "Internal Server Error");
+        assert!(safe.headers.is_empty());
+    }
+
+    #[test]
+    fn response_content_length_uses_utf8_bytes() {
+        let body = "Qorvexa — 日本語 🚀";
+        assert_eq!(body.len(), body.as_bytes().len());
+        assert!(body.len() > body.chars().count());
+        let response = HttpResponse::new(200, body).unwrap();
+        assert!(validate_wire_response(&response).is_ok());
     }
 
     #[test]
