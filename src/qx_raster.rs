@@ -409,34 +409,72 @@ fn stroke_rect(image: &mut QxRasterImage, rect: QxRect, color: QxColor) {
     fill_rect(image, QxRect { x: rect.x + rect.width - 1.0, y: rect.y, width: 1.0, height: rect.height }, color);
 }
 
+fn text_cursor_position(rect: QxRect, text: &str, cursor: usize) -> Option<(i32, i32)> {
+    if cursor > text.len() || !text.is_char_boundary(cursor) { return None; }
+    let content = inset(rect, 6.0, 4.0);
+    let mut x = content.x.floor() as i32;
+    let mut y = content.y.floor() as i32;
+    let start_x = x;
+    let max_x = (content.x + content.width).floor() as i32;
+    let max_y = (content.y + content.height).floor() as i32;
+    for (byte, character) in text.char_indices() {
+        if byte == cursor { return Some((x, y)); }
+        if character == '\n' {
+            x = start_x;
+            y += 9;
+            continue;
+        }
+        if x + 5 > max_x {
+            x = start_x;
+            y += 9;
+        }
+        if y + 7 > max_y { return None; }
+        x += 6;
+    }
+    (cursor == text.len()).then_some((x, y))
+}
+
 fn draw_text_selection(
     image: &mut QxRasterImage, rect: QxRect, text: &str,
     selection: Option<&std::ops::Range<usize>>, color: QxColor,
 ) {
     let Some(range) = selection else { return; };
-    if range.start > range.end || range.end > text.len()
+    if range.start >= range.end || range.end > text.len()
         || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end)
     { return; }
-    let start = text[..range.start].chars().count();
-    let count = text[range.clone()].chars().count();
-    if count == 0 { return; }
-    fill_rect(image, QxRect {
-        x: rect.x + 6.0 + start as f32 * 6.0,
-        y: rect.y + 3.0,
-        width: count as f32 * 6.0,
-        height: 9.0,
-    }, QxColor { alpha: 150, ..color });
+    let content = inset(rect, 6.0, 4.0);
+    let mut x = content.x.floor() as i32;
+    let mut y = content.y.floor() as i32;
+    let start_x = x;
+    let max_x = (content.x + content.width).floor() as i32;
+    let max_y = (content.y + content.height).floor() as i32;
+    for (byte, character) in text.char_indices() {
+        if character == '\n' {
+            x = start_x;
+            y += 9;
+            continue;
+        }
+        if x + 5 > max_x {
+            x = start_x;
+            y += 9;
+        }
+        if y + 7 > max_y { break; }
+        let end = byte + character.len_utf8();
+        if byte < range.end && end > range.start {
+            fill_rect(image, QxRect {
+                x: x as f32, y: (y - 1) as f32, width: 6.0, height: 9.0,
+            }, QxColor { alpha: 150, ..color });
+        }
+        x += 6;
+    }
 }
 
 fn draw_text_cursor(image: &mut QxRasterImage, rect: QxRect, text: &str, cursor: usize, color: QxColor) {
-    if cursor > text.len() || !text.is_char_boundary(cursor) { return; }
-    let column = text[..cursor].chars().count();
-    fill_rect(image, QxRect {
-        x: rect.x + 6.0 + column as f32 * 6.0,
-        y: rect.y + 3.0,
-        width: 1.0,
-        height: 9.0,
-    }, color);
+    if let Some((x, y)) = text_cursor_position(rect, text, cursor) {
+        fill_rect(image, QxRect {
+            x: x as f32, y: (y - 1) as f32, width: 1.0, height: 9.0,
+        }, color);
+    }
 }
 
 fn draw_text(image: &mut QxRasterImage, rect: QxRect, text: &str, color: QxColor) {
@@ -682,6 +720,20 @@ mod tests {
         let image = renderer.image().unwrap();
         assert_eq!(image.pixel(14, 8), Some(QxColor { alpha: 150, ..renderer.theme.accent }));
         assert_eq!(image.pixel(20, 8), Some(renderer.theme.foreground));
+    }
+
+    #[test]
+    fn raster_text_cursor_and_selection_follow_explicit_newlines() {
+        let mut image = QxRasterImage {
+            width: 80, height: 40, pixels: vec![0; 80 * 40 * 4],
+        };
+        let rect = QxRect { x: 0.0, y: 0.0, width: 40.0, height: 30.0 };
+        let accent = QxColor::rgb(20, 80, 200);
+        draw_text_selection(&mut image, rect, "ab\ncd", Some(&(3..5)), accent);
+        draw_text_cursor(&mut image, rect, "ab\ncd", 4, QxColor::rgb(255, 255, 255));
+        assert_eq!(image.pixel(8, 12), Some(QxColor { alpha: 150, ..accent }));
+        assert_eq!(image.pixel(14, 12), Some(QxColor::rgb(255, 255, 255)));
+        assert_eq!(text_cursor_position(rect, "ab\ncd", 3), Some((8, 13)));
     }
 
     #[test]
