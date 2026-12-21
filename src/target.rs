@@ -110,7 +110,7 @@ mod tests {
     fn implemented_vertical_slices_are_experimental_not_supported() {
         assert_eq!(find_target("browser").unwrap().support, SupportLevel::Experimental);
         assert_eq!(find_target("server").unwrap().support, SupportLevel::Experimental);
-        assert!(TARGETS.iter().filter(|target| target.support == SupportLevel::Supported).all(|target| target.support == SupportLevel::Supported));
+        assert!(TARGETS.iter().all(|target| target.support != SupportLevel::Supported));
     }
 
     #[test]
