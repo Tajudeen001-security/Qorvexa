@@ -46,6 +46,45 @@ interface QorvexaAccessibilityActionSink {
     fun setChecked(path: LongArray, checked: Boolean): Boolean
 }
 
+
+/** Typed commands passed by the Android adapter to a JNI/native action port. */
+sealed class QorvexaNativeAction {
+    data class Focus(val path: LongArray) : QorvexaNativeAction()
+    data class ClearFocus(val path: LongArray) : QorvexaNativeAction()
+    data class Activate(val path: LongArray) : QorvexaNativeAction()
+    data class SetText(val path: LongArray, val text: String) : QorvexaNativeAction()
+    data class SetChecked(val path: LongArray, val checked: Boolean) : QorvexaNativeAction()
+}
+
+/**
+ * Implement this port with JNI or another native transport. Implementations
+ * must synchronously copy path/text before returning and marshal runtime work
+ * to the Qorvexa session's owning thread.
+ */
+fun interface QorvexaNativeActionPort {
+    fun dispatch(action: QorvexaNativeAction): Boolean
+}
+
+/** Concrete Android action sink that forwards validated node paths to a native port. */
+class QorvexaNativeAccessibilityActionSink(
+    private val port: QorvexaNativeActionPort
+) : QorvexaAccessibilityActionSink {
+    override fun focus(path: LongArray): Boolean =
+        port.dispatch(QorvexaNativeAction.Focus(path.copyOf()))
+
+    override fun clearFocus(path: LongArray): Boolean =
+        port.dispatch(QorvexaNativeAction.ClearFocus(path.copyOf()))
+
+    override fun activate(path: LongArray): Boolean =
+        port.dispatch(QorvexaNativeAction.Activate(path.copyOf()))
+
+    override fun setText(path: LongArray, text: String): Boolean =
+        port.dispatch(QorvexaNativeAction.SetText(path.copyOf(), text))
+
+    override fun setChecked(path: LongArray, checked: Boolean): Boolean =
+        port.dispatch(QorvexaNativeAction.SetChecked(path.copyOf(), checked))
+}
+
 /**
  * Android virtual-node provider for Qorvexa's semantic UI tree.
  * The host must marshal action-sink calls onto the runtime's owning thread.
