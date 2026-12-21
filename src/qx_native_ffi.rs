@@ -181,6 +181,66 @@ impl QxAccessibilityBridge for QxNativeAccessibilityBridge {
 mod tests {
     use super::*;
 
+
+    fn action_payload(
+        kind: u32,
+        path: *const u64,
+        path_len: usize,
+        text: *const u8,
+        text_len: usize,
+        checked: u8,
+    ) -> QxNativeAccessibilityActionV1 {
+        QxNativeAccessibilityActionV1 {
+            abi_version: QX_NATIVE_ACCESSIBILITY_ABI_VERSION,
+            struct_size: std::mem::size_of::<QxNativeAccessibilityActionV1>() as u32,
+            kind, path, path_len, text_utf8: text, text_len, checked,
+        }
+    }
+
+    #[test]
+    fn native_action_decoder_maps_all_supported_actions() {
+        let path = [2u64, 4, 1];
+        let text = "naïve".as_bytes();
+        let cases = [
+            (QX_NATIVE_ACTION_FOCUS, QxAccessibilityAction::Focus),
+            (QX_NATIVE_ACTION_CLEAR_FOCUS, QxAccessibilityAction::ClearFocus),
+            (QX_NATIVE_ACTION_ACTIVATE, QxAccessibilityAction::Activate),
+            (QX_NATIVE_ACTION_SET_CHECKED, QxAccessibilityAction::SetChecked(true)),
+        ];
+        for (kind, expected) in cases {
+            let payload = action_payload(kind, path.as_ptr(), path.len(), std::ptr::null(), 0, 1);
+            let decoded = unsafe { decode_native_accessibility_action_v1(&payload) }.unwrap();
+            assert_eq!(decoded.0, vec![2, 4, 1]);
+            assert_eq!(decoded.1, expected);
+        }
+        let payload = action_payload(
+            QX_NATIVE_ACTION_SET_TEXT, path.as_ptr(), path.len(),
+            text.as_ptr(), text.len(), 0,
+        );
+        let decoded = unsafe { decode_native_accessibility_action_v1(&payload) }.unwrap();
+        assert_eq!(decoded, (vec![2, 4, 1], QxAccessibilityAction::SetText("naïve".into())));
+    }
+
+    #[test]
+    fn native_action_decoder_rejects_malformed_payloads() {
+        let null_path = action_payload(QX_NATIVE_ACTION_FOCUS, std::ptr::null(), 1, std::ptr::null(), 0, 0);
+        assert!(unsafe { decode_native_accessibility_action_v1(&null_path) }.is_err());
+
+        let invalid_checked = action_payload(QX_NATIVE_ACTION_SET_CHECKED, std::ptr::null(), 0, std::ptr::null(), 0, 2);
+        assert!(unsafe { decode_native_accessibility_action_v1(&invalid_checked) }.is_err());
+
+        let invalid_utf8 = [0xffu8];
+        let invalid_text = action_payload(
+            QX_NATIVE_ACTION_SET_TEXT, std::ptr::null(), 0,
+            invalid_utf8.as_ptr(), invalid_utf8.len(), 0,
+        );
+        assert!(unsafe { decode_native_accessibility_action_v1(&invalid_text) }.is_err());
+
+        let mut truncated = action_payload(QX_NATIVE_ACTION_ACTIVATE, std::ptr::null(), 0, std::ptr::null(), 0, 0);
+        truncated.struct_size = 4;
+        assert!(unsafe { decode_native_accessibility_action_v1(&truncated) }.is_err());
+    }
+
     #[test]
     fn native_event_kind_numbers_are_stable() {
         assert_eq!(QX_NATIVE_EVENT_FOCUSED, 1);
