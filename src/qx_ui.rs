@@ -191,7 +191,7 @@ fn layout_widget(
         QxMainAlignment::End => (extent - used).max(0.0),
     };
     let effective_gap = if config.main_alignment == QxMainAlignment::SpaceBetween && count > 1 {
-        config.gap + (extent - slot * count as f32 - gaps).max(0.0) / (count - 1) as f32
+        config.gap + (extent - sizes.iter().sum::<f32>() - gaps).max(0.0) / (count - 1) as f32
     } else { config.gap };
 
     for (index, child) in widget.children.iter().enumerate() {
@@ -826,6 +826,7 @@ mod tests {
             cross_alignment: QxCrossAlignment::Center,
             cross_size: Some(40.0),
             main_size: Some(60.0),
+            flex_weights: BTreeMap::new(),
         };
         let result = layout_document_with_config(&document, QxRect {
             x: 0.0, y: 0.0, width: 300.0, height: 100.0,
