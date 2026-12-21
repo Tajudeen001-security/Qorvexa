@@ -27,14 +27,20 @@ struct ParsedHead {
 fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
     let mut lines = raw.split("\r\n");
     let request_line = lines.next().ok_or((400, "Bad Request"))?;
-    let mut parts = request_line.split_whitespace();
+    // HTTP request-lines use exactly two SP separators; accepting tabs or
+    // repeated whitespace can make front-proxy and origin parsing disagree.
+    let mut parts = request_line.split(' ');
     let method = parts.next().ok_or((400, "Bad Request"))?;
     let target = parts.next().ok_or((400, "Bad Request"))?;
     let version = parts.next().ok_or((400, "Bad Request"))?;
-    if parts.next().is_some() || !(version == "HTTP/1.1" || version == "HTTP/1.0") {
+    if method.is_empty() || target.is_empty() || version.is_empty()
+        || parts.next().is_some()
+        || !method.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+        || !(version == "HTTP/1.1" || version == "HTTP/1.0") {
         return Err((400, "Bad Request"));
     }
     if !target.starts_with('/') || target.starts_with("//")
+        || target.contains('#')
         || target.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'\\') {
         return Err((400, "Bad Request"));
     }
@@ -45,9 +51,11 @@ fn parse_head(raw: &str) -> Result<ParsedHead, (u16, &'static str)> {
         if line.is_empty() { continue; }
         if line.starts_with(' ') || line.starts_with('\t') { return Err((400, "Bad Request")); }
         let (name, value) = line.split_once(':').ok_or((400, "Bad Request"))?;
-        let name = name.trim();
+        // Whitespace before the colon is invalid and can be interpreted
+        // differently by intermediaries; never normalize it into a valid name.
+        if name.is_empty() || name.trim() != name { return Err((400, "Bad Request")); }
         let value = value.trim();
-        if name.is_empty() || name.bytes().any(|b| {
+        if name.bytes().any(|b| {
             !b.is_ascii_alphanumeric() && !b"!#$%&'*+-.^_|~".contains(&b) && b != 0x60
         }) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
             return Err((400, "Bad Request"));
@@ -852,6 +860,29 @@ mod tests {
     fn rejects_duplicate_or_oversized_content_length() {
         assert_eq!(parse_head("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n").unwrap_err().0, 400);
         assert_eq!(parse_head(&format!("POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1)).unwrap_err().0, 413);
+    }
+
+    #[test]
+    fn rejects_ambiguous_http_request_line_whitespace_and_fragments() {
+        for request_line in [
+            "GET\\t/ HTTP/1.1",
+            "GET  / HTTP/1.1",
+            "GET /  HTTP/1.1",
+            "GET /path#fragment HTTP/1.1",
+            "GET /\\\\private HTTP/1.1",
+        ] {
+            let raw = format!("{request_line}\\r\\nHost: localhost\\r\\n\\r\\n");
+            assert_eq!(parse_head(&raw).unwrap_err().0, 400, "{request_line}");
+        }
+        assert!(parse_head("GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n").is_ok());
+    }
+
+    #[test]
+    fn rejects_whitespace_before_request_header_colon() {
+        for header in ["Host : localhost", "X-Test\\t: value", " Content: value"] {
+            let raw = format!("GET / HTTP/1.1\\r\\n{header}\\r\\n\\r\\n");
+            assert_eq!(parse_head(&raw).unwrap_err().0, 400, "{header}");
+        }
     }
 
     #[test]
