@@ -616,6 +616,7 @@ mod tests {
             focused_path: None,
             cursor_byte: None,
             selection: None,
+            text_scroll_lines: 0,
             commands: vec![QxRenderCommand {
                 path: vec![0],
                 bounds: QxRect { x: 1.0, y: 1.0, width: 4.0, height: 4.0 },
@@ -680,6 +681,7 @@ mod tests {
             focused_path: None,
             cursor_byte: None,
             selection: None,
+            text_scroll_lines: 0,
         };
         assert!(renderer.submit_frame(&frame).is_err());
         let too_large = QxRenderFrame {
@@ -700,6 +702,7 @@ mod tests {
             focused_path: Some(vec![0]),
             cursor_byte: Some(2),
             selection: Some(1..3),
+            text_scroll_lines: 0,
             commands: vec![QxRenderCommand {
                 path: vec![0],
                 bounds,
@@ -715,6 +718,7 @@ mod tests {
             focused_path: Some(vec![0]),
             cursor_byte: Some(2),
             selection: Some(1..3),
+            text_scroll_lines: 0,
         };
         renderer.submit_frame(&frame).unwrap();
         let image = renderer.image().unwrap();
@@ -746,6 +750,7 @@ mod tests {
             focused_path: None,
             cursor_byte: None,
             selection: None,
+            text_scroll_lines: 0,
         };
         renderer.submit_frame(&frame).unwrap();
         let image = renderer.image().unwrap();
