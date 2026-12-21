@@ -711,6 +711,8 @@ mod tests {
             cursor_byte: None,
             selection: None,
             text_scroll_lines: 0,
+            accessibility_nodes: Vec::new(),
+            accessibility_nodes: Vec::new(),
             commands: vec![QxRenderCommand {
                 path: vec![0],
                 bounds: QxRect { x: 1.0, y: 1.0, width: 4.0, height: 4.0 },
@@ -772,6 +774,7 @@ mod tests {
             component_name: "invalid".into(),
             viewport: QxRect { x: 0.0, y: 0.0, width: 0.0, height: 10.0 },
             commands: Vec::new(),
+            accessibility_nodes: Vec::new(),
             focused_path: None,
             cursor_byte: None,
             selection: None,
