@@ -189,7 +189,7 @@ impl Interpreter {
 
     /// Parse and register a package module under a package-qualified namespace.
     pub fn load_package_module(&mut self, package: &str, source: &str) -> Result<(), RuntimeError> {
-        if package.is_empty() || package.starts_with("std") {
+        if package.is_empty() || package == "std" {
             return Err(RuntimeError { message: format!("invalid or reserved package namespace '{package}'") });
         }
         let tokens = Lexer::new(source).scan_tokens().map_err(|error| RuntimeError {
