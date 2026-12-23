@@ -135,3 +135,152 @@ pub extern "system" fn Java_dev_qorvexa_accessibility_QorvexaJniNativeActionPort
         registry.remove(&(handle as i64));
     }
 }
+
+
+/// Minimal backend used to obtain the current semantic frame without drawing.
+struct SnapshotBackend;
+
+impl crate::qx_ui::QxRenderBackend for SnapshotBackend {
+    fn submit_frame(&mut self, _frame: &crate::qx_ui::QxRenderFrame) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn stable_virtual_id(path: &[usize]) -> Result<i32, String> {
+    // FNV-1a over each path index in little-endian form. Keep IDs positive
+    // and reserve Android's NO_ID (which is -1).
+    let mut hash: u32 = 2_166_136_261;
+    for index in path {
+        let value = u64::try_from(*index).map_err(|_| "widget path index is too large")?;
+        for byte in value.to_le_bytes() {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(16_777_619);
+        }
+    }
+    let id = (hash & 0x7fff_ffff) as i32;
+    Ok(if id == 0 { 1 } else { id })
+}
+
+fn accessibility_snapshot_json(
+    frame: &crate::qx_ui::QxRenderFrame,
+) -> Result<String, String> {
+    use crate::qx_ui::{AccessibilityRole, QxLiveRegion, QxRenderPrimitive};
+    use std::collections::{HashMap, HashSet};
+
+    if frame.accessibility_nodes.len() > 10_000 {
+        return Err("accessibility snapshot exceeds 10000 nodes".into());
+    }
+    let mut ids = HashMap::new();
+    let mut unique = HashSet::new();
+    for node in &frame.accessibility_nodes {
+        let id = stable_virtual_id(&node.path)?;
+        if !unique.insert(id) {
+            return Err("stable Android virtual ID collision".into());
+        }
+        ids.insert(node.path.clone(), id);
+    }
+
+    let commands = frame.commands.iter()
+        .map(|command| (command.path.as_slice(), command))
+        .collect::<HashMap<_, _>>();
+    let mut output = Vec::with_capacity(frame.accessibility_nodes.len());
+    for node in &frame.accessibility_nodes {
+        let command = commands.get(node.path.as_slice())
+            .ok_or_else(|| "accessibility node has no matching render command".to_string())?;
+        let parent_path = if node.path.is_empty() {
+            None
+        } else {
+            Some(&node.path[..node.path.len() - 1])
+        };
+        let parent_id = parent_path.and_then(|path| ids.get(path)).copied();
+        let child_ids = frame.accessibility_nodes.iter()
+            .filter(|candidate| candidate.path.len() == node.path.len() + 1
+                && candidate.path.starts_with(&node.path))
+            .filter_map(|candidate| ids.get(&candidate.path).copied())
+            .collect::<Vec<_>>();
+        let role = match node.role {
+            AccessibilityRole::Application => "APPLICATION",
+            AccessibilityRole::Group => "GROUP",
+            AccessibilityRole::Button => "BUTTON",
+            AccessibilityRole::Text => "TEXT",
+            AccessibilityRole::TextInput => "TEXT_INPUT",
+            AccessibilityRole::Checkbox => "CHECKBOX",
+            AccessibilityRole::Image => "IMAGE",
+        };
+        let live_region = match node.live_region {
+            QxLiveRegion::Off => "OFF",
+            QxLiveRegion::Polite => "POLITE",
+            QxLiveRegion::Assertive => "ASSERTIVE",
+        };
+        let (clickable, checkable, checked, editable) = match &command.primitive {
+            QxRenderPrimitive::Button { .. } => (true, false, false, false),
+            QxRenderPrimitive::Checkbox { checked, .. } => (true, true, *checked, false),
+            QxRenderPrimitive::TextInput { .. } => (false, false, false, true),
+            _ => (false, false, false, false),
+        };
+        let bounds = &command.bounds;
+        output.push(serde_json::json!({
+            "virtualId": ids[&node.path],
+            "path": node.path,
+            "parentVirtualId": parent_id,
+            "childVirtualIds": child_ids,
+            "role": role,
+            "label": node.label,
+            "value": node.value,
+            "description": node.description,
+            "hint": node.hint,
+            "left": bounds.x.floor() as i32,
+            "top": bounds.y.floor() as i32,
+            "right": (bounds.x + bounds.width).ceil() as i32,
+            "bottom": (bounds.y + bounds.height).ceil() as i32,
+            "focusable": node.focusable,
+            "focused": node.focused,
+            "enabled": node.enabled,
+            "clickable": clickable,
+            "checkable": checkable,
+            "checked": checked,
+            "editable": editable,
+            "password": false,
+            "selected": false,
+            "required": node.required,
+            "invalid": node.invalid,
+            "liveRegion": live_region
+        }));
+    }
+    let json = serde_json::json!({
+        "version": 1,
+        "component": frame.component_name,
+        "width": frame.viewport.width,
+        "height": frame.viewport.height,
+        "nodes": output
+    });
+    let encoded = serde_json::to_string(&json).map_err(|error| error.to_string())?;
+    if encoded.len() > 4 * 1024 * 1024 {
+        return Err("accessibility snapshot exceeds 4 MiB".into());
+    }
+    Ok(encoded)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_qorvexa_accessibility_QorvexaJniNativeActionPort_nativeAccessibilitySnapshot(
+    mut env: JNIEnv,
+    _this: jni::objects::JObject,
+    handle: jlong,
+) -> jni::sys::jstring {
+    if handle <= 0 { return std::ptr::null_mut(); }
+    let Ok(mut registry) = sessions().lock() else { return std::ptr::null_mut(); };
+    let Some(session) = registry.get_mut(&(handle as i64)) else { return std::ptr::null_mut(); };
+    let mut backend = SnapshotBackend;
+    let frame = match session.present(&mut backend) {
+        Ok(frame) => frame,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = match accessibility_snapshot_json(&frame) {
+        Ok(json) => json,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    match env.new_string(json) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
