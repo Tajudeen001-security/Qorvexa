@@ -32,7 +32,7 @@ qorvexa pkg-run qorvexa.package.json
 qorvexa pkg-vm qorvexa.package.json
 ```
 
-`pkg-check` validates the complete local dependency graph. `pkg-lock` writes a deterministic `qorvexa.lock.json` containing package names, exact versions, manifest paths, optional source entrypoints and dependency relationships. Commit the lockfile with the project. `pkg-verify-lock` recomputes the graph and rejects a missing, modified or stale lockfile. `pkg-modules` resolves the graph, parses each declared `.qvx` entrypoint and indexes its top-level function and structure declarations in deterministic package order. Module files may contain only top-level functions and structures; executable statements are rejected.
+`pkg-check` validates the complete local dependency graph. When the root manifest declares a source entrypoint, it also parses the root application and every declared dependency module, validates direct-dependency imports and exports, checks semantic rules, and type-checks the root and package function bodies without executing the program. If the root manifest has no source entrypoint, it reports graph-only validation. `pkg-lock` writes a deterministic `qorvexa.lock.json` containing package names, exact versions, manifest paths, optional source entrypoints and dependency relationships. Commit the lockfile with the project. `pkg-verify-lock` recomputes the graph and rejects a missing, modified or stale lockfile. `pkg-modules` resolves the graph, parses each declared `.qvx` entrypoint and indexes its top-level function and structure declarations in deterministic package order. Module files may contain only top-level functions and structures; executable statements are rejected.
 
 ## Current boundaries
 
@@ -42,7 +42,7 @@ The package manager is local-first. It resolves exact local versions, creates de
 
 ## Incremental build invalidation
 
-Run `qorvexa pkg-lock qorvexa.package.json` after changing package manifests or source files. The lockfile stores a per-package build fingerprint derived from its manifest, optional source entrypoint, exact version and transitive dependency fingerprints. A dependency source change therefore changes the build fingerprint of the packages above it in the dependency graph. `qorvexa pkg-verify-lock` detects stale fingerprints and asks you to regenerate the lockfile. Fingerprints are deterministic non-cryptographic FNV-1a 64-bit values; they must not be used to authenticate third-party packages or protect against a maliciously modified cache. Persistent compiled-module cache artifacts are a separate future feature.
+Run `qorvexa pkg-check qorvexa.package.json` to validate the graph and all declared source modules without executing code. Run `qorvexa pkg-lock qorvexa.package.json` after changing package manifests or source files. The lockfile stores a per-package build fingerprint derived from its manifest, optional source entrypoint, exact version and transitive dependency fingerprints. A dependency source change therefore changes the build fingerprint of the packages above it in the dependency graph. `qorvexa pkg-verify-lock` detects stale fingerprints and asks you to regenerate the lockfile. Fingerprints are deterministic non-cryptographic FNV-1a 64-bit values; they must not be used to authenticate third-party packages or protect against a maliciously modified cache. Persistent compiled-module cache artifacts are a separate future feature.
 
 ## Package symbol/link planning
 
