@@ -41,3 +41,20 @@ qorvexa project-build-web qorvexa.project.json dist
 ```
 
 This command re-validates the manifest, requires the `web` target, uses the manifest's app source and runtime directory, and writes the existing experimental static browser bundle to `dist`. It does not build the other targets in the manifest. The build still uses the existing Qorvexa page-component manifests and browser runtime.
+
+
+## Run the backend from the manifest
+
+If `server` is selected and `handlersSource` is configured, start the Qorvexa HTTP host with:
+
+```sh
+qorvexa project-serve qorvexa.project.json
+```
+
+The optional second argument overrides the listen address:
+
+```sh
+qorvexa project-serve qorvexa.project.json 127.0.0.1:3000
+```
+
+The command revalidates the manifest and handler bindings, loads the same application and handler files declared by the project, and starts the existing experimental async HTTP host. It preserves Ctrl-C/SIGTERM graceful shutdown and drains accepted requests. The default address is loopback-only (`127.0.0.1:3000`); do not expose this experimental host directly to the public internet. Use a separately configured TLS/reverse-proxy boundary for controlled testing. This command runs the backend; it does not build the Android, iOS, desktop or other planned targets.
