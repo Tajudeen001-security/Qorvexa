@@ -634,16 +634,17 @@ fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Value, RuntimeE
             };
             Ok(Value::Boolean(result))
         }
-        "std.strings.replace" | "std.strings.split" => {
-            arity(name, &args, 3.min(if name == "std.strings.replace" { 3 } else { 2 }))?;
-            let value = string_arg(name, &args, 0)?;
-            let from = string_arg(name, &args, 1)?;
-            if name == "std.strings.replace" {
-                Ok(Value::String(crate::stdlib::strings::replace(value, from, string_arg(name, &args, 2)?)))
-            } else {
-                Ok(Value::List(Arc::new(crate::stdlib::strings::split(value, from)
-                    .into_iter().map(Value::String).collect())))
-            }
+        "std.strings.replace" => {
+            arity(name, &args, 3)?;
+            Ok(Value::String(crate::stdlib::strings::replace(
+                string_arg(name, &args, 0)?, string_arg(name, &args, 1)?, string_arg(name, &args, 2)?
+            )))
+        }
+        "std.strings.split" => {
+            arity(name, &args, 2)?;
+            Ok(Value::List(Arc::new(crate::stdlib::strings::split(
+                string_arg(name, &args, 0)?, string_arg(name, &args, 1)?
+            ).into_iter().map(Value::String).collect())))
         }
         "std.strings.repeat" => {
             arity(name, &args, 2)?;
