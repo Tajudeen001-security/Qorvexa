@@ -179,7 +179,7 @@ impl Interpreter {
 
     /// Invoke a previously registered Qorvexa function with runtime values.
     pub fn call_function(&mut self, name: &str, arguments: Vec<Value>) -> Result<Value, RuntimeError> {
-        let function = self.functions.get(name).cloned()
+        let function = self.functions.get(&name).cloned()
             .ok_or_else(|| RuntimeError { message: format!("undefined function '{name}'") })?;
         if function.parameters.len() != arguments.len() {
             return Err(RuntimeError { message: format!(
