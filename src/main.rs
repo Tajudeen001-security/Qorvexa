@@ -94,7 +94,77 @@ fn usage(program: &str) {
     eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
     eprintln!("  {program} project-serve <qorvexa.project.json> [address] Run the manifest backend on loopback by default");
     eprintln!("  {program} dev <qorvexa.project.json> [web-address] [api-address] Build web assets and run both local servers");
+    eprintln!("  {program} new <project-name> Create a runnable Qorvexa starter project");
     eprintln!("  {program} --version         Show version");
+}
+
+fn validate_new_project_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        || name == "." || name == ".."
+    {
+        return Err("project name must be 1-64 ASCII letters, digits, hyphens or underscores".into());
+    }
+    let upper = name.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit()
+            && upper.as_bytes()[3] != b'0')
+    {
+        return Err("project name is reserved on Windows; choose another name".into());
+    }
+    Ok(())
+}
+
+fn create_project_at(base: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
+    validate_new_project_name(name)?;
+    let project_dir = base.join(name);
+    fs::create_dir(&project_dir).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("project directory '{}' already exists; choose another name", project_dir.display())
+        } else {
+            format!("cannot create project directory '{}': {error}", project_dir.display())
+        }
+    })?;
+
+    let create_files = || -> Result<(), String> {
+        let source_dir = project_dir.join("src");
+        fs::create_dir(&source_dir)
+            .map_err(|error| format!("cannot create source directory: {error}"))?;
+
+        let manifest = format!(
+            "{{\n  \"schemaVersion\": 1,\n  \"name\": \"{name}\",\n  \"version\": \"0.1.0\",\n  \"source\": \"src/main.qvx\",\n  \"dependencies\": {{}}\n}}\n"
+        );
+        let source = format!(
+            "// Your first Qorvexa application.\n// Run with: qorvexa pkg-run qorvexa.package.json\n\nfn square(value: integer) -> integer {{\n    return value * value\n}}\n\nprint(\"Welcome to {name}!\")\nprint(square(12))\n"
+        );
+        let readme = format!(
+            "# {name}\n\nA Qorvexa application.\n\n## Run\n\n    qorvexa pkg-check qorvexa.package.json\n    qorvexa pkg-run qorvexa.package.json\n    qorvexa pkg-vm qorvexa.package.json\n\nThe interpreter and bytecode VM are experimental. Review the Qorvexa support-status documentation before using this project in production.\n"
+        );
+        for (path, content) in [
+            (project_dir.join("qorvexa.package.json"), manifest),
+            (source_dir.join("main.qvx"), source),
+            (project_dir.join("README.md"), readme),
+            (project_dir.join(".gitignore"), "/target/\n.qorvexa-cache/\n".to_string()),
+        ] {
+            use std::io::Write;
+            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)
+                .map_err(|error| format!("cannot create '{}': {error}", path.display()))?;
+            file.write_all(content.as_bytes())
+                .map_err(|error| format!("cannot write '{}': {error}", path.display()))?;
+            file.sync_all()
+                .map_err(|error| format!("cannot finish writing '{}': {error}", path.display()))?;
+        }
+        package::write_lockfile(&project_dir.join("qorvexa.package.json"))?;
+        Ok(())
+    };
+
+    if let Err(error) = create_files() {
+        let _ = fs::remove_dir_all(&project_dir);
+        return Err(error);
+    }
+    Ok(project_dir)
 }
 
 fn read_source(path: &str) -> Result<String, String> {
@@ -157,6 +227,33 @@ fn findings_json(scanner: &str, path: &str, findings: &[security::Finding]) -> S
 #[cfg(test)]
 mod json_tests {
     use super::*;
+
+    #[test]
+    fn new_project_scaffold_has_a_valid_executable_manifest() {
+        let base = std::env::temp_dir().join(format!("qorvexa-new-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir(&base).unwrap();
+        let project = create_project_at(&base, "hello_world").unwrap();
+        assert!(project.join("qorvexa.package.json").is_file());
+        assert!(project.join("qorvexa.lock.json").is_file());
+        assert!(project.join("src/main.qvx").is_file());
+        let graph = package::resolve(&project.join("qorvexa.package.json")).unwrap();
+        assert_eq!(graph.root.name, "hello_world");
+        assert!(graph.root.source_path.unwrap().ends_with("src/main.qvx"));
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn new_project_rejects_path_traversal_and_existing_directories() {
+        let base = std::env::temp_dir().join(format!("qorvexa-new-invalid-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir(&base).unwrap();
+        assert!(create_project_at(&base, "../escape").is_err());
+        assert!(create_project_at(&base, "bad/name").is_err());
+        fs::create_dir(base.join("taken")).unwrap();
+        assert!(create_project_at(&base, "taken").is_err());
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn json_string_escapes_quotes_slashes_and_control_characters() {
@@ -642,6 +739,16 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
+    if args.len() == 3 && args[1] == "new" {
+        let project_dir = create_project_at(std::path::Path::new("."), &args[2])?;
+        println!("Created Qorvexa project: {}", project_dir.display());
+        println!("Next steps:");
+        println!("  cd {}", args[2]);
+        println!("  qorvexa pkg-check qorvexa.package.json");
+        println!("  qorvexa pkg-run qorvexa.package.json");
+        return Ok(());
+    }
+
     if args.len() == 2 && args[1] == "stdlib" {
         println!("Qorvexa Standard Library — first-party native foundations");
         println!("  strings      Unicode-scalar string operations, split, trim, replace, repeat");
