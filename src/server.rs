@@ -456,6 +456,171 @@ async fn drain_async_tasks(
     drained
 }
 
+
+/// Serve a compiled Qorvexa browser bundle for local development.
+/// This deliberately supports only bounded GET/HEAD requests and never lists directories.
+pub async fn serve_static_async_with_shutdown<F>(
+    address: &str,
+    root: &std::path::Path,
+    shutdown: F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = ()>,
+{
+    use tokio::net::TcpListener;
+    let root = std::fs::canonicalize(root)
+        .map_err(|error| format!("cannot resolve Qorvexa web output '{}': {error}", root.display()))?;
+    if !root.is_dir() || !root.join("index.html").is_file() {
+        return Err("Qorvexa web output must be a directory containing index.html".into());
+    }
+    let listener = TcpListener::bind(address).await
+        .map_err(|error| format!("cannot bind Qorvexa web development server: {error}"))?;
+    let bound = listener.local_addr().map_err(|error| error.to_string())?;
+    println!("Qorvexa web development server listening on http://{bound}");
+    let mut shutdown = Box::pin(shutdown);
+    loop {
+        let accepted = tokio::select! {
+            _ = &mut shutdown => break,
+            result = listener.accept() => result,
+        };
+        let (mut stream, _) = match accepted {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Qorvexa web accept error: {error}");
+                continue;
+            }
+        };
+        if let Err(error) = serve_static_connection(&mut stream, &root).await {
+            eprintln!("Qorvexa static request error: {error}");
+        }
+    }
+    println!("Qorvexa web development server stopped");
+    Ok(())
+}
+
+async fn serve_static_connection(
+    stream: &mut tokio::net::TcpStream,
+    root: &std::path::Path,
+) -> std::io::Result<()> {
+    use tokio::io::AsyncReadExt;
+    let mut header = Vec::with_capacity(1024);
+    let mut byte = [0u8; 1];
+    while header.len() < MAX_HEADER_BYTES {
+        match tokio::time::timeout(READ_TIMEOUT, stream.read(&mut byte)).await {
+            Ok(Ok(0)) => return Ok(()),
+            Ok(Ok(_)) => {
+                header.push(byte[0]);
+                if header.ends_with(b"\r\n\r\n") { break; }
+            }
+            Ok(Err(error)) => return Err(error),
+            Err(_) => {
+                write_async_response(stream, plain(408, "Request timeout")).await?;
+                return Ok(());
+            }
+        }
+    }
+    if !header.ends_with(b"\r\n\r\n") {
+        write_async_response(stream, plain(431, "Request Header Fields Too Large")).await?;
+        return Ok(());
+    }
+    let raw = match std::str::from_utf8(&header) {
+        Ok(value) => value,
+        Err(_) => {
+            write_async_response(stream, plain(400, "Invalid request headers")).await?;
+            return Ok(());
+        }
+    };
+    let request = match parse_head(raw) {
+        Ok(value) => value,
+        Err((status, message)) => {
+            write_async_response(stream, plain(status, message)).await?;
+            return Ok(());
+        }
+    };
+    if request.content_length != 0 {
+        write_async_response(stream, plain(400, "Static requests must not contain a body")).await?;
+        return Ok(());
+    }
+    let is_head = request.method == "HEAD";
+    if request.method != "GET" && !is_head {
+        let mut response = plain(405, "Method Not Allowed");
+        response.headers.push(("Allow".into(), "GET, HEAD".into()));
+        write_async_response(stream, response).await?;
+        return Ok(());
+    }
+    let url_path = request.target.split('?').next().unwrap_or("/");
+    if url_path.contains('%') || url_path.contains('\\') || url_path.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        write_async_response(stream, plain(400, "Invalid static path")).await?;
+        return Ok(());
+    }
+    let relative = url_path.trim_start_matches('/');
+    let candidate = root.join(relative);
+    let resolved = std::fs::canonicalize(&candidate).ok()
+        .filter(|path| path.starts_with(root));
+    let resolved = match resolved {
+        Some(path) if path.is_file() => path,
+        Some(path) if path.is_dir() => {
+            let index = path.join("index.html");
+            match std::fs::canonicalize(index).ok().filter(|p| p.starts_with(root) && p.is_file()) {
+                Some(path) => path,
+                None => {
+                    write_async_response(stream, plain(404, "Not Found")).await?;
+                    return Ok(());
+                }
+            }
+        }
+        _ if !relative.is_empty() && !relative.rsplit('/').next().unwrap_or("").contains('.') => root.join("index.html"),
+        _ => {
+            write_async_response(stream, plain(404, "Not Found")).await?;
+            return Ok(());
+        }
+    };
+    let metadata = match std::fs::metadata(&resolved) {
+        Ok(value) if value.len() <= 16 * 1024 * 1024 => value,
+        Ok(_) => {
+            write_async_response(stream, plain(413, "Static asset too large")).await?;
+            return Ok(());
+        }
+        Err(_) => {
+            write_async_response(stream, plain(404, "Not Found")).await?;
+            return Ok(());
+        }
+    };
+    let bytes = match std::fs::read(&resolved) {
+        Ok(value) => value,
+        Err(_) => {
+            write_async_response(stream, plain(404, "Not Found")).await?;
+            return Ok(());
+        }
+    };
+    let extension = resolved.extension().and_then(|value| value.to_str()).unwrap_or("");
+    let content_type = match extension {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    let body = if is_head { String::new() } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let mut response = HttpResponse::new(200, body)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
+    response.headers.push(("Content-Type".into(), content_type.into()));
+    response.headers.push(("Cache-Control".into(), "no-store".into()));
+    if is_head {
+        response.headers.push(("X-Qorvexa-Asset-Length".into(), metadata.len().to_string()));
+    }
+    write_async_response(stream, response).await
+}
+
 async fn handle_async_connection(
     stream: tokio::net::TcpStream,
     app: Arc<ApplicationDefinition>,
