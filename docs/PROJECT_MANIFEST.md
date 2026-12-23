@@ -1,0 +1,33 @@
+# Qorvexa project manifest (schema version 1)
+
+A `qorvexa.project.json` file is the entry point for a shared-source Qorvexa application. It names the app declaration, optional backend handlers, browser runtime directory and requested targets.
+
+## Example
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Acme",
+  "version": "1.0.0",
+  "appSource": "src/app.qvx",
+  "handlersSource": "src/handlers.qvx",
+  "runtimeDir": "website/runtime",
+  "targets": ["web", "server", "android", "ios", "desktop"]
+}
+```
+
+`handlersSource` and `runtimeDir` are optional. If `runtimeDir` is omitted, it defaults to `website/runtime`. At least one target must be selected. Target names currently include `web`, `wasm`, `wasm-component`, `android`, `ios`, `desktop`, `server` and `embedded`.
+
+## Validate
+
+Run from the repository or project directory:
+
+```sh
+qorvexa project-check qorvexa.project.json
+```
+
+The validator checks the JSON schema version, required metadata, selected targets, application declaration, optional backend handler bindings and project-local source paths. Source files and the runtime directory must exist. Absolute paths, parent-directory traversal and symlinks that resolve outside the project root are rejected.
+
+## Important maturity note
+
+`project-check` validates a shared project configuration and produces a target plan. It does **not** compile every selected platform. The browser and server targets remain experimental; Android has JNI/accessibility integration foundations; iOS, desktop, WebAssembly and embedded code generators remain planned. Use the existing `build-web` command for the current experimental browser build until a manifest-driven multi-target build pipeline is implemented.
