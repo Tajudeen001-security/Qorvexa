@@ -173,3 +173,48 @@ pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
     #[test] fn rejects_escaping_or_non_qvx_module_sources() { let root=temp_root("badmodule"); package(&root,"demo","1.0.0","{}"); let text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"../outside.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),text).unwrap(); assert!(resolve(&root.join(MANIFEST)).is_err()); fs::remove_dir_all(root).unwrap(); }
     #[test] fn detects_modified_lockfile() { let root=temp_root("modified"); package(&root,"demo","1.0.0","{}"); let manifest=root.join(MANIFEST); write_lockfile(&manifest).unwrap(); fs::write(root.join(LOCKFILE),"{}").unwrap(); assert!(verify_lockfile(&manifest).is_err()); fs::remove_dir_all(root).unwrap(); }
 }
+/// A deterministic, validated symbol table for a package dependency graph.
+/// Symbols are assigned package-qualified names so separate packages may export
+/// the same local function or structure name without colliding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedSymbol { pub package_name: String, pub package_version: String, pub local_name: String, pub qualified_name: String, pub kind: String, pub source_path: PathBuf }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedPackage { pub name: String, pub version: String, pub direct_dependencies: Vec<String> }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageLinkPlan { pub root_name: String, pub root_version: String, pub packages: Vec<LinkedPackage>, pub symbols: Vec<LinkedSymbol> }
+
+/// Build a stable symbol/link plan from validated package source modules.
+pub fn link_modules(manifest: &Path) -> Result<PackageLinkPlan, String> {
+    let (graph, modules) = load_modules(manifest)?;
+    let mut packages = graph.packages.iter().map(|package| LinkedPackage { name: package.name.clone(), version: package.version.clone(), direct_dependencies: package.dependencies.clone() }).collect::<Vec<_>>();
+    packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
+    let mut symbols = Vec::new();
+    for module in modules {
+        for name in module.functions { symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "function".into(), source_path: module.source_path.clone() }); }
+        for name in module.structures { symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "structure".into(), source_path: module.source_path.clone() }); }
+    }
+    symbols.sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name).then(a.kind.cmp(&b.kind)));
+    let mut seen = BTreeSet::new();
+    for symbol in &symbols {
+        let key = (symbol.package_name.clone(), symbol.local_name.clone(), symbol.kind.clone());
+        if !seen.insert(key) { return Err(format!("duplicate linked {} symbol '{}.{}'", symbol.kind, symbol.package_name, symbol.local_name)); }
+    }
+    Ok(PackageLinkPlan { root_name: graph.root.name, root_version: graph.root.version, packages, symbols })
+}
+
+#[cfg(test)] mod linker_tests {
+    use super::*;
+    #[test] fn creates_stable_package_qualified_symbol_table() {
+        let root = std::env::temp_dir().join(format!("qorvexa-link-{}", std::process::id())); let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("packages/math")).unwrap();
+        fs::write(root.join(MANIFEST), r#"{"schemaVersion":1,"name":"demo","version":"1.0.0","source":"main.qvx","dependencies":{"math":{"path":"packages/math","version":"1.0.0"}}}"#).unwrap();
+        fs::write(root.join("main.qvx"), "fn main() { return 0 }").unwrap();
+        fs::write(root.join("packages/math").join(MANIFEST), r#"{"schemaVersion":1,"name":"math","version":"1.0.0","source":"lib.qvx"}"#).unwrap();
+        fs::write(root.join("packages/math/lib.qvx"), "fn double(x) { return x * 2 } struct Point { x: integer }").unwrap();
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        assert!(plan.symbols.iter().any(|s| s.qualified_name == "math.double" && s.kind == "function"));
+        assert!(plan.symbols.iter().any(|s| s.qualified_name == "math.Point" && s.kind == "structure"));
+        assert!(plan.packages.iter().any(|p| p.name == "demo" && p.direct_dependencies == vec!["math"]));
+        fs::remove_dir_all(root).unwrap();
+    }
+}
