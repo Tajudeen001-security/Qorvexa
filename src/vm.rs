@@ -258,6 +258,26 @@ impl Vm {
                     }
                 }
                 Instruction::Call(name, argument_count) => {
+                    if name.starts_with("std.") {
+                        if *argument_count > self.max_operand_stack || *argument_count > stack.len() {
+                            return Err(self.error(pc, "invalid standard-library argument count"));
+                        }
+                        let mut arguments = Vec::with_capacity(*argument_count);
+                        for _ in 0..*argument_count {
+                            arguments.push(pop(&mut stack).map_err(|m| self.error(pc, &m))?);
+                        }
+                        arguments.reverse();
+                        let result = crate::interpreter::call_standard_library(name, arguments)
+                            .map_err(|error| self.error(pc, &error.message))?;
+                        if let Value::String(value) = &result {
+                            if value.len() > self.max_string_bytes {
+                                return Err(self.error(pc, "standard-library string result exceeds VM size limit"));
+                            }
+                        }
+                        stack.push(result);
+                        pc += 1;
+                        continue;
+                    }
                     if name == "print" {
                         if *argument_count != 1 {
                             return Err(self.error(pc, "print expects exactly one argument"));
@@ -525,6 +545,31 @@ mod tests {
     #[test]
     fn vm_rejects_structure_field_access_on_non_struct_values() {
         assert!(run_source("let value = 1; print(value.name)").unwrap_err().contains("requires a structure value"));
+    }
+
+    #[test]
+    fn bytecode_vm_executes_standard_library_calls_and_matches_interpreter() {
+        let source = r#"
+            print(std.math.factorial(5));
+            print(std.math.gcd(24, 18));
+            print(std.strings.reverse("Qorvexa"));
+            print(std.strings.length("é🙂"));
+            print(std.strings.split("red,blue", ","));
+            print(std.encoding.hex_encode("Hi"));
+            print(std.encoding.hex_decode("4869"));
+        "#;
+        let expected = vec!["120", "6", "axevroQ", "2", "[red, blue]", "4869", "Hi"];
+        assert_eq!(run_source(source).unwrap(), expected);
+        assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap());
+    }
+
+    #[test]
+    fn bytecode_vm_standard_library_enforces_runtime_limits() {
+        assert!(run_source("print(std.math.factorial(-1))").unwrap_err().contains("0 to 34"));
+        assert!(run_source("print(std.strings.reverse(42))").unwrap_err().contains("must be a string"));
+        assert!(run_source("print(std.math.checked_div(5, 0))").unwrap_err().contains("division"));
+        assert!(run_source("print(std.strings.repeat(\"x\", -1))").unwrap_err().contains("non-negative"));
+        assert!(run_source("print(std.encoding.hex_decode(\"ff\"))").unwrap_err().contains("not valid UTF-8"));
     }
 
     #[test]
