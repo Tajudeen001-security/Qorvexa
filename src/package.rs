@@ -194,29 +194,81 @@ pub struct LinkedPackage { pub name: String, pub version: String, pub direct_dep
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageLinkPlan { pub root_name: String, pub root_version: String, pub packages: Vec<LinkedPackage>, pub symbols: Vec<LinkedSymbol> }
 
-/// Build a stable symbol/link plan from validated package source modules.
-pub fn link_modules(manifest: &Path) -> Result<PackageLinkPlan, String> {
-    let (graph, modules) = load_modules(manifest)?;
-    let mut packages = graph.packages.iter().map(|package| LinkedPackage { name: package.name.clone(), version: package.version.clone(), direct_dependencies: package.dependencies.clone() }).collect::<Vec<_>>();
+/// Build a stable symbol/link plan from package metadata that has already been loaded.
+/// Reusing this function avoids resolving manifests and parsing every module a second time.
+pub fn link_loaded_modules(graph: &PackageGraph, modules: &[ResolvedModule]) -> Result<PackageLinkPlan, String> {
+    let mut packages = graph.packages.iter().map(|package| LinkedPackage {
+        name: package.name.clone(),
+        version: package.version.clone(),
+        direct_dependencies: package.dependencies.clone(),
+    }).collect::<Vec<_>>();
     packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
+
+    for package in &graph.packages {
+        if package.manifest_path == graph.root.manifest_path || package.source_path.is_none() {
+            continue;
+        }
+        let matches = modules.iter().filter(|module| module.package_name == package.name && module.package_version == package.version).count();
+        if matches != 1 {
+            return Err(format!("package '{}@{}' must have exactly one loaded source module; found {matches}", package.name, package.version));
+        }
+    }
+
     let mut symbols = Vec::new();
     for module in modules {
-        for name in module.functions {
-            let parameter_count = module.function_arities.get(&name).copied();
-            symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "function".into(), source_path: module.source_path.clone(), parameter_count, fields: Vec::new() });
+        let Some(package) = graph.packages.iter().find(|package| package.name == module.package_name) else {
+            return Err(format!("loaded module '{}' is not part of the resolved package graph", module.package_name));
+        };
+        if package.version != module.package_version || package.manifest_path == graph.root.manifest_path {
+            return Err(format!("loaded module '{}' does not match its resolved package identity", module.package_name));
         }
-        for name in module.structures {
-            let fields = module.structure_fields.get(&name).cloned().unwrap_or_default();
-            symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "structure".into(), source_path: module.source_path.clone(), parameter_count: None, fields });
+        for name in &module.functions {
+            let parameter_count = module.function_arities.get(name).copied();
+            symbols.push(LinkedSymbol {
+                package_name: module.package_name.clone(),
+                package_version: module.package_version.clone(),
+                qualified_name: format!("{}.{}", module.package_name, name),
+                local_name: name.clone(),
+                kind: "function".into(),
+                source_path: module.source_path.clone(),
+                parameter_count,
+                fields: Vec::new(),
+            });
+        }
+        for name in &module.structures {
+            let fields = module.structure_fields.get(name).cloned().unwrap_or_default();
+            symbols.push(LinkedSymbol {
+                package_name: module.package_name.clone(),
+                package_version: module.package_version.clone(),
+                qualified_name: format!("{}.{}", module.package_name, name),
+                local_name: name.clone(),
+                kind: "structure".into(),
+                source_path: module.source_path.clone(),
+                parameter_count: None,
+                fields,
+            });
         }
     }
     symbols.sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name).then(a.kind.cmp(&b.kind)));
     let mut seen = BTreeSet::new();
     for symbol in &symbols {
         let key = (symbol.package_name.clone(), symbol.local_name.clone(), symbol.kind.clone());
-        if !seen.insert(key) { return Err(format!("duplicate linked {} symbol '{}.{}'", symbol.kind, symbol.package_name, symbol.local_name)); }
+        if !seen.insert(key) {
+            return Err(format!("duplicate linked {} symbol '{}.{}'", symbol.kind, symbol.package_name, symbol.local_name));
+        }
     }
-    Ok(PackageLinkPlan { root_name: graph.root.name, root_version: graph.root.version, packages, symbols })
+    Ok(PackageLinkPlan {
+        root_name: graph.root.name.clone(),
+        root_version: graph.root.version.clone(),
+        packages,
+        symbols,
+    })
+}
+
+/// Build a stable symbol/link plan by resolving the manifest exactly once.
+pub fn link_modules(manifest: &Path) -> Result<PackageLinkPlan, String> {
+    let (graph, modules) = load_modules(manifest)?;
+    link_loaded_modules(&graph, &modules)
 }
 
 
