@@ -300,14 +300,6 @@ fn qualified_callee_name(expr: &Expr) -> Option<String> {
     }
 }
 
-fn qualified_callee_name(expr: &Expr) -> Option<String> {
-    match expr {
-        Expr::Variable(name) => Some(name.clone()),
-        Expr::Get { object, name } => Some(format!("{}.{}", qualified_callee_name(object)?, name)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
