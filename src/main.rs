@@ -77,6 +77,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-css <source.qvx>   Emit responsive light-theme component CSS");
     eprintln!("  {program} ui-css-dark <source.qvx> Emit responsive dark-theme component CSS");
     eprintln!("  {program} targets           List planned compilation targets");
+    eprintln!("  {program} target-plan <web,android,ios,desktop,server> Validate a shared-source multi-platform build plan");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -293,6 +294,26 @@ fn run() -> Result<(), String> {
         fs::write(output_path, ppm)
             .map_err(|error| format!("cannot write rendered image {output_path}: {error}"))?;
         println!("Rendered {} ({}x{}) to {output_path}", runtime.component_name(), width, height);
+        return Ok(());
+    }
+
+    if args.len() == 3 && args[1] == "target-plan" {
+        let requested = args[2].split(',').map(str::trim).collect::<Vec<_>>();
+        let plan = target::plan_targets(&requested)?;
+        println!("Qorvexa universal build plan");
+        println!("Shared Qorvexa source: {}", if plan.shared_qorvexa_source { "yes" } else { "no" });
+        println!("Platform SDK adapters required: {}", if plan.platform_adapters_required { "yes" } else { "no" });
+        for descriptor in plan.targets {
+            println!("  {} — {:?}: {}", descriptor.name, descriptor.support, descriptor.backend_note);
+            println!("    outputs: {}", descriptor.intended_outputs.join(", "));
+        }
+        if plan.has_planned_targets() {
+            println!("Plan status: valid selection; one or more requested target backends are still planned, not buildable yet.");
+        } else if plan.has_experimental_targets() {
+            println!("Plan status: valid selection; requested backends are experimental and require validation.");
+        } else {
+            println!("Plan status: all selected backends are marked supported.");
+        }
         return Ok(());
     }
 
