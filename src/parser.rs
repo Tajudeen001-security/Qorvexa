@@ -54,6 +54,11 @@ impl Parser {
         Self { tokens, current: 0, enum_variants: HashMap::new(), match_temp_counter: 0, import_aliases: HashMap::new() }
     }
 
+    /// Return package and standard-library import aliases declared by this module.
+    pub fn imports(&self) -> &HashMap<String, Vec<String>> {
+        &self.import_aliases
+    }
+
     pub fn parse(&mut self) -> Result<Vec<Stmt>, ParseError> {
         let mut statements = Vec::new();
         let mut module_body_started = false;
