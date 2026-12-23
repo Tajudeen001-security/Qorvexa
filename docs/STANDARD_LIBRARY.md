@@ -36,7 +36,7 @@ qorvexa run examples/standard_library.qvx
 - `std.strings`: `byte_length`, `length`, `is_empty`, `trim`, `reverse`, `contains`, `starts_with`, `ends_with`, `replace`, `split`, `split_whitespace`, `repeat`.
 - `std.encoding`: `hex_encode`, `hex_decode`.
 
-The interpreter and type checker validate the namespace/function name and infer return types. Runtime argument types and value limits are checked before dispatch. Qorvexa's current integer runtime is signed 64-bit, so standard-library results outside that range are rejected rather than truncated. In particular, `factorial` is callable only when its result fits the current Qorvexa integer type (inputs through 20).
+The tree-walking interpreter, semantic checker and type checker validate the namespace/function name; the type checker also checks arity and argument types and infers return types. Runtime value limits are checked before dispatch. The experimental IR bytecode VM does not yet execute these qualified standard-library calls. Qorvexa's current integer runtime is signed 64-bit, so standard-library results outside that range are rejected rather than truncated. In particular, `factorial` is callable only when its result fits the current Qorvexa integer type (inputs through 20).
 
 The generic `collections` APIs and UTC `time` APIs are currently available to Rust host integrations, but are not yet exposed as Qorvexa runtime values/functions. Source-level `use` imports, first-class module values, and custom package imports are not implemented yet.
 
