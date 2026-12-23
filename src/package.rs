@@ -85,6 +85,14 @@ pub fn resolve(manifest: &Path) -> Result<PackageGraph, String> {
     let root = visit(&manifest, None, &root_dir, &mut visiting, &mut visited)?;
     let mut packages = visited.into_values().collect::<Vec<_>>();
     packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
+    for pair in packages.windows(2) {
+        if pair[0].name == pair[1].name {
+            return Err(format!(
+                "package namespace '{}' resolves to multiple local packages; Qorvexa package namespaces must be unique",
+                pair[0].name
+            ));
+        }
+    }
     Ok(PackageGraph { root, packages, lockfile_path: root_dir.join(LOCKFILE) })
 }
 const LOCKFILE_VERSION: u64 = 2;
@@ -292,10 +300,26 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
 
 pub fn check(manifest: &Path) -> Result<PackageGraph, String> { resolve(manifest) }
 pub fn write_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
-    let graph = resolve(manifest)?; let content = lock_json(&graph)?;
+    use std::io::Write;
+
+    let graph = resolve(manifest)?;
+    let content = lock_json(&graph)?;
     let temporary = graph.lockfile_path.with_extension(format!("json.{}.tmp", std::process::id()));
-    fs::write(&temporary, content).map_err(|error| format!("cannot write temporary package lockfile: {error}"))?;
-    fs::rename(&temporary, &graph.lockfile_path).map_err(|error| format!("cannot atomically replace package lockfile: {error}"))?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| format!("cannot safely create temporary package lockfile '{}': {error}", temporary.display()))?;
+    if let Err(error) = file.write_all(content.as_bytes()).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("cannot finish writing temporary package lockfile: {error}"));
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&temporary, &graph.lockfile_path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("cannot atomically replace package lockfile: {error}"));
+    }
     Ok(graph)
 }
 pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
