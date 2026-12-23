@@ -33,6 +33,38 @@ impl Checker {
         }
     }
 
+    /// Register dependency exports so package source can be checked with normal
+    /// function-call and structure-name validation.
+    pub fn register_package_modules(
+        &mut self,
+        modules: &[(String, Vec<Stmt>)],
+    ) -> Result<(), CheckError> {
+        for (package, statements) in modules {
+            if package.is_empty() || package == "std" {
+                return Err(CheckError { message: format!("invalid package namespace '{package}'") });
+            }
+            for statement in statements {
+                match statement {
+                    Stmt::Function { name, parameters, .. } => {
+                        let qualified = format!("{package}.{name}");
+                        if self.functions.contains_key(&qualified) {
+                            return Err(CheckError { message: format!("package function '{qualified}' is registered more than once") });
+                        }
+                        self.functions.insert(qualified, FunctionSignature { parameters: parameters.len() });
+                    }
+                    Stmt::Struct { name, .. } => {
+                        let qualified = format!("{package}.{name}");
+                        if !self.structures.insert(qualified.clone()) {
+                            return Err(CheckError { message: format!("package structure '{qualified}' is registered more than once") });
+                        }
+                    }
+                    _ => return Err(CheckError { message: format!("package '{package}' may export only top-level functions and structures") }),
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn check(&mut self, statements: &[Stmt]) -> Result<(), CheckError> {
         // Register top-level function signatures first so calls can be checked
         // consistently even when a function is declared later in the file.
@@ -281,6 +313,33 @@ mod tests {
     fn rejects_user_functions_that_shadow_builtins() {
         assert!(check_source("fn to_string(value) { return value }").unwrap_err().contains("reserved built-in"));
         assert!(check_source("fn len(value) { return value }").unwrap_err().contains("reserved built-in"));
+    }
+
+
+    #[test]
+    fn checks_package_bodies_with_imported_dependency_signatures() {
+        let dependency = Parser::new(Lexer::new(
+            "fn double(value: integer) -> integer { return value * 2 } struct Point { x: integer }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let module = Parser::new(Lexer::new(
+            "use text as words; fn quadruple(value: integer) -> integer { return words.double(words.double(value)) } fn make(value: integer) -> words.Point { return words.Point { x: value } }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let modules = vec![("math".into(), module), ("text".into(), dependency)];
+        let mut checker = Checker::new();
+        checker.register_package_modules(&modules).unwrap();
+        assert!(checker.check(&modules[0].1).is_ok());
+        assert!(checker.check(&modules[1].1).is_ok());
+    }
+
+    #[test]
+    fn rejects_unknown_cross_package_calls_in_package_bodies() {
+        let module = Parser::new(Lexer::new(
+            "use text; fn bad(value: integer) { return text.missing(value) }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let modules = vec![("math".into(), module)];
+        let mut checker = Checker::new();
+        checker.register_package_modules(&modules).unwrap();
+        assert!(checker.check(&modules[0].1).unwrap_err().message.contains("undefined function 'text.missing'"));
     }
 
     #[test]
