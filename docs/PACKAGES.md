@@ -1,6 +1,6 @@
 # Qorvexa local packages
 
-Qorvexa currently supports a local-first package graph. Each package has a qorvexa.package.json manifest. Dependencies use explicit local directory paths and exact versions; remote registry resolution is not implemented.
+Qorvexa supports a local-first package graph with optional source entrypoints. Each package has a `qorvexa.package.json` manifest. Dependencies use explicit local directory paths and exact versions; remote registry resolution is not implemented.
 
 ## Package manifest
 
@@ -9,13 +9,16 @@ Qorvexa currently supports a local-first package graph. Each package has a qorve
   "schemaVersion": 1,
   "name": "my-app",
   "version": "1.0.0",
+  "source": "src/lib.qvx",
   "dependencies": {
     "math-kit": { "path": "packages/math-kit", "version": "2.1.0" }
   }
 }
 ```
 
-The dependency path is relative to the package containing the manifest. Parent-directory traversal, absolute paths, symlinks escaping the root package directory, invalid names, missing packages, version mismatches and dependency cycles are rejected.
+The optional `source` field declares the package's Qorvexa module entrypoint. It must be a relative path ending in `.qvx`, resolve to a regular file inside that package, and be no larger than 4 MiB. Symlinks escaping the package directory, absolute paths, parent traversal, missing files and non-Qorvexa extensions are rejected. Packages without a `source` field remain valid graph-only packages.
+
+Dependency paths are relative to the package containing the manifest. The resolver rejects symlinks escaping the root package directory, invalid names, missing packages, version mismatches and dependency cycles.
 
 ## Commands
 
@@ -23,10 +26,11 @@ The dependency path is relative to the package containing the manifest. Parent-d
 qorvexa pkg-check qorvexa.package.json
 qorvexa pkg-lock qorvexa.package.json
 qorvexa pkg-verify-lock qorvexa.package.json
+qorvexa pkg-modules qorvexa.package.json
 ```
 
-pkg-check validates the complete local dependency graph. pkg-lock writes a deterministic qorvexa.lock.json containing package names, exact versions, manifest paths and dependency relationships. Commit the lockfile with the project. pkg-verify-lock recomputes the graph and rejects a missing, modified or stale lockfile.
+`pkg-check` validates the complete local dependency graph. `pkg-lock` writes a deterministic `qorvexa.lock.json` containing package names, exact versions, manifest paths, optional source entrypoints and dependency relationships. Commit the lockfile with the project. `pkg-verify-lock` recomputes the graph and rejects a missing, modified or stale lockfile. `pkg-modules` resolves the graph and loads all declared `.qvx` entrypoint files as bounded UTF-8 source text, in deterministic package order.
 
 ## Current boundaries
 
-This is a package graph and lockfile foundation, not yet a complete package distribution service. It does not download remote packages, publish packages, run install scripts, compile dependencies, or claim cryptographic integrity of package contents. The lockfile records deterministic resolution metadata, not content hashes. Registry authentication, signed packages, content-addressed integrity, semantic-version ranges, caching and publishing remain future work.
+This milestone provides safe package source discovery and loading, not executable cross-package imports. The loader does not parse, link, namespace, type-check or execute dependency exports; the existing `use` syntax still supports only the built-in standard-library modules. Those are the next module-system stages. Remote downloads, publishing, install scripts, cryptographic content integrity, semantic-version ranges and package caching are also not implemented. The lockfile records deterministic resolution metadata, not content hashes.
