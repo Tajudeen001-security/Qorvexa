@@ -525,8 +525,14 @@ pub fn link_loaded_modules(graph: &PackageGraph, modules: &[ResolvedModule]) -> 
         let Some(package) = graph.packages.iter().find(|package| package.name == module.package_name) else {
             return Err(format!("loaded module '{}' is not part of the resolved package graph", module.package_name));
         };
-        if package.version != module.package_version || package.manifest_path == graph.root.manifest_path {
-            return Err(format!("loaded module '{}' does not match its resolved package identity", module.package_name));
+        if package.version != module.package_version
+            || package.manifest_path == graph.root.manifest_path
+            || package.source_path.as_ref() != Some(&module.source_path)
+        {
+            return Err(format!(
+                "loaded module '{}' does not match its resolved package name, version and source path",
+                module.package_name
+            ));
         }
         for name in &module.functions {
             let parameter_count = module.function_arities.get(name).copied();
@@ -902,6 +908,11 @@ pub fn validate_package_imports(
 
         let error = link_loaded_modules(&graph, &[]).unwrap_err();
         assert!(error.contains("exactly one loaded source module"));
+
+        let mut tampered_modules = modules.clone();
+        tampered_modules[0].source_path = root.join("main.qvx");
+        let error = link_loaded_modules(&graph, &tampered_modules).unwrap_err();
+        assert!(error.contains("source path"));
         fs::remove_dir_all(root).unwrap();
     }
 
