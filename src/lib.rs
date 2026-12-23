@@ -7,3 +7,5 @@ pub mod qx_ui;
 pub mod qx_raster;
 pub mod qx_native_ffi;
 pub mod android_jni;
+
+pub mod package;
