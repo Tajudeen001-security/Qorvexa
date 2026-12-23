@@ -18,7 +18,7 @@ The first-party standard library now has native foundations for strings, checked
 qorvexa stdlib
 ```
 
-These APIs are currently exposed through the Rust library; direct imports and calls from `.qvx` programs are not wired yet. See `docs/STANDARD_LIBRARY.md` for implemented APIs and limits.
+Qualified calls to the `std.math`, `std.strings`, and `std.encoding` namespaces are now available in `.qvx` programs through the interpreter, semantic checker and type checker. The generic `collections` and UTC `time` modules remain host-library-only; source-level `use` imports are not implemented yet. See `docs/STANDARD_LIBRARY.md` for callable functions and limits.
 ## Qorvexa local package manager
 
 The first package manager foundation resolves local package dependencies using exact versions, validates the dependency graph and rejects unsafe paths, version mismatches and cycles. It writes a deterministic qorvexa.lock.json and can verify that lockfile later.
