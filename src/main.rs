@@ -161,7 +161,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-css-dark <source.qvx> Emit responsive dark-theme component CSS");
     eprintln!("  {program} targets           List planned compilation targets");
     eprintln!("  {program} target-plan <web,android,ios,desktop,server> Validate a shared-source multi-platform build plan");
-    eprintln!("  {program} pkg-check <qorvexa.package.json> Validate a local package dependency graph");
+    eprintln!("  {program} pkg-check <qorvexa.package.json> Validate package graph, imports, semantics and types");
     eprintln!("  {program} pkg-lock <qorvexa.package.json> Resolve local packages and write a deterministic lockfile");
     eprintln!("  {program} pkg-verify-lock <qorvexa.package.json> Verify the committed package lockfile");
     eprintln!("  {program} pkg-modules <qorvexa.package.json> Safely load and list declared local .qvx module sources");
