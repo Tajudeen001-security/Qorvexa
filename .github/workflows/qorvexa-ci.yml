@@ -1,9 +1,9 @@
 name: Qorvexa Rust CI
 
+# Automatic runs are intentionally disabled while the project preserves its
+# limited Actions allowance. Maintainers may run this workflow manually when
+# the repository is ready for a full Rust build and test pass.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
