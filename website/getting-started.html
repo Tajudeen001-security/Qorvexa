@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090d18">
+<meta name="description" content="Install Qorvexa, run your first .qvx program, and create a local project.">
+<title>Get started with Qorvexa</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+.start-wrap{max-width:1040px;margin:auto;padding:64px 7vw 90px}.start-hero{padding:55px 0 42px}.start-hero h1{font-size:clamp(42px,6vw,70px);letter-spacing:-3px;line-height:1.06;margin:18px 0}.start-hero p{max-width:690px;color:var(--muted);font-size:15px;line-height:1.9}.start-cta{display:flex;gap:12px;flex-wrap:wrap;margin:25px 0}.start-section{border-top:1px solid var(--line);padding:32px 0;display:grid;grid-template-columns:200px 1fr;gap:32px}.start-index{font:10px var(--mono);letter-spacing:1.3px;color:var(--cyan)}.start-section h2{font-size:24px;margin:0 0 12px}.start-section p,.start-section li{color:#a8b5c8;font-size:13px;line-height:1.9}.start-section pre{white-space:pre-wrap;overflow:auto;background:#080f1b;border:1px solid #26354d;border-radius:9px;padding:18px;color:#d4e2f4;font:12px/1.9 var(--mono)}.start-section code{color:#d8eaff}.start-note{border-left:2px solid var(--violet);padding:12px 16px;background:#a99aff0b;color:#b6c2d2;font-size:12px;line-height:1.8;margin:18px 0}.start-links{display:flex;gap:18px;flex-wrap:wrap;margin-top:22px}.start-links a{color:var(--cyan);font-size:12px}.start-table{width:100%;border-collapse:collapse;margin:18px 0}.start-table td,.start-table th{padding:11px;border-bottom:1px solid var(--line);text-align:left;font-size:12px}.start-table th{color:var(--cyan)}@media(max-width:650px){.start-wrap{padding:42px 6vw}.start-section{grid-template-columns:1fr;gap:12px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+<a class="brand" href="/"><span class="brand-mark">Q</span><span>QORVEXA<small>LANGUAGE · FRAMEWORK · TOOLCHAIN</small></span></a>
+<nav><a href="/">Home</a><a href="/learn.html">Learn</a><a href="/#playground">Playground</a></nav>
+<a class="top-cta" href="https://github.com/Tajudeen001-security/Qorvexa" target="_blank" rel="noreferrer">Source code ↗</a>
+</header>
+<main class="start-wrap">
+<section class="start-hero">
+<div class="eyebrow"><i></i> QORVEXA DEVELOPER PREVIEW</div>
+<h1>Write your first<br><em>Qorvexa program.</em></h1>
+<p>Install the command-line tool, run a real <code>.qvx</code> program, and create an application. Qorvexa is an experimental language and first-party ecosystem; this guide clearly separates the working core from features still under development.</p>
+<div class="start-cta"><a class="primary" href="#install">Install and build →</a><a class="secondary" href="/learn.html">Explore lessons</a></div>
+<div class="start-note">The hosted browser runner is currently disabled while its isolated runner image and platform security configuration are completed. You can use the local CLI today. Do not run untrusted programs with the experimental interpreter or VM.</div>
+</section>
+<section class="start-section" id="install">
+<div class="start-index">01 / INSTALL</div>
+<div>
+<h2>Install the toolchain</h2>
+<p>Qorvexa is currently built from source with the stable Rust toolchain and Cargo. Install Rust for your operating system from the official Rust website, then open a terminal and check:</p>
+<pre>rustc --version
+cargo --version</pre>
+<p>On Debian or Ubuntu, install the native build prerequisites before compiling:</p>
+<pre>sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libssl-dev</pre>
+<p>Windows users can install Rust using the official rustup installer. macOS users can use the official rustup installation instructions.</p>
+<div class="start-links"><a href="https://www.rust-lang.org/tools/install" target="_blank" rel="noreferrer">Official Rust installation ↗</a><a href="https://doc.rust-lang.org/cargo/" target="_blank" rel="noreferrer">Cargo documentation ↗</a></div>
+</div>
+</section>
+<section class="start-section">
+<div class="start-index">02 / BUILD</div>
+<div>
+<h2>Download and compile Qorvexa</h2>
+<pre>git clone https://github.com/Tajudeen001-security/Qorvexa.git
+cd Qorvexa
+cargo build --release</pre>
+<p>Run the sample program and inspect its output:</p>
+<pre>cargo run -- run examples/hello.qvx
+cargo run -- check examples/hello.qvx
+cargo run -- vm examples/hello.qvx</pre>
+<p>Run the test suite when preparing a source change:</p>
+<pre>cargo test</pre>
+<div class="start-note">The bytecode VM is experimental and is not a native-code compiler. Successful local builds do not mean every platform target is supported.</div>
+</div>
+</section>
+<section class="start-section">
+<div class="start-index">03 / FIRST APP</div>
+<div>
+<h2>Create your own Qorvexa project</h2>
+<p>Once the CLI is installed in your Cargo binary directory, create a starter application from any working directory:</p>
+<pre>cargo install --path .
+qorvexa new hello-world
+cd hello-world
+qorvexa pkg-check qorvexa.package.json
+qorvexa pkg-run qorvexa.package.json</pre>
+<p>The generated project includes a package manifest, deterministic lockfile, Qorvexa source entrypoint and README. You can also execute it with the experimental VM:</p>
+<pre>qorvexa pkg-vm qorvexa.package.json</pre>
+<p>The generator will refuse to overwrite an existing project directory.</p>
+</div>
+</section>
+<section class="start-section">
+<div class="start-index">04 / COMMANDS</div>
+<div>
+<h2>Useful commands</h2>
+<table class="start-table">
+<thead><tr><th>Command</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>qorvexa run file.qvx</code></td><td>Type-checks and runs a program in the interpreter.</td></tr>
+<tr><td><code>qorvexa check file.qvx</code></td><td>Checks syntax, names and types.</td></tr>
+<tr><td><code>qorvexa ir file.qvx</code></td><td>Prints validated intermediate representation.</td></tr>
+<tr><td><code>qorvexa vm file.qvx</code></td><td>Runs through the experimental bytecode VM.</td></tr>
+<tr><td><code>qorvexa stdlib</code></td><td>Lists standard-library foundations.</td></tr>
+<tr><td><code>qorvexa framework</code></td><td>Lists first-party framework contracts.</td></tr>
+<tr><td><code>qorvexa targets</code></td><td>Lists target support levels.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="start-section">
+<div class="start-index">05 / STATUS</div>
+<div>
+<h2>Know what is ready</h2>
+<p>The documented core includes variables, expressions, functions, type annotations, structures, lists, control flow, enums/matches, selected standard-library imports and local package modules. Local package execution is supported in the interpreter and experimental VM with visibility and type checks.</p>
+<p>Remote package registries, native-code generation, full Android/iOS/desktop backends, finished native UI renderers, and production AI/cloud/security services are not complete. Several wider ecosystem modules are contracts or host-integration foundations.</p>
+<p>Use the repository documentation as the source of truth for current feature boundaries.</p>
+<div class="start-links"><a href="https://github.com/Tajudeen001-security/Qorvexa/blob/main/README.md" target="_blank" rel="noreferrer">Project status ↗</a><a href="https://github.com/Tajudeen001-security/Qorvexa/blob/main/SPECIFICATION.md" target="_blank" rel="noreferrer">Language specification ↗</a><a href="https://github.com/Tajudeen001-security/Qorvexa/blob/main/docs/GETTING_STARTED.md" target="_blank" rel="noreferrer">Text installation guide ↗</a></div>
+</div>
+</section>
+</main>
+<footer><a class="brand" href="/"><span class="brand-mark">Q</span><span>QORVEXA<small>BY JAGX & JRILICENSE</small></span></a><span>One Language. Every Possibility.</span><a href="https://github.com/Tajudeen001-security/Qorvexa" target="_blank" rel="noreferrer">Source repository ↗</a></footer>
+</body>
+</html>
