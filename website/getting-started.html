@@ -66,7 +66,7 @@ qorvexa new hello-world
 cd hello-world
 qorvexa pkg-check qorvexa.package.json
 qorvexa pkg-run qorvexa.package.json</pre>
-<p>The generated project includes a package manifest, deterministic lockfile, Qorvexa source entrypoint and README. You can also execute it with the experimental VM:</p>
+<p>The generated project includes a package manifest, deterministic lockfile, Qorvexa source entrypoint and README. <code>pkg-check</code> validates the package graph, source modules, imports, semantic rules and types without running the program. You can also execute it with the experimental VM:</p>
 <pre>qorvexa pkg-vm qorvexa.package.json</pre>
 <p>The generator will refuse to overwrite an existing project directory.</p>
 </div>
