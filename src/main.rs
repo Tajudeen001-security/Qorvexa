@@ -82,6 +82,7 @@ fn usage(program: &str) {
     eprintln!("  {program} target-plan <web,android,ios,desktop,server> Validate a shared-source multi-platform build plan");
     eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
     eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
+    eprintln!("  {program} project-serve <qorvexa.project.json> [address] Run the manifest backend on loopback by default");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -207,6 +208,51 @@ fn run_playground_stdin() -> Result<(), String> {
     let result = playground::run_source(&source, limits);
     println!("{}", result.to_json());
     if result.success { Ok(()) } else { Err("playground execution failed; see JSON diagnostic on stdout".into()) }
+}
+
+
+fn run_http_server(
+    address: &str,
+    app: &framework::ApplicationDefinition,
+    handlers_source: &str,
+) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("cannot start Qorvexa Tokio runtime: {error}"))?;
+    let shutdown_signal = async {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut terminate = match signal(SignalKind::terminate()) {
+                Ok(signal) => signal,
+                Err(error) => {
+                    eprintln!("cannot register Qorvexa SIGTERM handler: {error}");
+                    return;
+                }
+            };
+            tokio::select! {
+                result = tokio::signal::ctrl_c() => {
+                    if let Err(error) = result {
+                        eprintln!("Qorvexa Ctrl-C signal listener failed: {error}");
+                    }
+                }
+                _ = terminate.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            if let Err(error) = tokio::signal::ctrl_c().await {
+                eprintln!("Qorvexa Ctrl-C signal listener failed: {error}");
+            }
+        }
+        println!("Qorvexa shutdown signal received; draining active requests...");
+    };
+    let result = runtime.block_on(server::serve_async_with_shutdown(
+        address, app, handlers_source, shutdown_signal
+    ));
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    result
 }
 
 fn run() -> Result<(), String> {
@@ -390,6 +436,25 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
+    if (args.len() == 3 || args.len() == 4) && args[1] == "project-serve" {
+        let project_path = std::path::Path::new(&args[2]);
+        let address = args.get(3).map(String::as_str).unwrap_or("127.0.0.1:3000");
+        let project = project::load_and_validate(project_path)?;
+        if !project.target_plan.targets.iter().any(|target| target.name == "server") {
+            return Err("project-serve requires the 'server' target in the project manifest".into());
+        }
+        let handlers_path = project.manifest.handlers_source.as_ref()
+            .ok_or_else(|| "project-serve requires 'handlersSource' in the project manifest".to_string())?;
+        let app_source = read_source(&project.manifest.app_source.to_string_lossy())?;
+        let handlers_source = read_source(&handlers_path.to_string_lossy())?;
+        let app = framework::parse_application_source(&app_source)
+            .map_err(|error| format!("{}: framework application error: {error}", project.manifest.app_source.display()))?;
+        println!("Starting Qorvexa project backend: {}", project.manifest.name);
+        println!("Application: {}; routes: {}", project.application_name, project.route_count);
+        println!("Listening on {address} (experimental HTTP host; loopback is the default)");
+        return run_http_server(address, &app, &handlers_source);
+    }
+
     if (args.len() == 4 || args.len() == 5) && args[1] == "serve" {
         let app_path = args[2].as_str();
         let handlers_path = args[3].as_str();
@@ -398,46 +463,7 @@ fn run() -> Result<(), String> {
         let handlers_source = read_source(handlers_path)?;
         let app = framework::parse_application_source(&app_source)
             .map_err(|error| format!("{app_path}: framework application error: {error}"))?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| format!("cannot start Qorvexa Tokio runtime: {error}"))?;
-        let shutdown_signal = async {
-            #[cfg(unix)]
-            {
-                use tokio::signal::unix::{signal, SignalKind};
-                let mut terminate = match signal(SignalKind::terminate()) {
-                    Ok(signal) => signal,
-                    Err(error) => {
-                        eprintln!("cannot register Qorvexa SIGTERM handler: {error}");
-                        return;
-                    }
-                };
-                tokio::select! {
-                    result = tokio::signal::ctrl_c() => {
-                        if let Err(error) = result {
-                            eprintln!("Qorvexa Ctrl-C signal listener failed: {error}");
-                        }
-                    }
-                    _ = terminate.recv() => {}
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                if let Err(error) = tokio::signal::ctrl_c().await {
-                    eprintln!("Qorvexa Ctrl-C signal listener failed: {error}");
-                }
-            }
-            println!("Qorvexa shutdown signal received; draining active requests...");
-        };
-        let result = runtime.block_on(server::serve_async_with_shutdown(
-            address, &app, &handlers_source, shutdown_signal
-        ));
-        // Tokio cannot forcibly stop an interpreter call already running in
-        // spawn_blocking. Bound runtime teardown so a stuck handler cannot make
-        // process shutdown wait forever after the connection-task grace period.
-        runtime.shutdown_timeout(std::time::Duration::from_secs(1));
-        return result;
+        return run_http_server(address, &app, &handlers_source);
     }
 
     if (args.len() == 6 || args.len() == 7) && args[1] == "app-exec" {
