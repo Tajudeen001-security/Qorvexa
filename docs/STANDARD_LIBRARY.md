@@ -42,7 +42,7 @@ qorvexa vm examples/standard_library.qvx
 
 The tree-walking interpreter and bytecode VM share the same standard-library dispatcher, keeping function behaviour and runtime errors consistent. The semantic checker validates known function names; the type checker also checks arity and argument types and infers return types. The VM additionally applies its configured string-result size limit. Qorvexa's current integer runtime is signed 64-bit, so standard-library results outside that range are rejected rather than truncated. In particular, `factorial` is callable only when its result fits the current Qorvexa integer type (inputs through 20).
 
-The generic `collections` APIs and UTC `time` APIs are currently available to Rust host integrations, but are not yet exposed as Qorvexa runtime values/functions. Source-level imports currently cover the built-in `std.math`, `std.strings`, and `std.encoding` modules only. Imports must appear at module scope, and aliases are unique within a source file. First-class module values and custom package imports are not implemented yet.
+The generic `collections` APIs and UTC `time` APIs are currently available to Rust host integrations, but are not yet exposed as Qorvexa runtime values/functions. Source-level imports currently cover the built-in `std.math`, `std.strings`, and `std.encoding` modules only. Imports must appear at module scope and before code that uses their aliases; aliases are unique within a source file and cannot be redeclared as variables, functions, or structures. First-class module values and custom package imports are not implemented yet.
 
 ## Remaining standard-library work
 
