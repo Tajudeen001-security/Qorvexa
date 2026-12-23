@@ -170,8 +170,14 @@ impl Checker {
             }
             Expr::Call { callee, arguments } => {
                 for argument in arguments { self.check_expr(argument)?; }
-                if let Expr::Variable(name) = callee.as_ref() {
-                    if name == "len" || name == "print" || name == "type_of" || name == "to_string" {
+                if let Some(name) = qualified_callee_name(callee) {
+                    if name.starts_with("std.") {
+                        if !is_known_standard_library_function(&name) {
+                            return Err(CheckError { message: format!("unknown Qorvexa standard-library function '{name}'") });
+                        }
+                        return Ok(());
+                    }
+                    if matches!(callee.as_ref(), Expr::Variable(_)) && (name == "len" || name == "print" || name == "type_of" || name == "to_string") {
                         if arguments.len() != 1 {
                             return Err(CheckError { message: format!("{name} expects 1 argument, received {}", arguments.len()) });
                         }
@@ -195,6 +201,28 @@ impl Checker {
     fn lookup(&self, name: &str) -> Option<&Binding> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
+}
+
+
+fn qualified_callee_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Variable(name) => Some(name.clone()),
+        Expr::Get { object, name } => Some(format!("{}.{}", qualified_callee_name(object)?, name)),
+        _ => None,
+    }
+}
+
+fn is_known_standard_library_function(name: &str) -> bool {
+    matches!(name,
+        "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
+        "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" | "std.math.factorial" |
+        "std.math.pow_i64" | "std.math.clamp" | "std.math.approximately_equal" |
+        "std.strings.byte_length" | "std.strings.length" | "std.strings.is_empty" |
+        "std.strings.trim" | "std.strings.reverse" | "std.strings.split_whitespace" |
+        "std.strings.contains" | "std.strings.starts_with" | "std.strings.ends_with" |
+        "std.strings.replace" | "std.strings.split" | "std.strings.repeat" |
+        "std.encoding.hex_encode" | "std.encoding.hex_decode"
+    )
 }
 
 #[cfg(test)]
