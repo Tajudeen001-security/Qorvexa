@@ -980,6 +980,43 @@ mod tests {
         assert!(response.ends_with("Hello from async Qorvexa"));
     }
 
+    #[tokio::test]
+    async fn static_dev_host_serves_binary_assets_and_head_lengths() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        let root = std::env::temp_dir().join(format!("qorvexa-static-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(root.join("index.html"), b"home").unwrap();
+        std::fs::write(root.join("assets/logo.png"), [0u8, 255, 1, 2]).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let root_for_server = root.clone();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                serve_static_connection(&mut stream, &root_for_server).await.unwrap();
+            }
+        });
+
+        let mut get = tokio::net::TcpStream::connect(address).await.unwrap();
+        get.write_all(b"GET /assets/logo.png HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let mut get_response = Vec::new();
+        get.read_to_end(&mut get_response).await.unwrap();
+        assert!(get_response.windows(24).any(|part| part == b"Content-Type: image/png"));
+        assert!(get_response.ends_with(&[0, 255, 1, 2]));
+
+        let mut head = tokio::net::TcpStream::connect(address).await.unwrap();
+        head.write_all(b"HEAD /assets/logo.png HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let mut head_response = Vec::new();
+        head.read_to_end(&mut head_response).await.unwrap();
+        let head_text = String::from_utf8(head_response).unwrap();
+        assert!(head_text.contains("Content-Length: 4\r\n"));
+        assert!(head_text.ends_with("\r\n\r\n"));
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn parses_http_request_line_and_headers() {
         let head = parse_head("POST /items?limit=2 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\n").unwrap();
