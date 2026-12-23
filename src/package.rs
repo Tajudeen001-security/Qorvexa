@@ -630,6 +630,25 @@ mod vm_link_tests {
     }
 
     #[test]
+    fn executes_cross_package_calls_and_imported_structures_in_vm() {
+        let text = Parser::new(Lexer::new(
+            "struct Point { x: integer } fn double(value: integer) -> integer { return value * 2 }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let math = Parser::new(Lexer::new(
+            "use text as words; fn quadruple(value: integer) -> integer { return words.double(words.double(value)) } fn make(value: integer) -> words.Point { return words.Point { x: value } }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let root = Parser::new(Lexer::new(
+            "use math; print(math.quadruple(3)); print(math.make(8).x)",
+        ).scan_tokens().unwrap()).parse().unwrap();
+
+        let program = lower_linked_program(
+            &[("math".into(), math), ("text".into(), text)],
+            &root,
+        ).unwrap();
+        assert_eq!(Vm::new().run(&program).unwrap(), vec!["12", "8"]);
+    }
+
+    #[test]
     fn offsets_labels_across_multiple_package_modules_for_vm() {
         let first = Parser::new(Lexer::new(
             "fn twice(value: integer) -> integer { if (value > 0) { return value * 2 } else { return 0 } }",
