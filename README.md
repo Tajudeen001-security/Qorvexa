@@ -572,3 +572,10 @@ The Android JNI module now exposes native session lifecycle entry points in src/
 The versioned native ABI now supports both event egress and action ingress. QxNativeAccessibilityActionV1 defines stable action IDs for focus, clear-focus, activate, set-text, and set-checked. decode_native_accessibility_action_v1 validates ABI version, structure size, bounded path length, null-pointer/length consistency, UTF-8 text, and Boolean values before producing a Qorvexa action for QxUiSession::dispatch_accessibility_action. The Android module provides QorvexaNativeAccessibilityActionSink and a typed QorvexaNativeActionPort that a JNI implementation can connect to this contract. The decoder's regression tests cover all action kinds and malformed payloads.
 
 The Android AccessibilityNodeProvider, JNI session/action bridge, and semantic snapshot publisher are now implemented as source modules, but the consuming app still needs to wire the host view, build/package the native libraries, marshal calls on its chosen UI/runtime thread, and pass emulator/real-device TalkBack tests. iOS UIAccessibility and desktop screen-reader adapters remain future platform work.
+
+
+Android JNI sessions now expose a bounded viewport-resize operation. The host
+can call it after Android view measurement or rotation; Qorvexa recomputes its
+logical layout and refreshes accessibility-node bounds. This is a source-level
+integration step: native library compilation and emulator/physical-device
+rotation tests are still pending.
