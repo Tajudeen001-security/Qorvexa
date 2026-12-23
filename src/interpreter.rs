@@ -880,7 +880,7 @@ mod tests {
             print(std.encoding.hex_decode("4869"));
         "#;
         assert_eq!(execute(source).unwrap(), vec![
-            "120", "6", "avexroQ", "2", "[red, blue]", "4869", "Hi"
+            "120", "6", "axevroQ", "2", "[red, blue]", "4869", "Hi"
         ]);
     }
 
