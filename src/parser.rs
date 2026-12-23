@@ -104,6 +104,9 @@ impl Parser {
         } else {
             module.clone()
         };
+        if matches!(alias.as_str(), "std" | "print" | "len" | "type_of" | "to_string") {
+            return Err(self.error_here(&format!("'{alias}' cannot be used as an import alias")));
+        }
         if self.import_aliases.contains_key(&alias) {
             return Err(self.error_here(&format!("import alias '{alias}' is already declared")));
         }
@@ -114,6 +117,7 @@ impl Parser {
 
     fn struct_declaration(&mut self) -> Result<Stmt, ParseError> {
         let name = self.consume_identifier("expected structure name")?;
+        self.reject_import_alias_collision(&name)?;
         self.consume(&TokenKind::LeftBrace, "expected '{' after structure name")?;
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
@@ -255,6 +259,7 @@ impl Parser {
 
     fn function(&mut self) -> Result<Stmt, ParseError> {
         let name = self.consume_identifier("expected function name")?;
+        self.reject_import_alias_collision(&name)?;
         self.consume(&TokenKind::LeftParen, "expected '(' after function name")?;
         let mut parameters = Vec::new();
         let mut parameter_types = Vec::new();
@@ -283,6 +288,7 @@ impl Parser {
 
     fn let_declaration(&mut self, mutable: bool) -> Result<Stmt, ParseError> {
         let name = self.consume_identifier("expected variable name")?;
+        self.reject_import_alias_collision(&name)?;
         let type_annotation = if self.matches(&[TokenKind::Colon]) {
             Some(self.type_annotation()?)
         } else {
@@ -554,6 +560,18 @@ impl Parser {
         }
     }
 
+    fn reject_import_alias_collision(&self, name: &str) -> Result<(), ParseError> {
+        if self.import_aliases.contains_key(name) {
+            let token = self.previous();
+            return Err(ParseError {
+                message: format!("'{name}' is already reserved by an imported module alias"),
+                line: token.line,
+                column: token.column,
+            });
+        }
+        Ok(())
+    }
+
     fn consume_identifier(&mut self, message: &str) -> Result<String, ParseError> {
         let token = self.advance().clone();
         match token.kind {
@@ -710,6 +728,8 @@ mod tests {
     fn rejects_unknown_duplicate_and_nested_imports() {
         assert!(parse("use std.filesystem").unwrap_err().message.contains("unknown import module"));
         assert!(parse("use std.math; use std.math as math").unwrap_err().message.contains("already declared"));
+        assert!(parse("use std.math; let math = 2").unwrap_err().message.contains("reserved by an imported module alias"));
+        assert!(parse("use std.math as std").unwrap_err().message.contains("cannot be used as an import alias"));
         assert!(parse("if (true) { use std.math }").unwrap_err().message.contains("only allowed at module scope"));
     }
 
