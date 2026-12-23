@@ -581,6 +581,32 @@ integration step: native library compilation and emulator/physical-device
 rotation tests are still pending.
 
 
+## Shared application project manifest
+
+Qorvexa now has a versioned JSON project manifest so one project can declare its shared application source, optional backend handlers, runtime directory and intended targets.
+
+Example:
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Acme",
+  "version": "1.0.0",
+  "appSource": "src/app.qvx",
+  "handlersSource": "src/handlers.qvx",
+  "runtimeDir": "website/runtime",
+  "targets": ["web", "server", "android", "ios", "desktop"]
+}
+```
+
+Validate it with:
+
+```bash
+qorvexa project-check qorvexa.project.json
+```
+
+The validator checks manifest fields, target names, application declarations, optional handler bindings and project-contained paths (including symlink escape checks). It produces a target plan; it does not claim to build all selected targets. See [docs/PROJECT_MANIFEST.md](docs/PROJECT_MANIFEST.md) for the schema and current target maturity.
+
 ## Universal, single-source application direction
 
 Qorvexa's intended application model is one project with shared language modules,
