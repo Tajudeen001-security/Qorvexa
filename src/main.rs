@@ -83,6 +83,7 @@ fn usage(program: &str) {
     eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
     eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
     eprintln!("  {program} project-serve <qorvexa.project.json> [address] Run the manifest backend on loopback by default");
+    eprintln!("  {program} dev <qorvexa.project.json> [web-address] [api-address] Build web assets and run both local servers");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -253,6 +254,101 @@ fn run_http_server(
     ));
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
     result
+}
+
+
+async fn wait_for_dev_shutdown(mut receiver: tokio::sync::watch::Receiver<bool>) {
+    while !*receiver.borrow() {
+        if receiver.changed().await.is_err() { break; }
+    }
+}
+
+fn run_project_dev(
+    project_path: &std::path::Path,
+    web_address: &str,
+    api_address: &str,
+) -> Result<(), String> {
+    let project = project::load_and_validate(project_path)?;
+    if !project.target_plan.targets.iter().any(|target| target.name == "web" || target.name == "browser") {
+        return Err("qorvexa dev requires the 'web' target in the project manifest".into());
+    }
+    if !project.target_plan.targets.iter().any(|target| target.name == "server") {
+        return Err("qorvexa dev requires the 'server' target in the project manifest".into());
+    }
+    let handlers_path = project.manifest.handlers_source.as_ref()
+        .ok_or_else(|| "qorvexa dev requires 'handlersSource' in the project manifest".to_string())?;
+    let runtime_dir = project.manifest.runtime_dir.as_ref()
+        .ok_or_else(|| "qorvexa dev requires a browser runtime directory".to_string())?;
+    let root = project.manifest_path.parent()
+        .ok_or_else(|| "project manifest has no parent directory".to_string())?;
+    let output_dir = root.join(".qorvexa/dev-web");
+    fs::create_dir_all(&output_dir)
+        .map_err(|error| format!("cannot create development output '{}': {error}", output_dir.display()))?;
+    let canonical_root = std::fs::canonicalize(root).map_err(|error| error.to_string())?;
+    let canonical_output = std::fs::canonicalize(&output_dir)
+        .map_err(|error| format!("cannot resolve development output: {error}"))?;
+    if !canonical_output.starts_with(&canonical_root) {
+        return Err("Qorvexa development output resolves outside the project directory".into());
+    }
+
+    let app_source = read_source(&project.manifest.app_source.to_string_lossy())?;
+    let handlers_source = read_source(&handlers_path.to_string_lossy())?;
+    let app = framework::parse_application_source(&app_source)
+        .map_err(|error| format!("{}: framework application error: {error}", project.manifest.app_source.display()))?;
+    let report = build::build_browser_application(
+        &app, &project.manifest.app_source, &canonical_output, runtime_dir
+    )?;
+    println!("Qorvexa development build ready: {}", project.manifest.name);
+    println!("Web assets: {}", report.output_dir.display());
+    println!("Frontend: http://{web_address}");
+    println!("Backend:  http://{api_address}");
+    println!("Press Ctrl-C to stop both servers.");
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("cannot start Qorvexa Tokio runtime: {error}"))?;
+    runtime.block_on(async move {
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let backend_app = app.clone();
+        let backend_handlers = handlers_source.clone();
+        let backend_address = api_address.to_owned();
+        let backend_shutdown = wait_for_dev_shutdown(shutdown_rx.clone());
+        let frontend_root = report.output_dir.clone();
+        let frontend_address = web_address.to_owned();
+        let frontend_shutdown = wait_for_dev_shutdown(shutdown_rx);
+        let backend = server::serve_async_with_shutdown(
+            &backend_address, &backend_app, &backend_handlers, backend_shutdown
+        );
+        let frontend = server::serve_static_async_with_shutdown(
+            &frontend_address, &frontend_root, frontend_shutdown
+        );
+        let signal = async move {
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{signal, SignalKind};
+                let mut terminate = signal(SignalKind::terminate())
+                    .map_err(|error| format!("cannot register Qorvexa SIGTERM handler: {error}"))?;
+                tokio::select! {
+                    result = tokio::signal::ctrl_c() => {
+                        result.map_err(|error| format!("Qorvexa Ctrl-C listener failed: {error}"))?;
+                    }
+                    _ = terminate.recv() => {}
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                tokio::signal::ctrl_c().await
+                    .map_err(|error| format!("Qorvexa Ctrl-C listener failed: {error}"))?;
+            }
+            let _ = shutdown_tx.send(true);
+            Ok::<(), String>(())
+        };
+        tokio::try_join!(backend, frontend, signal)?;
+        Ok::<(), String>(())
+    })?;
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    Ok(())
 }
 
 fn run() -> Result<(), String> {
@@ -434,6 +530,13 @@ fn run() -> Result<(), String> {
             println!("  {:<10} {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
         }
         return Ok(());
+    }
+
+    if (args.len() >= 3 && args.len() <= 5 && args[1] == "dev") {
+        let project_path = std::path::Path::new(&args[2]);
+        let web_address = args.get(3).map(String::as_str).unwrap_or("127.0.0.1:4173");
+        let api_address = args.get(4).map(String::as_str).unwrap_or("127.0.0.1:3000");
+        return run_project_dev(project_path, web_address, api_address);
     }
 
     if (args.len() == 3 || args.len() == 4) && args[1] == "project-serve" {
