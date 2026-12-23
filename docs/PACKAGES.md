@@ -40,3 +40,15 @@ This milestone provides safe source discovery, parsing and export indexing, not 
 The `qorvexa pkg-link qorvexa.package.json` command resolves and parses the package graph, then emits a deterministic symbol table. Each exported function and structure receives a package-qualified name such as `math.double` or `math.Point`, preventing same-named exports in different packages from colliding. The plan records each package's direct dependencies so a later compiler/runtime stage can enforce import visibility.
 
 This is a linker-planning milestone, not yet executable package imports. The current interpreter and bytecode VM do not bind these qualified package symbols to dependency function bodies; source-level `use package` declarations, imported-signature type checking, and cross-package calls remain future work.
+
+## Executing package functions
+
+A root package can declare a `.qvx` application entrypoint and local dependencies with `.qvx` sources. Run it with:
+
+```bash
+qorvexa pkg-run qorvexa.package.json
+```
+
+The loader registers dependency functions under package-qualified names. Import a direct dependency in the root source with `use math` (or an alias such as `use math as arithmetic`) and call its exports as `math.double(21)` or `arithmetic.double(21)`. Package function modules are loaded without executing their top-level bodies; only function and structure declarations are accepted. Root application code is then executed by the tree-walking interpreter.
+
+Current scope: this first executable linker supports package-qualified function calls in the interpreter. Cross-package calls from one dependency to another should use explicit qualified names and still require that dependency to be loaded in the graph. Package structure construction, imported-symbol type-checking, bytecode VM linking, and remote packages are not yet supported. The package loader and execution path remain experimental; run untrusted code only in an appropriately isolated environment.
