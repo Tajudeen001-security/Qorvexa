@@ -122,19 +122,26 @@ impl Interpreter {
     }
 
     pub fn run(&mut self, statements: &[Stmt]) -> Result<Vec<String>, RuntimeError> {
+        self.run_internal(statements, true)
+    }
+
+    /// Execute an application while retaining structures registered from its linked packages.
+    pub fn run_with_modules(&mut self, statements: &[Stmt]) -> Result<Vec<String>, RuntimeError> {
+        self.run_internal(statements, false)
+    }
+
+    fn run_internal(&mut self, statements: &[Stmt], reset_structures: bool) -> Result<Vec<String>, RuntimeError> {
         self.output.clear();
         self.output_bytes = 0;
         self.steps = 0;
         self.call_depth = 0;
-        self.structures.clear();
+        if reset_structures { self.structures.clear(); }
         for statement in statements {
             if let Stmt::Struct { name, fields } = statement {
                 self.structures.insert(name.clone(), fields.iter().map(|(field, _)| field.clone()).collect());
             }
         }
-        for statement in statements {
-            self.execute(statement)?;
-        }
+        for statement in statements { self.execute(statement)?; }
         Ok(self.output.clone())
     }
 
@@ -174,6 +181,43 @@ impl Interpreter {
         for (name, parameters, body) in new_functions {
             self.functions.insert(name, Function { parameters, body });
         }
+        Ok(())
+    }
+
+    /// Parse and register a package module under a package-qualified namespace.
+    pub fn load_package_module(&mut self, package: &str, source: &str) -> Result<(), RuntimeError> {
+        if package.is_empty() || package.starts_with("std") {
+            return Err(RuntimeError { message: format!("invalid or reserved package namespace '{package}'") });
+        }
+        let tokens = Lexer::new(source).scan_tokens().map_err(|error| RuntimeError {
+            message: format!("package lexical error at {}:{}: {}", error.line, error.column, error.message),
+        })?;
+        let statements = Parser::new(tokens).parse().map_err(|error| RuntimeError {
+            message: format!("package syntax error at {}:{}: {}", error.line, error.column, error.message),
+        })?;
+        let mut staged_structures: Vec<(String, Vec<String>)> = Vec::new();
+        let mut staged_functions: Vec<(String, Vec<String>, Vec<Stmt>)> = Vec::new();
+        for statement in statements {
+            match statement {
+                Stmt::Struct { name, fields } => {
+                    let qualified = format!("{package}.{name}");
+                    if self.structures.contains_key(&qualified) || staged_structures.iter().any(|(existing, _)| existing == &qualified) {
+                        return Err(RuntimeError { message: format!("package structure '{qualified}' is already registered") });
+                    }
+                    staged_structures.push((qualified, fields.into_iter().map(|(field, _)| field).collect()));
+                }
+                Stmt::Function { name, parameters, body, .. } => {
+                    let qualified = format!("{package}.{name}");
+                    if self.functions.contains_key(&qualified) || staged_functions.iter().any(|(existing, _, _)| existing == &qualified) {
+                        return Err(RuntimeError { message: format!("package function '{qualified}' is already registered") });
+                    }
+                    staged_functions.push((qualified, parameters, body));
+                }
+                _ => return Err(RuntimeError { message: "package modules may contain only top-level functions and structures".into() }),
+            }
+        }
+        for (name, fields) in staged_structures { self.structures.insert(name, fields); }
+        for (name, parameters, body) in staged_functions { self.functions.insert(name, Function { parameters, body }); }
         Ok(())
     }
 
