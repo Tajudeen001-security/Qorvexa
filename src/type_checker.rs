@@ -457,7 +457,7 @@ impl TypeChecker {
                         }
                         return Ok(Type::Integer);
                     }
-                    if let Some(parameter_types) = self.functions.get(name).cloned() {
+                    if let Some(parameter_types) = self.functions.get(&name).cloned() {
                         if parameter_types.len() != arguments.len() {
                             return Err(TypeError { message: format!("function '{name}' expects {} argument(s), received {}", parameter_types.len(), arguments.len()) });
                         }
@@ -467,7 +467,7 @@ impl TypeChecker {
                                 return Err(TypeError { message: format!("argument {} of function '{name}' expects {}, got {}", index + 1, expected.name(), actual.name()) });
                             }
                         }
-                        return Ok(self.return_types.get(name).cloned().unwrap_or(Type::Unknown));
+                        return Ok(self.return_types.get(&name).cloned().unwrap_or(Type::Unknown));
                     }
                 }
                 Ok(Type::Unknown)
@@ -560,6 +560,14 @@ mod tests {
     #[test]
     fn infers_null_literal_type() {
         assert!(check_source("let missing = null; print(missing)").is_ok());
+    }
+
+    #[test]
+    fn infers_types_for_standard_library_functions() {
+        assert_eq!(infer_source("std.math.factorial(5)").unwrap(), Type::Integer);
+        assert_eq!(infer_source("std.strings.reverse(\"abc\")").unwrap(), Type::String);
+        assert_eq!(infer_source("std.strings.split(\"a,b\", \",\")").unwrap(), Type::List(Box::new(Type::String)));
+        assert!(infer_source("std.math.not_a_function(1)").unwrap_err().contains("unknown Qorvexa standard-library function"));
     }
 
     #[test]
