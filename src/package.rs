@@ -1,9 +1,9 @@
 //! Local-first Qorvexa package graph and deterministic lockfile support.
 //! Registry downloads and remote publishing are deliberately not implemented yet.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::lexer::Lexer;
-use crate::parser::{Parser, Stmt};
+use crate::parser::{Expr, Parser, Stmt};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -17,7 +17,7 @@ const MAX_MODULE_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 pub struct ResolvedPackage { pub name: String, pub version: String, pub manifest_path: PathBuf, pub source_path: Option<PathBuf>, pub dependencies: Vec<String> }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedModule { pub package_name: String, pub package_version: String, pub source_path: PathBuf, pub source: String, pub functions: Vec<String>, pub structures: Vec<String> }
+pub struct ResolvedModule { pub package_name: String, pub package_version: String, pub source_path: PathBuf, pub source: String, pub functions: Vec<String>, pub structures: Vec<String>, pub function_arities: BTreeMap<String, usize>, pub structure_fields: BTreeMap<String, Vec<String>> }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageGraph { pub root: ResolvedPackage, pub packages: Vec<ResolvedPackage>, pub lockfile_path: PathBuf }
 
@@ -130,10 +130,18 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
             let statements = Parser::new(tokens).parse().map_err(|error| format!("{}:{}:{}: syntax error: {}", source_path.display(), error.line, error.column, error.message))?;
             let mut functions = Vec::new();
             let mut structures = Vec::new();
+            let mut function_arities = BTreeMap::new();
+            let mut structure_fields = BTreeMap::new();
             for statement in statements {
                 match statement {
-                    Stmt::Function { name, .. } => functions.push(name),
-                    Stmt::Struct { name, .. } => structures.push(name),
+                    Stmt::Function { name, parameters, .. } => {
+                        function_arities.insert(name.clone(), parameters.len());
+                        functions.push(name);
+                    }
+                    Stmt::Struct { name, fields } => {
+                        structure_fields.insert(name.clone(), fields.into_iter().map(|(field, _)| field).collect());
+                        structures.push(name);
+                    }
                     _ => return Err(format!("package module '{}' may export only top-level functions and structures", source_path.display())),
                 }
             }
@@ -142,7 +150,7 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
             if functions.windows(2).any(|pair| pair[0] == pair[1]) || structures.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(format!("package module '{}' contains duplicate exported declarations", source_path.display()));
             }
-            modules.push(ResolvedModule { package_name: package.name.clone(), package_version: package.version.clone(), source_path: source_path.clone(), source, functions, structures });
+            modules.push(ResolvedModule { package_name: package.name.clone(), package_version: package.version.clone(), source_path: source_path.clone(), source, functions, structures, function_arities, structure_fields });
         }
     }
     modules.sort_by(|a, b| a.package_name.cmp(&b.package_name).then(a.package_version.cmp(&b.package_version)));
@@ -179,7 +187,7 @@ pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
 /// Symbols are assigned package-qualified names so separate packages may export
 /// the same local function or structure name without colliding.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkedSymbol { pub package_name: String, pub package_version: String, pub local_name: String, pub qualified_name: String, pub kind: String, pub source_path: PathBuf }
+pub struct LinkedSymbol { pub package_name: String, pub package_version: String, pub local_name: String, pub qualified_name: String, pub kind: String, pub source_path: PathBuf, pub parameter_count: Option<usize>, pub fields: Vec<String> }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedPackage { pub name: String, pub version: String, pub direct_dependencies: Vec<String> }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,8 +200,14 @@ pub fn link_modules(manifest: &Path) -> Result<PackageLinkPlan, String> {
     packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
     let mut symbols = Vec::new();
     for module in modules {
-        for name in module.functions { symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "function".into(), source_path: module.source_path.clone() }); }
-        for name in module.structures { symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "structure".into(), source_path: module.source_path.clone() }); }
+        for name in module.functions {
+            let parameter_count = module.function_arities.get(&name).copied();
+            symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "function".into(), source_path: module.source_path.clone(), parameter_count, fields: Vec::new() });
+        }
+        for name in module.structures {
+            let fields = module.structure_fields.get(&name).cloned().unwrap_or_default();
+            symbols.push(LinkedSymbol { package_name: module.package_name.clone(), package_version: module.package_version.clone(), qualified_name: format!("{}.{}", module.package_name, name), local_name: name, kind: "structure".into(), source_path: module.source_path.clone(), parameter_count: None, fields });
+        }
     }
     symbols.sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name).then(a.kind.cmp(&b.kind)));
     let mut seen = BTreeSet::new();
@@ -203,6 +217,169 @@ pub fn link_modules(manifest: &Path) -> Result<PackageLinkPlan, String> {
     }
     Ok(PackageLinkPlan { root_name: graph.root.name, root_version: graph.root.version, packages, symbols })
 }
+
+
+
+/// Validate root-module package imports and references against the linked export table.
+/// Only direct dependencies may be imported; package calls and structure initializers
+/// are checked before any application code is executed.
+pub fn validate_imports(
+    plan: &PackageLinkPlan,
+    statements: &[Stmt],
+    imports: &HashMap<String, Vec<String>>,
+) -> Result<(), String> {
+    let root = plan.packages.iter().find(|package| package.name == plan.root_name)
+        .ok_or_else(|| "link plan does not contain its root package".to_string())?;
+    let direct: HashSet<String> = root.direct_dependencies.iter().cloned().collect();
+    let all_packages: HashSet<String> = plan.packages.iter().map(|package| package.name.clone()).collect();
+    let mut imported = HashSet::new();
+
+    for (alias, path) in imports {
+        if path.first().map(String::as_str) == Some("std") { continue; }
+        if path.len() != 1 {
+            return Err(format!("package import alias '{alias}' must resolve to one package namespace"));
+        }
+        let package = &path[0];
+        if !all_packages.contains(package) {
+            return Err(format!("import '{alias}' refers to unknown package '{package}'"));
+        }
+        if !direct.contains(package) {
+            return Err(format!("package '{package}' is not a direct dependency of '{}'; add it to the root package manifest", plan.root_name));
+        }
+        imported.insert(package.clone());
+    }
+
+    fn check_package_access(
+        qualified: &str,
+        all_packages: &HashSet<String>,
+        direct: &HashSet<String>,
+        imported: &HashSet<String>,
+    ) -> Result<Option<String>, String> {
+        let Some((namespace, _)) = qualified.split_once('.') else { return Ok(None); };
+        if !all_packages.contains(namespace) { return Ok(None); }
+        if !direct.contains(namespace) {
+            return Err(format!("package '{namespace}' is transitive-only and cannot be referenced directly by the root application"));
+        }
+        if !imported.contains(namespace) {
+            return Err(format!("package '{namespace}' must be imported with 'use {namespace}' before its exports can be used"));
+        }
+        Ok(Some(namespace.to_string()))
+    }
+
+    fn expression_name(expression: &Expr) -> Option<String> {
+        match expression {
+            Expr::Variable(name) => Some(name.clone()),
+            Expr::Get { object, name } => Some(format!("{}.{}", expression_name(object)?, name)),
+            _ => None,
+        }
+    }
+
+    fn check_expr(
+        expression: &Expr,
+        plan: &PackageLinkPlan,
+        all_packages: &HashSet<String>,
+        direct: &HashSet<String>,
+        imported: &HashSet<String>,
+    ) -> Result<(), String> {
+        match expression {
+            Expr::Assign { value, .. } | Expr::Unary { right: value, .. } |
+            Expr::Grouping(value) => check_expr(value, plan, all_packages, direct, imported)?,
+            Expr::SetField { value, .. } => check_expr(value, plan, all_packages, direct, imported)?,
+            Expr::Binary { left, right, .. } => {
+                check_expr(left, plan, all_packages, direct, imported)?;
+                check_expr(right, plan, all_packages, direct, imported)?;
+            }
+            Expr::Call { callee, arguments } => {
+                for argument in arguments { check_expr(argument, plan, all_packages, direct, imported)?; }
+                if let Some(name) = expression_name(callee) {
+                    if check_package_access(&name, all_packages, direct, imported)?.is_some() {
+                        let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == name);
+                        match symbol {
+                            Some(symbol) if symbol.kind == "function" => {
+                                let expected = symbol.parameter_count.unwrap_or(0);
+                                if expected != arguments.len() {
+                                    return Err(format!("package function '{name}' expects {expected} argument(s), received {}", arguments.len()));
+                                }
+                            }
+                            Some(_) => return Err(format!("'{}' is a structure, not a callable function", name)),
+                            None => return Err(format!("package does not export function '{name}'")),
+                        }
+                    }
+                }
+                check_expr(callee, plan, all_packages, direct, imported)?;
+            }
+            Expr::List(items) => for item in items { check_expr(item, plan, all_packages, direct, imported)?; },
+            Expr::Index { collection, index } => {
+                check_expr(collection, plan, all_packages, direct, imported)?;
+                check_expr(index, plan, all_packages, direct, imported)?;
+            }
+            Expr::Get { object, .. } => check_expr(object, plan, all_packages, direct, imported)?,
+            Expr::StructInit { name, fields } => {
+                if check_package_access(name, all_packages, direct, imported)?.is_some() {
+                    let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == *name);
+                    let structure = match symbol {
+                        Some(symbol) if symbol.kind == "structure" => symbol,
+                        Some(_) => return Err(format!("'{}' is a function, not a structure", name)),
+                        None => return Err(format!("package does not export structure '{name}'")),
+                    };
+                    let mut provided = HashSet::new();
+                    for (field, value) in fields {
+                        if !provided.insert(field.as_str()) {
+                            return Err(format!("field '{field}' is provided more than once to '{name}'"));
+                        }
+                        if !structure.fields.iter().any(|expected| expected == field) {
+                            return Err(format!("structure '{name}' has no field '{field}'"));
+                        }
+                        check_expr(value, plan, all_packages, direct, imported)?;
+                    }
+                    for expected in &structure.fields {
+                        if !provided.contains(expected.as_str()) {
+                            return Err(format!("missing field '{expected}' in initializer for '{name}'"));
+                        }
+                    }
+                } else {
+                    for (_, value) in fields { check_expr(value, plan, all_packages, direct, imported)?; }
+                }
+            }
+            Expr::Integer(_) | Expr::Decimal(_) | Expr::String(_) | Expr::Boolean(_) |
+            Expr::Null | Expr::Variable(_) => {}
+        }
+        Ok(())
+    }
+
+    fn check_stmt(
+        statement: &Stmt,
+        plan: &PackageLinkPlan,
+        all_packages: &HashSet<String>,
+        direct: &HashSet<String>,
+        imported: &HashSet<String>,
+    ) -> Result<(), String> {
+        match statement {
+            Stmt::Let { initializer, .. } | Stmt::Print(initializer) | Stmt::Expression(initializer) =>
+                check_expr(initializer, plan, all_packages, direct, imported)?,
+            Stmt::Block(items) => for item in items { check_stmt(item, plan, all_packages, direct, imported)?; },
+            Stmt::If { condition, then_branch, else_branch } => {
+                check_expr(condition, plan, all_packages, direct, imported)?;
+                check_stmt(then_branch, plan, all_packages, direct, imported)?;
+                if let Some(branch) = else_branch { check_stmt(branch, plan, all_packages, direct, imported)?; }
+            }
+            Stmt::While { condition, body } => {
+                check_expr(condition, plan, all_packages, direct, imported)?;
+                check_stmt(body, plan, all_packages, direct, imported)?;
+            }
+            Stmt::Function { body, .. } => for item in body { check_stmt(item, plan, all_packages, direct, imported)?; },
+            Stmt::Return(value) => if let Some(value) = value { check_expr(value, plan, all_packages, direct, imported)?; },
+            Stmt::Struct { .. } => {}
+        }
+        Ok(())
+    }
+
+    for statement in statements {
+        check_stmt(statement, plan, &all_packages, &direct, &imported)?;
+    }
+    Ok(())
+}
+
 
 #[cfg(test)] mod linker_tests {
     use super::*;
