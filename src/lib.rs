@@ -9,3 +9,5 @@ pub mod qx_native_ffi;
 pub mod android_jni;
 
 pub mod package;
+
+pub mod stdlib;
