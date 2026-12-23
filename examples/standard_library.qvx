@@ -1,10 +1,14 @@
-// Qorvexa standard-library source integration example
-print(std.math.factorial(5))
-print(std.math.gcd(24, 18))
-print(std.strings.reverse("Qorvexa"))
-print(std.strings.length("café🙂"))
-print(std.strings.split("red,blue", ","))
-print(std.strings.replace("Qorvexa language", "language", "ecosystem"))
-print(std.strings.repeat("qx", 3))
-print(std.encoding.hex_encode("Hi"))
-print(std.encoding.hex_decode("4869"))
+// Qorvexa standard-library imports and source integration
+use std.math
+use std.strings
+use std.encoding as bytes
+
+print(math.factorial(5))
+print(math.gcd(24, 18))
+print(strings.reverse("Qorvexa"))
+print(strings.length("café🙂"))
+print(strings.split("red,blue", ","))
+print(strings.replace("Qorvexa language", "language", "ecosystem"))
+print(strings.repeat("qx", 3))
+print(bytes.hex_encode("Hi"))
+print(bytes.hex_decode("4869"))
