@@ -355,6 +355,7 @@ pub fn validate_package_imports(
         all_packages: &HashSet<String>,
         direct: &HashSet<String>,
         imported: &HashSet<String>,
+        owner_package: &str,
     ) -> Result<Option<String>, String> {
         let Some((namespace, _)) = qualified.split_once('.') else { return Ok(None); };
         if !all_packages.contains(namespace) { return Ok(None); }
@@ -381,19 +382,20 @@ pub fn validate_package_imports(
         all_packages: &HashSet<String>,
         direct: &HashSet<String>,
         imported: &HashSet<String>,
+        owner_package: &str,
     ) -> Result<(), String> {
         match expression {
             Expr::Assign { value, .. } | Expr::Unary { right: value, .. } |
-            Expr::Grouping(value) => check_expr(value, plan, all_packages, direct, imported)?,
-            Expr::SetField { value, .. } => check_expr(value, plan, all_packages, direct, imported)?,
+            Expr::Grouping(value) => check_expr(value, plan, all_packages, direct, imported, owner_package)?,
+            Expr::SetField { value, .. } => check_expr(value, plan, all_packages, direct, imported, owner_package)?,
             Expr::Binary { left, right, .. } => {
-                check_expr(left, plan, all_packages, direct, imported)?;
-                check_expr(right, plan, all_packages, direct, imported)?;
+                check_expr(left, plan, all_packages, direct, imported, owner_package)?;
+                check_expr(right, plan, all_packages, direct, imported, owner_package)?;
             }
             Expr::Call { callee, arguments } => {
-                for argument in arguments { check_expr(argument, plan, all_packages, direct, imported)?; }
+                for argument in arguments { check_expr(argument, plan, all_packages, direct, imported, owner_package)?; }
                 if let Some(name) = expression_name(callee) {
-                    if check_package_access(&name, all_packages, direct, imported)?.is_some() {
+                    if check_package_access(&name, all_packages, direct, imported, owner_package)?.is_some() {
                         let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == name && symbol.kind == "function");
                         match symbol {
                             Some(symbol) => {
@@ -408,16 +410,16 @@ pub fn validate_package_imports(
                         }
                     }
                 }
-                check_expr(callee, plan, all_packages, direct, imported)?;
+                check_expr(callee, plan, all_packages, direct, imported, owner_package)?;
             }
-            Expr::List(items) => for item in items { check_expr(item, plan, all_packages, direct, imported)?; },
+            Expr::List(items) => for item in items { check_expr(item, plan, all_packages, direct, imported, owner_package)?; },
             Expr::Index { collection, index } => {
-                check_expr(collection, plan, all_packages, direct, imported)?;
-                check_expr(index, plan, all_packages, direct, imported)?;
+                check_expr(collection, plan, all_packages, direct, imported, owner_package)?;
+                check_expr(index, plan, all_packages, direct, imported, owner_package)?;
             }
             Expr::Get { object, .. } => check_expr(object, plan, all_packages, direct, imported)?,
             Expr::StructInit { name, fields } => {
-                if check_package_access(name, all_packages, direct, imported)?.is_some() {
+                if check_package_access(name, all_packages, direct, imported, owner_package)?.is_some() {
                     let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == *name && symbol.kind == "structure");
                     let structure = match symbol {
                         Some(symbol) => symbol,
@@ -433,7 +435,7 @@ pub fn validate_package_imports(
                         if !structure.fields.iter().any(|expected| expected == field) {
                             return Err(format!("structure '{name}' has no field '{field}'"));
                         }
-                        check_expr(value, plan, all_packages, direct, imported)?;
+                        check_expr(value, plan, all_packages, direct, imported, owner_package)?;
                     }
                     for expected in &structure.fields {
                         if !provided.contains(expected.as_str()) {
@@ -441,7 +443,7 @@ pub fn validate_package_imports(
                         }
                     }
                 } else {
-                    for (_, value) in fields { check_expr(value, plan, all_packages, direct, imported)?; }
+                    for (_, value) in fields { check_expr(value, plan, all_packages, direct, imported, owner_package)?; }
                 }
             }
             Expr::Integer(_) | Expr::Decimal(_) | Expr::String(_) | Expr::Boolean(_) |
@@ -455,13 +457,14 @@ pub fn validate_package_imports(
         all_packages: &HashSet<String>,
         direct: &HashSet<String>,
         imported: &HashSet<String>,
+        owner_package: &str,
     ) -> Result<(), String> {
         if let Some(element) = annotation.strip_prefix("list<").and_then(|value| value.strip_suffix('>')) {
             if element.is_empty() { return Err("list type annotation requires an element type".into()); }
-            return check_type_name(element, all_packages, direct, imported);
+            return check_type_name(element, all_packages, direct, imported, owner_package);
         }
         if annotation.contains('.') {
-            check_package_access(annotation, all_packages, direct, imported)?;
+            check_package_access(annotation, all_packages, direct, imported, owner_package)?;
         }
         Ok(())
     }
@@ -472,39 +475,40 @@ pub fn validate_package_imports(
         all_packages: &HashSet<String>,
         direct: &HashSet<String>,
         imported: &HashSet<String>,
+        owner_package: &str,
     ) -> Result<(), String> {
         match statement {
             Stmt::Let { initializer, type_annotation, .. } => {
                 if let Some(annotation) = type_annotation {
-                    check_type_name(annotation, all_packages, direct, imported)?;
+                    check_type_name(annotation, all_packages, direct, imported, owner_package)?;
                 }
                 check_expr(initializer, plan, all_packages, direct, imported)?;
             }
             Stmt::Print(expression) | Stmt::Expression(expression) =>
-                check_expr(expression, plan, all_packages, direct, imported)?,
-            Stmt::Block(items) => for item in items { check_stmt(item, plan, all_packages, direct, imported)?; },
+                check_expr(expression, plan, all_packages, direct, imported, owner_package)?,
+            Stmt::Block(items) => for item in items { check_stmt(item, plan, all_packages, direct, imported, owner_package)?; },
             Stmt::If { condition, then_branch, else_branch } => {
-                check_expr(condition, plan, all_packages, direct, imported)?;
-                check_stmt(then_branch, plan, all_packages, direct, imported)?;
-                if let Some(branch) = else_branch { check_stmt(branch, plan, all_packages, direct, imported)?; }
+                check_expr(condition, plan, all_packages, direct, imported, owner_package)?;
+                check_stmt(then_branch, plan, all_packages, direct, imported, owner_package)?;
+                if let Some(branch) = else_branch { check_stmt(branch, plan, all_packages, direct, imported, owner_package)?; }
             }
             Stmt::While { condition, body } => {
-                check_expr(condition, plan, all_packages, direct, imported)?;
-                check_stmt(body, plan, all_packages, direct, imported)?;
+                check_expr(condition, plan, all_packages, direct, imported, owner_package)?;
+                check_stmt(body, plan, all_packages, direct, imported, owner_package)?;
             }
             Stmt::Function { parameter_types, return_type, body, .. } => {
                 for annotation in parameter_types.iter().flatten() {
-                    check_type_name(annotation, all_packages, direct, imported)?;
+                    check_type_name(annotation, all_packages, direct, imported, owner_package)?;
                 }
                 if let Some(annotation) = return_type {
-                    check_type_name(annotation, all_packages, direct, imported)?;
+                    check_type_name(annotation, all_packages, direct, imported, owner_package)?;
                 }
-                for item in body { check_stmt(item, plan, all_packages, direct, imported)?; }
+                for item in body { check_stmt(item, plan, all_packages, direct, imported, owner_package)?; }
             }
-            Stmt::Return(value) => if let Some(value) = value { check_expr(value, plan, all_packages, direct, imported)?; },
+            Stmt::Return(value) => if let Some(value) = value { check_expr(value, plan, all_packages, direct, imported, owner_package)?; },
             Stmt::Struct { fields, .. } => {
                 for (_, annotation) in fields {
-                    check_type_name(annotation, all_packages, direct, imported)?;
+                    check_type_name(annotation, all_packages, direct, imported, owner_package)?;
                 }
             }
         }
@@ -512,7 +516,7 @@ pub fn validate_package_imports(
     }
 
     for statement in statements {
-        check_stmt(statement, plan, &all_packages, &direct, &imported)?;
+        check_stmt(statement, plan, &all_packages, &direct, &imported, owner_package)?;
     }
     Ok(())
 }
