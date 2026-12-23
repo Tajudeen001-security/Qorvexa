@@ -825,6 +825,20 @@ mod tests {
     }
 
     #[test]
+    fn registers_preparsed_package_ast_without_relexing_source() {
+        let tokens = Lexer::new(
+            "fn double(value: integer) -> integer { return value * 2 }",
+        ).scan_tokens().unwrap();
+        let declarations = Parser::new(tokens).parse().unwrap();
+        let mut interpreter = Interpreter::new();
+        interpreter.load_package_module_statements("math", &declarations).unwrap();
+
+        let app = Parser::new(Lexer::new("use math; print(math.double(21))")
+            .scan_tokens().unwrap()).parse().unwrap();
+        assert_eq!(interpreter.run_with_modules(&app).unwrap(), vec!["42"]);
+    }
+
+    #[test]
     fn executes_cross_package_calls_and_imported_structures() {
         let mut interpreter = Interpreter::new();
         interpreter.load_package_module(
