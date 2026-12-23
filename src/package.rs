@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::lexer::Lexer;
 use crate::parser::{Expr, Parser, Stmt};
+use crate::ir::{validate as validate_ir, Instruction, Lowerer};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -219,6 +220,91 @@ pub fn link_modules(manifest: &Path) -> Result<PackageLinkPlan, String> {
 }
 
 
+
+
+/// Lower package modules and the root application into one VM program.
+/// Package functions, local helper calls and package-local structure constructors
+/// are rewritten to package-qualified names before their bytecode is combined.
+pub fn lower_linked_program(
+    package_modules: &[(String, Vec<Stmt>)],
+    root_statements: &[Stmt],
+) -> Result<Vec<Instruction>, String> {
+    let mut program = Vec::new();
+    let mut next_label = 0usize;
+
+    fn offset_labels(code: &mut [Instruction], next_label: &mut usize) -> Result<(), String> {
+        let max_label = code.iter().filter_map(|instruction| match instruction {
+            Instruction::Label(label) | Instruction::Jump(label) | Instruction::JumpIfFalse(label) => Some(*label),
+            _ => None,
+        }).max();
+        let Some(max_label) = max_label else { return Ok(()); };
+        let span = max_label.checked_add(1).ok_or_else(|| "package bytecode label range overflowed".to_string())?;
+        for instruction in code {
+            match instruction {
+                Instruction::Label(label) | Instruction::Jump(label) | Instruction::JumpIfFalse(label) => {
+                    *label = label.checked_add(*next_label)
+                        .ok_or_else(|| "package bytecode label offset overflowed".to_string())?;
+                }
+                _ => {}
+            }
+        }
+        *next_label = next_label.checked_add(span)
+            .ok_or_else(|| "combined package bytecode label range overflowed".to_string())?;
+        Ok(())
+    }
+
+    for (package, statements) in package_modules {
+        if package.is_empty() || package == "std" {
+            return Err(format!("invalid package namespace '{package}' in VM linker"));
+        }
+        let functions: HashSet<String> = statements.iter().filter_map(|statement| match statement {
+            Stmt::Function { name, .. } => Some(name.clone()),
+            _ => None,
+        }).collect();
+        let structures: HashSet<String> = statements.iter().filter_map(|statement| match statement {
+            Stmt::Struct { name, .. } => Some(name.clone()),
+            _ => None,
+        }).collect();
+        if statements.iter().any(|statement| !matches!(statement, Stmt::Function { .. } | Stmt::Struct { .. })) {
+            return Err(format!("package '{package}' contains executable top-level statements; VM packages may export only functions and structures"));
+        }
+
+        let mut code = Lowerer::new().lower(statements)
+            .map_err(|error| format!("cannot lower package '{package}': {}", error.message))?;
+        let mut inside_function = false;
+        for instruction in &mut code {
+            match instruction {
+                Instruction::Function(name, _) => {
+                    if !functions.contains(name) {
+                        return Err(format!("package '{package}' has inconsistent function metadata for '{name}'"));
+                    }
+                    *name = format!("{package}.{name}");
+                    inside_function = true;
+                }
+                Instruction::EndFunction => inside_function = false,
+                Instruction::Call(name, _) if inside_function && functions.contains(name) => {
+                    *name = format!("{package}.{name}");
+                }
+                Instruction::MakeStruct(name, _) if inside_function && structures.contains(name) => {
+                    *name = format!("{package}.{name}");
+                }
+                _ => {}
+            }
+        }
+        offset_labels(&mut code, &mut next_label)?;
+        program.extend(code);
+    }
+
+    let mut root_code = Lowerer::new().lower(root_statements)
+        .map_err(|error| format!("cannot lower root application: {}", error.message))?;
+    offset_labels(&mut root_code, &mut next_label)?;
+    program.extend(root_code);
+
+    validate_ir(&program).map_err(|error| {
+        format!("combined package VM IR is invalid at instruction {}: {}", error.instruction, error.message)
+    })?;
+    Ok(program)
+}
 
 /// Validate root-module package imports and references against the linked export table.
 /// Only direct dependencies may be imported; package calls and structure initializers
@@ -471,5 +557,47 @@ mod import_validation_tests {
         let error = validate_imports(&plan, &bad_field, &bad_imports).unwrap_err();
         assert!(error.contains("has no field 'z'") || error.contains("missing field 'x'"));
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod vm_link_tests {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::vm::Vm;
+
+    #[test]
+    fn links_package_functions_helpers_structures_and_root_calls_for_vm() {
+        let dependency_tokens = Lexer::new(
+            "struct Point { x: integer, y: integer } fn double(value: integer) -> integer { return value * 2 } fn create(value: integer) -> Point { return Point { x: value, y: 7 } } fn quadruple(value: integer) -> integer { return double(double(value)) }",
+        ).scan_tokens().unwrap();
+        let dependency = Parser::new(dependency_tokens).parse().unwrap();
+        let root_tokens = Lexer::new(
+            "use math as arithmetic; let point = arithmetic.Point { x: 5, y: 6 }; print(arithmetic.double(point.x)); print(arithmetic.create(9).y); print(arithmetic.quadruple(3))",
+        ).scan_tokens().unwrap();
+        let root = Parser::new(root_tokens).parse().unwrap();
+
+        let program = lower_linked_program(&[("math".into(), dependency)], &root).unwrap();
+        let output = Vm::new().run(&program).unwrap();
+        assert_eq!(output, vec!["10", "7", "12"]);
+    }
+
+    #[test]
+    fn offsets_labels_across_multiple_package_modules_for_vm() {
+        let first = Parser::new(Lexer::new(
+            "fn twice(value: integer) -> integer { if (value > 0) { return value * 2 } else { return 0 } }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let second = Parser::new(Lexer::new(
+            "fn thrice(value: integer) -> integer { if (value > 0) { return value * 3 } else { return 0 } }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let root = Parser::new(Lexer::new(
+            "use first; use second; print(first.twice(4)); print(second.thrice(4))",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let program = lower_linked_program(
+            &[("first".into(), first), ("second".into(), second)],
+            &root,
+        ).unwrap();
+        assert_eq!(Vm::new().run(&program).unwrap(), vec!["8", "12"]);
     }
 }
