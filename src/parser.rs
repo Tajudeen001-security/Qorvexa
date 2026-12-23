@@ -56,12 +56,23 @@ impl Parser {
 
     pub fn parse(&mut self) -> Result<Vec<Stmt>, ParseError> {
         let mut statements = Vec::new();
+        let mut module_body_started = false;
         while !self.is_at_end() {
             if self.matches(&[TokenKind::Use]) {
+                if module_body_started {
+                    let token = self.previous();
+                    return Err(ParseError {
+                        message: "use declarations must appear before module declarations".into(),
+                        line: token.line,
+                        column: token.column,
+                    });
+                }
                 self.use_declaration()?;
             } else if self.matches(&[TokenKind::Enum]) {
+                module_body_started = true;
                 statements.extend(self.enum_declaration()?);
             } else {
+                module_body_started = true;
                 statements.push(self.declaration()?);
             }
         }
@@ -731,6 +742,7 @@ mod tests {
         assert!(parse("use std.math; let math = 2").unwrap_err().message.contains("reserved by an imported module alias"));
         assert!(parse("use std.math as std").unwrap_err().message.contains("cannot be used as an import alias"));
         assert!(parse("if (true) { use std.math }").unwrap_err().message.contains("only allowed at module scope"));
+        assert!(parse("let value = 1; use std.math").unwrap_err().message.contains("before module declarations"));
     }
 
     #[test]
