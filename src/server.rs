@@ -502,7 +502,7 @@ async fn serve_static_connection(
     stream: &mut tokio::net::TcpStream,
     root: &std::path::Path,
 ) -> std::io::Result<()> {
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut header = Vec::with_capacity(1024);
     let mut byte = [0u8; 1];
     while header.len() < MAX_HEADER_BYTES {
@@ -608,17 +608,11 @@ async fn serve_static_connection(
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
     };
-    let body = if is_head { String::new() } else {
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-    let mut response = HttpResponse::new(200, body)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
-    response.headers.push(("Content-Type".into(), content_type.into()));
-    response.headers.push(("Cache-Control".into(), "no-store".into()));
-    if is_head {
-        response.headers.push(("X-Qorvexa-Asset-Length".into(), metadata.len().to_string()));
+    write!(stream, "HTTP/1.1 200 OK\\r\\nContent-Type: {content_type}\\r\\nContent-Length: {}\\r\\nCache-Control: no-store\\r\\nConnection: close\\r\\nX-Content-Type-Options: nosniff\\r\\n\\r\\n", metadata.len())?;
+    if !is_head {
+        stream.write_all(&bytes).await?;
     }
-    write_async_response(stream, response).await
+    stream.flush().await
 }
 
 async fn handle_async_connection(
