@@ -87,12 +87,144 @@ pub fn resolve(manifest: &Path) -> Result<PackageGraph, String> {
     packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
     Ok(PackageGraph { root, packages, lockfile_path: root_dir.join(LOCKFILE) })
 }
-fn lock_json(graph: &PackageGraph) -> String {
-    let packages = graph.packages.iter().map(|package| {
-        let relative = package.manifest_path.strip_prefix(graph.lockfile_path.parent().unwrap_or(Path::new("."))).unwrap_or(&package.manifest_path).to_string_lossy().replace('\\', "/");
-        serde_json::json!({"name": package.name, "version": package.version, "manifest": relative, "source": package.source_path.as_ref().and_then(|path| path.strip_prefix(package.manifest_path.parent().unwrap_or(Path::new("."))).ok()).map(|path| path.to_string_lossy().replace('\\', "/")), "dependencies": package.dependencies})
-    }).collect::<Vec<_>>();
-    serde_json::to_string_pretty(&serde_json::json!({"lockVersion": 1, "root": {"name": graph.root.name, "version": graph.root.version}, "packages": packages})).unwrap_or_else(|_| "{}".to_string()) + "\n"
+const LOCKFILE_VERSION: u64 = 2;
+
+#[derive(Debug, Clone)]
+struct PackageFingerprint {
+    manifest: String,
+    source: Option<String>,
+    build: String,
+}
+
+/// Stable, non-cryptographic content fingerprint. It is only an incremental
+/// invalidation key; it must never be treated as a signature or trust proof.
+fn content_fingerprint(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("fnv1a64:{hash:016x}")
+}
+
+fn package_fingerprint(
+    package: &ResolvedPackage,
+    packages: &[ResolvedPackage],
+    memo: &mut HashMap<PathBuf, PackageFingerprint>,
+    visiting: &mut BTreeSet<PathBuf>,
+) -> Result<PackageFingerprint, String> {
+    if let Some(existing) = memo.get(&package.manifest_path) {
+        return Ok(existing.clone());
+    }
+    if !visiting.insert(package.manifest_path.clone()) {
+        return Err(format!("cannot fingerprint cyclic package '{}'", package.name));
+    }
+
+    let result = (|| {
+        let manifest_bytes = fs::read(&package.manifest_path)
+            .map_err(|error| format!("cannot fingerprint package manifest '{}': {error}", package.manifest_path.display()))?;
+        if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(format!("package manifest '{}' exceeds the fingerprint size limit", package.manifest_path.display()));
+        }
+        let manifest = content_fingerprint(&manifest_bytes);
+
+        let source = if let Some(path) = &package.source_path {
+            let metadata = fs::metadata(path)
+                .map_err(|error| format!("cannot inspect package source '{}' for fingerprinting: {error}", path.display()))?;
+            if !metadata.is_file() || metadata.len() > MAX_MODULE_SOURCE_BYTES {
+                return Err(format!("package source '{}' exceeds the fingerprint size limit", path.display()));
+            }
+            let bytes = fs::read(path)
+                .map_err(|error| format!("cannot read package source '{}' for fingerprinting: {error}", path.display()))?;
+            Some(content_fingerprint(&bytes))
+        } else {
+            None
+        };
+
+        let mut dependency_fingerprints = Vec::with_capacity(package.dependencies.len());
+        for dependency_name in &package.dependencies {
+            let mut matches = packages.iter().filter(|candidate| candidate.name == *dependency_name);
+            let dependency = matches.next().ok_or_else(|| {
+                format!("package '{}' references unresolved dependency '{}'", package.name, dependency_name)
+            })?;
+            if matches.next().is_some() {
+                return Err(format!(
+                    "package name '{}' resolves to more than one version; package namespaces must be unique",
+                    dependency_name
+                ));
+            }
+            let fingerprint = package_fingerprint(dependency, packages, memo, visiting)?;
+            dependency_fingerprints.push((dependency_name.clone(), fingerprint.build));
+        }
+        dependency_fingerprints.sort_by(|left, right| left.0.cmp(&right.0));
+
+        let mut build_input = format!(
+            "qorvexa-package-build-v1\n{}\n{}\n{}\n{}\n",
+            package.name,
+            package.version,
+            manifest,
+            source.as_deref().unwrap_or("no-source"),
+        );
+        for (name, fingerprint) in dependency_fingerprints {
+            build_input.push_str(&name.len().to_string());
+            build_input.push(':');
+            build_input.push_str(&name);
+            build_input.push_str(&fingerprint);
+            build_input.push('\n');
+        }
+        Ok(PackageFingerprint {
+            manifest,
+            source,
+            build: content_fingerprint(build_input.as_bytes()),
+        })
+    })();
+
+    visiting.remove(&package.manifest_path);
+    let fingerprint = result?;
+    memo.insert(package.manifest_path.clone(), fingerprint.clone());
+    Ok(fingerprint)
+}
+
+fn package_fingerprints(graph: &PackageGraph) -> Result<HashMap<PathBuf, PackageFingerprint>, String> {
+    let mut memo = HashMap::new();
+    let mut visiting = BTreeSet::new();
+    for package in &graph.packages {
+        package_fingerprint(package, &graph.packages, &mut memo, &mut visiting)?;
+    }
+    Ok(memo)
+}
+
+fn lock_json(graph: &PackageGraph) -> Result<String, String> {
+    let fingerprints = package_fingerprints(graph)?;
+    let mut packages = Vec::with_capacity(graph.packages.len());
+    for package in &graph.packages {
+        let relative = package.manifest_path
+            .strip_prefix(graph.lockfile_path.parent().unwrap_or(Path::new(".")))
+            .unwrap_or(&package.manifest_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let fingerprint = fingerprints.get(&package.manifest_path)
+            .ok_or_else(|| format!("missing fingerprint for package '{}'", package.name))?;
+        packages.push(serde_json::json!({
+            "name": package.name,
+            "version": package.version,
+            "manifest": relative,
+            "source": package.source_path.as_ref()
+                .and_then(|path| path.strip_prefix(package.manifest_path.parent().unwrap_or(Path::new("."))).ok())
+                .map(|path| path.to_string_lossy().replace('\\', "/")),
+            "dependencies": package.dependencies,
+            "manifestFingerprint": fingerprint.manifest,
+            "sourceFingerprint": fingerprint.source,
+            "buildFingerprint": fingerprint.build
+        }));
+    }
+    serde_json::to_string_pretty(&serde_json::json!({
+        "lockVersion": LOCKFILE_VERSION,
+        "root": {"name": graph.root.name, "version": graph.root.version},
+        "packages": packages
+    }))
+    .map(|json| json + "\n")
+    .map_err(|error| format!("cannot encode package lockfile: {error}"))
 }
 
 fn resolve_module_source(package_root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -160,7 +292,7 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
 
 pub fn check(manifest: &Path) -> Result<PackageGraph, String> { resolve(manifest) }
 pub fn write_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
-    let graph = resolve(manifest)?; let content = lock_json(&graph);
+    let graph = resolve(manifest)?; let content = lock_json(&graph)?;
     let temporary = graph.lockfile_path.with_extension(format!("json.{}.tmp", std::process::id()));
     fs::write(&temporary, content).map_err(|error| format!("cannot write temporary package lockfile: {error}"))?;
     fs::rename(&temporary, &graph.lockfile_path).map_err(|error| format!("cannot atomically replace package lockfile: {error}"))?;
@@ -169,7 +301,7 @@ pub fn write_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
 pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
     let graph = resolve(manifest)?;
     let actual = fs::read_to_string(&graph.lockfile_path).map_err(|error| format!("cannot read lockfile '{}': {error}; run qorvexa pkg-lock {}", graph.lockfile_path.display(), manifest.display()))?;
-    if actual != lock_json(&graph) { return Err(format!("package lockfile '{}' is stale or modified; run qorvexa pkg-lock {}", graph.lockfile_path.display(), manifest.display())); }
+    if actual != lock_json(&graph)? { return Err(format!("package lockfile '{}' is stale or modified; run qorvexa pkg-lock {}", graph.lockfile_path.display(), manifest.display())); }
     Ok(graph)
 }
 #[cfg(test)] mod tests {
