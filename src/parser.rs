@@ -600,10 +600,21 @@ impl Parser {
         if name == "list" && self.matches(&[TokenKind::Less]) {
             let element = self.type_annotation()?;
             self.consume(&TokenKind::Greater, "expected '>' after list element type")?;
-            Ok(format!("list<{element}>"))
-        } else {
-            Ok(name)
+            return Ok(format!("list<{element}>"));
         }
+
+        let mut path = vec![name];
+        while self.matches(&[TokenKind::Dot]) {
+            path.push(self.consume_identifier("expected type name after '.'")?);
+        }
+        if path.len() > 1 {
+            if let Some(imported_path) = self.import_aliases.get(&path[0]) {
+                let mut resolved = imported_path.clone();
+                resolved.extend(path.into_iter().skip(1));
+                return Ok(resolved.join("."));
+            }
+        }
+        Ok(path.join("."))
     }
 
     fn reject_import_alias_collision(&self, name: &str) -> Result<(), ParseError> {
@@ -691,6 +702,12 @@ mod tests {
                 ("age".into(), "integer".into()),
                 ("scores".into(), "list<integer>".into())
             ]));
+    }
+
+    #[test]
+    fn parses_imported_package_types_with_aliases() {
+        let statements = parse("use common as shared; fn create() -> shared.Point { return shared.Point { x: 1 } }").unwrap();
+        assert!(matches!(&statements[0], Stmt::Function { return_type: Some(name), .. } if name == "common.Point"));
     }
 
     #[test]
