@@ -14,7 +14,7 @@ document.querySelector("#reset").addEventListener("click", () => {
 function showIdle() {
   preview.innerHTML = '<div class="empty-preview"><div class="preview-glyph">Q</div><strong>Ready for execution</strong><span>Your program will run in an isolated Qorvexa worker.</span></div>';
   output.innerHTML = '<span class="console-label">OUTPUT</span><p>Waiting for your first run…</p>';
-  status.textContent = "READY · ISOLATED RUNNER";
+  status.textContent = "READY · DEVELOPER PREVIEW";
 }
 
 function showOutput(result) {
@@ -23,7 +23,7 @@ function showOutput(result) {
   preview.querySelector("strong").textContent = result.success ? "Program completed" : "Program stopped";
   preview.querySelector("span").textContent = "Compiler phase: " + (result.phase || "unknown");
   output.innerHTML = '<span class="console-label">PROGRAM OUTPUT</span><pre></pre>';
-  output.querySelector("pre").textContent = lines.length ? lines.join("\\n") : (result.error || "No output.");
+  output.querySelector("pre").textContent = lines.length ? lines.join("\n") : (result.error || "No output.");
   status.textContent = result.success ? "EXECUTION COMPLETE" : "EXECUTION ERROR · " + (result.phase || "unknown").toUpperCase();
 }
 
@@ -43,7 +43,7 @@ async function runProgram() {
   }
   runButton.disabled = true;
   runButton.textContent = "Running…";
-  status.textContent = "STARTING ISOLATED RUNNER";
+  status.textContent = "CHECKING HOSTED RUNNER";
   output.innerHTML = '<span class="console-label">GATEWAY</span><p>Creating a fresh isolated execution environment…</p>';
   try {
     const response = await fetch("/api/execute", {
