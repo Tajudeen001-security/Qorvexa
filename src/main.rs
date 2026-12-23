@@ -711,19 +711,36 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    if args.len() == 3 && ["pkg-check", "pkg-lock", "pkg-verify-lock"].contains(&args[1].as_str()) {
+    if args.len() == 3 && args[1] == "pkg-check" {
         let manifest = std::path::Path::new(&args[2]);
-        let graph = match args[1].as_str() {
-            "pkg-check" => package::check(manifest)?,
-            "pkg-lock" => package::write_lockfile(manifest)?,
-            "pkg-verify-lock" => package::verify_lockfile(manifest)?,
-            _ => unreachable!(),
+        let graph = package::resolve(manifest)?;
+        let source_is_declared = graph.root.source_path.is_some();
+        let graph = if source_is_declared {
+            check_package_application(manifest)?.graph
+        } else {
+            graph
+        };
+        println!("Qorvexa package graph {}@{}: {} package(s)", graph.root.name, graph.root.version, graph.packages.len());
+        for item in &graph.packages { println!("  {}@{} — {} direct dependency(ies)", item.name, item.version, item.dependencies.len()); }
+        if source_is_declared {
+            println!("Package graph, source modules, imports, semantic rules and types are valid. No code was executed.");
+        } else {
+            println!("Package graph valid. No source entrypoint was declared, so source validation was skipped.");
+        }
+        return Ok(());
+    }
+
+    if args.len() == 3 && ["pkg-lock", "pkg-verify-lock"].contains(&args[1].as_str()) {
+        let manifest = std::path::Path::new(&args[2]);
+        let graph = if args[1] == "pkg-lock" {
+            package::write_lockfile(manifest)?
+        } else {
+            package::verify_lockfile(manifest)?
         };
         println!("Qorvexa package graph {}@{}: {} package(s)", graph.root.name, graph.root.version, graph.packages.len());
         for item in &graph.packages { println!("  {}@{} — {} direct dependency(ies)", item.name, item.version, item.dependencies.len()); }
         if args[1] == "pkg-lock" { println!("Lockfile written: {}", graph.lockfile_path.display()); }
-        else if args[1] == "pkg-verify-lock" { println!("Lockfile verified: {}", graph.lockfile_path.display()); }
-        else { println!("Package graph valid. No packages were downloaded or executed."); }
+        else { println!("Lockfile verified: {}", graph.lockfile_path.display()); }
         return Ok(());
     }
     if args.len() == 3 && args[1] == "pkg-modules" {
@@ -757,73 +774,26 @@ fn run() -> Result<(), String> {
     }
     if args.len() == 3 && (args[1] == "pkg-run" || args[1] == "pkg-vm") {
         let manifest = std::path::Path::new(&args[2]);
-        let (graph, modules) = package::load_modules(manifest)?;
-        let root_source = graph.root.source_path.as_ref().ok_or_else(|| "root package manifest must declare a .qvx source entrypoint for package execution".to_string())?;
+        let checked = check_package_application(manifest)?;
         let use_vm = args[1] == "pkg-vm";
-        let mut runtime = Interpreter::new();
-        if !use_vm {
-            for module in &modules {
-                if module.package_name != graph.root.name {
-                    runtime.load_package_module_statements(&module.package_name, &module.declarations)
-                        .map_err(|error| format!("{}: {}", module.source_path.display(), error.message))?;
-                }
-            }
-        }
-        let link_plan = package::link_loaded_modules(&graph, &modules)?;
-        let source = read_source(root_source.to_str().ok_or_else(|| "root source path is not valid UTF-8".to_string())?)?;
-        let tokens = Lexer::new(&source).scan_tokens().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
-        let mut parser = Parser::new(tokens);
-        let statements = parser.parse().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
-        package::validate_imports(&link_plan, &statements, parser.imports())
-            .map_err(|error| format!("{}: package validation failed: {error}", root_source.display()))?;
-
-        // Package sources were lexed and parsed once by load_modules. Reuse the
-        // retained AST and import aliases for execution, checking and linking.
-        let package_declarations = modules.iter()
-            .map(|module| (module.package_name.clone(), module.declarations.clone()))
-            .collect::<Vec<_>>();
-        let package_imports = modules.iter()
-            .map(|module| (module.package_name.clone(), module.imports.clone()))
-            .collect::<Vec<_>>();
-        for ((package_name, declarations), (import_owner, imports)) in package_declarations.iter().zip(&package_imports) {
-            if package_name != import_owner {
-                return Err("internal package import metadata mismatch".into());
-            }
-            package::validate_package_imports(&link_plan, package_name, declarations, imports)
-                .map_err(|error| format!("package '{package_name}': package validation failed: {error}"))?;
-        }
-        // Check every dependency module independently while exposing only the
-        // already-validated package graph's qualified signatures to each checker.
-        for (package_name, declarations) in &package_declarations {
-            let mut package_checker = Checker::new();
-            package_checker.register_package_modules(&package_declarations)
-                .map_err(|error| format!("package '{package_name}': export registration failed: {}", error.message))?;
-            package_checker.check(declarations)
-                .map_err(|error| format!("package '{package_name}': semantic error: {}", error.message))?;
-        }
-        TypeChecker::check_package_modules(&package_declarations)
-            .map_err(|error| format!("{}: package type error: {}", root_source.display(), error.message))?;
-
-        let mut root_checker = Checker::new();
-        root_checker.register_package_modules(&package_declarations)
-            .map_err(|error| format!("{}: package export registration failed: {}", root_source.display(), error.message))?;
-        root_checker.check(&statements)
-            .map_err(|error| format!("{}: semantic error: {}", root_source.display(), error.message))?;
-
-        let mut package_type_checker = TypeChecker::new();
-        package_type_checker.register_package_modules(&package_declarations)
-            .map_err(|error| format!("{}: package type registration failed: {}", root_source.display(), error.message))?;
-        package_type_checker.check(&statements)
-            .map_err(|error| format!("{}: type error: {}", root_source.display(), error.message))?;
 
         if use_vm {
-            let program = package::lower_linked_program(&package_declarations, &statements)?;
+            let program = package::lower_linked_program(
+                &checked.package_declarations,
+                &checked.root_statements,
+            )?;
             let output = Vm::new().run(&program).map_err(|error| {
                 format!("bytecode VM error at instruction {}: {}", error.instruction, error.message)
             })?;
             for line in output { println!("{line}"); }
         } else {
-            let output = runtime.run_with_modules(&statements).map_err(|error| error.message)?;
+            let mut runtime = Interpreter::new();
+            for module in &checked.modules {
+                runtime.load_package_module_statements(&module.package_name, &module.declarations)
+                    .map_err(|error| format!("{}: {}", module.source_path.display(), error.message))?;
+            }
+            let output = runtime.run_with_modules(&checked.root_statements)
+                .map_err(|error| error.message)?;
             for line in output { println!("{line}"); }
         }
         return Ok(());
