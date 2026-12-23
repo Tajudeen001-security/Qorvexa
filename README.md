@@ -29,7 +29,7 @@ Create a runnable local starter with:
     qorvexa pkg-run qorvexa.package.json
     qorvexa pkg-vm qorvexa.package.json
 
-The package manager resolves exact-version local dependencies, validates direct-dependency visibility and qualified imports, type-checks package function bodies and the root application, and supports package calls/structures in the interpreter and experimental VM. It does not download or publish packages. Remote registries, signed package verification and production-grade binary caching are not implemented yet. See [Getting Started](docs/GETTING_STARTED.md) and [the package guide](docs/PACKAGES.md).
+The package manager resolves exact-version local dependencies. `qorvexa pkg-check` validates the graph, imports, exports, semantic rules and type correctness of all declared source modules without execution. `pkg-run` and `pkg-vm` use that same check pipeline before interpreting or executing bytecode. Package calls and structures work across declared direct dependencies in both engines. It does not download or publish packages. Remote registries, signed package verification and production-grade binary caching are not implemented yet. See [Getting Started](docs/GETTING_STARTED.md) and [the package guide](docs/PACKAGES.md).
 
 ## Versioned schema migrations
 
