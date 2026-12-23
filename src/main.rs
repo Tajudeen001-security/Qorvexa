@@ -51,7 +51,6 @@ const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 struct CheckedPackageApplication {
     graph: package::PackageGraph,
     modules: Vec<package::ResolvedModule>,
-    link_plan: package::PackageLinkPlan,
     package_declarations: Vec<(String, Vec<parser::Stmt>)>,
     root_statements: Vec<parser::Stmt>,
 }
@@ -122,7 +121,6 @@ fn check_package_application(manifest: &std::path::Path) -> Result<CheckedPackag
     Ok(CheckedPackageApplication {
         graph,
         modules,
-        link_plan,
         package_declarations,
         root_statements,
     })
@@ -318,23 +316,34 @@ mod json_tests {
         assert!(project.join("qorvexa.lock.json").is_file());
         assert!(project.join("src/main.qvx").is_file());
         let manifest = project.join("qorvexa.package.json");
-        let (graph, modules) = package::load_modules(&manifest).unwrap();
-        assert_eq!(graph.root.name, "hello_world");
-        let root_source = graph.root.source_path.as_ref().unwrap();
+        let checked = check_package_application(&manifest).unwrap();
+        assert_eq!(checked.graph.root.name, "hello_world");
+        let root_source = checked.graph.root.source_path.as_ref().unwrap();
         assert!(root_source.ends_with("src/main.qvx"));
-        let link_plan = package::link_loaded_modules(&graph, &modules).unwrap();
-        let source = fs::read_to_string(root_source).unwrap();
-        let mut parser = Parser::new(Lexer::new(&source).scan_tokens().unwrap());
-        let statements = parser.parse().unwrap();
-        package::validate_imports(&link_plan, &statements, parser.imports()).unwrap();
-        Checker::new().check(&statements).unwrap();
-        TypeChecker::new().check(&statements).unwrap();
 
-        let interpreted = Interpreter::new().run(&statements).unwrap();
+        let interpreted = Interpreter::new().run(&checked.root_statements).unwrap();
         assert_eq!(interpreted, vec!["Welcome to hello_world!".to_string(), "144".to_string()]);
-        let bytecode = package::lower_linked_program(&[], &statements).unwrap();
+        let bytecode = package::lower_linked_program(&checked.package_declarations, &checked.root_statements).unwrap();
         let vm_output = Vm::new().run(&bytecode).unwrap();
         assert_eq!(vm_output, interpreted);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn package_source_check_rejects_invalid_application_body_without_execution() {
+        let base = std::env::temp_dir().join(format!("qorvexa-check-invalid-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir(&base).unwrap();
+        let project = create_project_at(&base, "invalid_app").unwrap();
+        let source = project.join("src/main.qvx");
+        fs::write(
+            &source,
+            "fn broken(value: integer) -> integer { return \"not an integer\" }\nprint(broken(1))\n",
+        ).unwrap();
+
+        let error = check_package_application(&project.join("qorvexa.package.json"))
+            .err().expect("invalid package source must fail checking");
+        assert!(error.contains("return type mismatch"), "{error}");
         fs::remove_dir_all(&base).unwrap();
     }
 
