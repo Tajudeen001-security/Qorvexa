@@ -101,6 +101,86 @@ impl TypeChecker {
         }
     }
 
+    /// Register function and structure signatures from already-parsed package modules.
+    /// Package-local structure annotations are resolved in their package namespace.
+    pub fn register_package_modules(
+        &mut self,
+        modules: &[(String, Vec<Stmt>)],
+    ) -> Result<(), TypeError> {
+        for (package, statements) in modules {
+            if package.is_empty() || package.starts_with("std") {
+                return Err(TypeError { message: format!("invalid package type namespace '{package}'") });
+            }
+            for statement in statements {
+                if let Stmt::Struct { name, .. } = statement {
+                    let qualified = format!("{package}.{name}");
+                    if self.structures.contains_key(&qualified) {
+                        return Err(TypeError { message: format!("package structure '{qualified}' is registered more than once") });
+                    }
+                    self.structures.insert(qualified, HashMap::new());
+                }
+            }
+        }
+
+        for (package, statements) in modules {
+            for statement in statements {
+                if let Stmt::Struct { name, fields } = statement {
+                    let qualified = format!("{package}.{name}");
+                    let mut resolved = HashMap::new();
+                    for (field, annotation) in fields {
+                        if resolved.contains_key(field) {
+                            return Err(TypeError { message: format!("field '{field}' is declared more than once in package structure '{qualified}'") });
+                        }
+                        let ty = self.parse_package_type(package, annotation, &format!("as field '{field}' of package structure '{qualified}'"))?;
+                        resolved.insert(field.clone(), ty);
+                    }
+                    self.structures.insert(qualified, resolved);
+                }
+            }
+        }
+
+        for (package, statements) in modules {
+            for statement in statements {
+                if let Stmt::Function { name, parameter_types, return_type, .. } = statement {
+                    let qualified = format!("{package}.{name}");
+                    if self.functions.contains_key(&qualified) {
+                        return Err(TypeError { message: format!("package function '{qualified}' is registered more than once") });
+                    }
+                    let mut parameters = Vec::with_capacity(parameter_types.len());
+                    for annotation in parameter_types {
+                        parameters.push(match annotation.as_deref() {
+                            None => Type::Unknown,
+                            Some(annotation) => self.parse_package_type(package, annotation, &format!("as a parameter of package function '{qualified}'"))?,
+                        });
+                    }
+                    let result = match return_type.as_deref() {
+                        None => Type::Unknown,
+                        Some(annotation) => self.parse_package_type(package, annotation, &format!("as the return type of package function '{qualified}'"))?,
+                    };
+                    self.functions.insert(qualified.clone(), parameters);
+                    self.return_types.insert(qualified, result);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_package_type(&self, package: &str, name: &str, context: &str) -> Result<Type, TypeError> {
+        if let Some(element) = name.strip_prefix("list<").and_then(|value| value.strip_suffix('>')) {
+            if element.is_empty() {
+                return Err(TypeError { message: format!("list type requires an element type {context}") });
+            }
+            return Ok(Type::List(Box::new(self.parse_package_type(package, element, context)?)));
+        }
+        if matches!(name, "integer" | "decimal" | "string" | "boolean" | "null") {
+            return self.parse_type(name, context);
+        }
+        if self.structures.contains_key(name) {
+            return self.parse_type(name, context);
+        }
+        self.parse_type(&format!("{package}.{name}"), context)
+    }
+
     pub fn check(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
         // Register all structure names before resolving fields so declarations can
         // refer to structures declared later in the same module.
@@ -543,6 +623,43 @@ mod tests {
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Checker::new().check(&statements).map_err(|e| e.message)?;
         TypeChecker::new().check(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn typechecks_imported_package_signatures_and_returned_structures() {
+        let module_tokens = Lexer::new(
+            "struct Point { x: integer, y: integer } fn double(value: integer) -> integer { return value * 2 } fn create(x: integer) -> Point { return Point { x: x, y: 7 } }",
+        ).scan_tokens().unwrap();
+        let module_statements = Parser::new(module_tokens).parse().unwrap();
+        let app_tokens = Lexer::new(
+            "use math as arithmetic; let point = arithmetic.Point { x: 1, y: 2 }; let total: integer = arithmetic.double(3); print(arithmetic.create(total).y)",
+        ).scan_tokens().unwrap();
+        let app_statements = Parser::new(app_tokens).parse().unwrap();
+        let mut checker = TypeChecker::new();
+        checker.register_package_modules(&[("math".into(), module_statements)]).unwrap();
+        assert!(checker.check(&app_statements).is_ok());
+    }
+
+    #[test]
+    fn rejects_imported_package_argument_and_structure_field_type_mismatches() {
+        let module_tokens = Lexer::new(
+            "struct Point { x: integer } fn double(value: integer) -> integer { return value * 2 }",
+        ).scan_tokens().unwrap();
+        let module_statements = Parser::new(module_tokens).parse().unwrap();
+        let mut checker = TypeChecker::new();
+        checker.register_package_modules(&[("math".into(), module_statements)]).unwrap();
+
+        let bad_call = Parser::new(Lexer::new("use math; print(math.double(\"wrong\"))").scan_tokens().unwrap())
+            .parse().unwrap();
+        assert!(checker.check(&bad_call).unwrap_err().message.contains("expects integer"));
+
+        let module_tokens = Lexer::new("struct Point { x: integer }").scan_tokens().unwrap();
+        let module_statements = Parser::new(module_tokens).parse().unwrap();
+        let mut structure_checker = TypeChecker::new();
+        structure_checker.register_package_modules(&[("math".into(), module_statements)]).unwrap();
+        let bad_structure = Parser::new(Lexer::new("use math; let point = math.Point { x: \"wrong\" }").scan_tokens().unwrap())
+            .parse().unwrap();
+        assert!(structure_checker.check(&bad_structure).unwrap_err().message.contains("expects integer"));
     }
 
     #[test]
