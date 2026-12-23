@@ -572,6 +572,23 @@ fn run() -> Result<(), String> {
         let statements = parser.parse().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
         package::validate_imports(&link_plan, &statements, parser.imports())
             .map_err(|error| format!("{}: package validation failed: {error}", root_source.display()))?;
+
+        let mut package_declarations = Vec::with_capacity(modules.len());
+        for module in &modules {
+            let tokens = Lexer::new(&module.source).scan_tokens().map_err(|error| {
+                format!("{}: package lexical error: {}", module.source_path.display(), error.message)
+            })?;
+            let declarations = Parser::new(tokens).parse().map_err(|error| {
+                format!("{}:{}:{}: package syntax error: {}", module.source_path.display(), error.line, error.column, error.message)
+            })?;
+            package_declarations.push((module.package_name.clone(), declarations));
+        }
+        let mut package_type_checker = TypeChecker::new();
+        package_type_checker.register_package_modules(&package_declarations)
+            .map_err(|error| format!("{}: package type registration failed: {}", root_source.display(), error.message))?;
+        package_type_checker.check(&statements)
+            .map_err(|error| format!("{}: type error: {}", root_source.display(), error.message))?;
+
         let output = runtime.run_with_modules(&statements).map_err(|error| error.message)?;
         for line in output { println!("{line}"); }
         return Ok(());
