@@ -30,4 +30,14 @@ The validator checks the JSON schema version, required metadata, selected target
 
 ## Important maturity note
 
-`project-check` validates a shared project configuration and produces a target plan. It does **not** compile every selected platform. The browser and server targets remain experimental; Android has JNI/accessibility integration foundations; iOS, desktop, WebAssembly and embedded code generators remain planned. Use the existing `build-web` command for the current experimental browser build until a manifest-driven multi-target build pipeline is implemented.
+`project-check` validates a shared project configuration and produces a target plan. It does **not** compile every selected platform. The browser and server targets remain experimental; Android has JNI/accessibility integration foundations; iOS, desktop, WebAssembly and embedded code generators remain planned.
+
+## Build the web target from the manifest
+
+If `web` is selected, build the browser application using the project configuration:
+
+```sh
+qorvexa project-build-web qorvexa.project.json dist
+```
+
+This command re-validates the manifest, requires the `web` target, uses the manifest's app source and runtime directory, and writes the existing experimental static browser bundle to `dist`. It does not build the other targets in the manifest. The build still uses the existing Qorvexa page-component manifests and browser runtime.
