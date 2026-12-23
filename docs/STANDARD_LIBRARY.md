@@ -12,16 +12,20 @@
 
 ## Qorvexa source-language interface
 
-The tree-walking interpreter and experimental IR bytecode VM now execute qualified standard-library calls in `.qvx` source. The semantic checker and type checker validate the same calls. No import declaration is required yet; call the first-party functions through the `std` namespace:
+The tree-walking interpreter and experimental IR bytecode VM now execute qualified standard-library calls in `.qvx` source. The semantic checker and type checker validate the same calls. Built-in modules can be imported at the top level with `use`. The default alias is the final module name; `as` chooses a custom alias. Calls are resolved to their canonical `std` names during parsing:
 
 ```qorvexa
-print(std.math.factorial(5))
-print(std.math.gcd(24, 18))
-print(std.strings.reverse("Qorvexa"))
-print(std.strings.length("café🙂"))
-print(std.strings.split("red,blue", ","))
-print(std.encoding.hex_encode("Hi"))
-print(std.encoding.hex_decode("4869"))
+use std.math
+use std.strings
+use std.encoding as bytes
+
+print(math.factorial(5))
+print(math.gcd(24, 18))
+print(strings.reverse("Qorvexa"))
+print(strings.length("café🙂"))
+print(strings.split("red,blue", ","))
+print(bytes.hex_encode("Hi"))
+print(bytes.hex_decode("4869"))
 ```
 
 Run the example with:
@@ -38,7 +42,7 @@ qorvexa vm examples/standard_library.qvx
 
 The tree-walking interpreter and bytecode VM share the same standard-library dispatcher, keeping function behaviour and runtime errors consistent. The semantic checker validates known function names; the type checker also checks arity and argument types and infers return types. The VM additionally applies its configured string-result size limit. Qorvexa's current integer runtime is signed 64-bit, so standard-library results outside that range are rejected rather than truncated. In particular, `factorial` is callable only when its result fits the current Qorvexa integer type (inputs through 20).
 
-The generic `collections` APIs and UTC `time` APIs are currently available to Rust host integrations, but are not yet exposed as Qorvexa runtime values/functions. Source-level `use` imports, first-class module values, and custom package imports are not implemented yet.
+The generic `collections` APIs and UTC `time` APIs are currently available to Rust host integrations, but are not yet exposed as Qorvexa runtime values/functions. Source-level imports currently cover the built-in `std.math`, `std.strings`, and `std.encoding` modules only. Imports must appear at module scope, and aliases are unique within a source file. First-class module values and custom package imports are not implemented yet.
 
 ## Remaining standard-library work
 
