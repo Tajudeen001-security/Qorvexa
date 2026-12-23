@@ -417,7 +417,7 @@ pub fn validate_package_imports(
                 check_expr(collection, plan, all_packages, direct, imported, owner_package)?;
                 check_expr(index, plan, all_packages, direct, imported, owner_package)?;
             }
-            Expr::Get { object, .. } => check_expr(object, plan, all_packages, direct, imported)?,
+            Expr::Get { object, .. } => check_expr(object, plan, all_packages, direct, imported, owner_package)?,
             Expr::StructInit { name, fields } => {
                 if check_package_access(name, all_packages, direct, imported, owner_package)?.is_some() {
                     let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == *name && symbol.kind == "structure");
@@ -482,7 +482,7 @@ pub fn validate_package_imports(
                 if let Some(annotation) = type_annotation {
                     check_type_name(annotation, all_packages, direct, imported, owner_package)?;
                 }
-                check_expr(initializer, plan, all_packages, direct, imported)?;
+                check_expr(initializer, plan, all_packages, direct, imported, owner_package)?;
             }
             Stmt::Print(expression) | Stmt::Expression(expression) =>
                 check_expr(expression, plan, all_packages, direct, imported, owner_package)?,
