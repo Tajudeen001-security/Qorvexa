@@ -565,9 +565,13 @@ fn run() -> Result<(), String> {
         for module in &modules {
             if module.package_name != graph.root.name { runtime.load_package_module(&module.package_name, &module.source).map_err(|error| format!("{}: {}", module.source_path.display(), error.message))?; }
         }
+        let link_plan = package::link_modules(manifest)?;
         let source = read_source(root_source.to_str().ok_or_else(|| "root source path is not valid UTF-8".to_string())?)?;
         let tokens = Lexer::new(&source).scan_tokens().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
-        let statements = Parser::new(tokens).parse().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
+        let mut parser = Parser::new(tokens);
+        let statements = parser.parse().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
+        package::validate_imports(&link_plan, &statements, parser.imports())
+            .map_err(|error| format!("{}: package validation failed: {error}", root_source.display()))?;
         let output = runtime.run_with_modules(&statements).map_err(|error| error.message)?;
         for line in output { println!("{line}"); }
         return Ok(());
