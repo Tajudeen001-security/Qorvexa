@@ -314,6 +314,54 @@ pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
     #[cfg(unix)] #[test] fn rejects_cyclic_dependencies_through_internal_symlinks() { use std::os::unix::fs::symlink; let root=temp_root("cycle"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0",r#"{"demo":{"path":"back-to-root","version":"1.0.0"}}"#); symlink(&root, root.join("packages/math/back-to-root")).unwrap(); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("cyclic")); fs::remove_dir_all(root).unwrap(); }
     #[test] fn loads_declared_qorvexa_module_sources() { let root=temp_root("module"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0","{}"); fs::write(root.join("main.qvx"), "print(1)").unwrap(); fs::write(root.join("packages/math/lib.qvx"), "fn double(x) { return x * 2 }").unwrap(); let manifest_text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"main.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),manifest_text).unwrap(); let dep_manifest=root.join("packages/math").join(MANIFEST); let dep_text=fs::read_to_string(&dep_manifest).unwrap().replace("\"dependencies\"","\"source\":\"lib.qvx\",\"dependencies\""); fs::write(dep_manifest,dep_text).unwrap(); let (_, modules)=load_modules(&root.join(MANIFEST)).unwrap(); assert_eq!(modules.len(),1); assert!(modules.iter().any(|module| module.package_name=="math" && module.functions==vec!["double".to_string()])); fs::remove_dir_all(root).unwrap(); }
     #[test] fn rejects_escaping_or_non_qvx_module_sources() { let root=temp_root("badmodule"); package(&root,"demo","1.0.0","{}"); let text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"../outside.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),text).unwrap(); assert!(resolve(&root.join(MANIFEST)).is_err()); fs::remove_dir_all(root).unwrap(); }
+    #[test]
+    fn lockfile_fingerprints_detect_root_source_changes() {
+        let root = temp_root("source-fingerprint");
+        package(&root, "demo", "1.0.0", "{}");
+        fs::write(root.join("main.qvx"), "print(1)").unwrap();
+        let manifest_text = fs::read_to_string(root.join(MANIFEST)).unwrap()
+            .replace("\"dependencies\"", "\"source\":\"main.qvx\",\"dependencies\"");
+        fs::write(root.join(MANIFEST), manifest_text).unwrap();
+        let manifest = root.join(MANIFEST);
+        write_lockfile(&manifest).unwrap();
+        assert!(verify_lockfile(&manifest).is_ok());
+        fs::write(root.join("main.qvx"), "print(2)").unwrap();
+        assert!(verify_lockfile(&manifest).unwrap_err().contains("stale or modified"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dependency_source_changes_invalidate_transitive_build_fingerprints() {
+        let root = temp_root("dependency-fingerprint");
+        package(&root, "demo", "1.0.0", r#"{"math":{"path":"packages/math","version":"1.0.0"}}"#);
+        package(&root.join("packages/math"), "math", "1.0.0", "{}");
+        fs::write(root.join("main.qvx"), "print(1)").unwrap();
+        fs::write(root.join("packages/math/lib.qvx"), "fn double(value) { return value * 2 }").unwrap();
+        let root_manifest = fs::read_to_string(root.join(MANIFEST)).unwrap()
+            .replace("\"dependencies\"", "\"source\":\"main.qvx\",\"dependencies\"");
+        fs::write(root.join(MANIFEST), root_manifest).unwrap();
+        let math_manifest_path = root.join("packages/math").join(MANIFEST);
+        let math_manifest = fs::read_to_string(&math_manifest_path).unwrap()
+            .replace("\"dependencies\"", "\"source\":\"lib.qvx\",\"dependencies\"");
+        fs::write(&math_manifest_path, math_manifest).unwrap();
+        let manifest = root.join(MANIFEST);
+
+        write_lockfile(&manifest).unwrap();
+        let before: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join(LOCKFILE)).unwrap()).unwrap();
+        let before_root = before["packages"].as_array().unwrap().iter()
+            .find(|package| package["name"] == "demo").unwrap()["buildFingerprint"].as_str().unwrap().to_string();
+
+        fs::write(root.join("packages/math/lib.qvx"), "fn double(value) { return value * 3 }").unwrap();
+        assert!(verify_lockfile(&manifest).unwrap_err().contains("stale or modified"));
+        write_lockfile(&manifest).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join(LOCKFILE)).unwrap()).unwrap();
+        let after_root = after["packages"].as_array().unwrap().iter()
+            .find(|package| package["name"] == "demo").unwrap()["buildFingerprint"].as_str().unwrap();
+        assert_ne!(before_root, after_root);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+
     #[test] fn detects_modified_lockfile() { let root=temp_root("modified"); package(&root,"demo","1.0.0","{}"); let manifest=root.join(MANIFEST); write_lockfile(&manifest).unwrap(); fs::write(root.join(LOCKFILE),"{}").unwrap(); assert!(verify_lockfile(&manifest).is_err()); fs::remove_dir_all(root).unwrap(); }
 }
 /// A deterministic, validated symbol table for a package dependency graph.
