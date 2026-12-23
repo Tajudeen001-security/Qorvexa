@@ -801,7 +801,7 @@ fn run() -> Result<(), String> {
             println!("    functions: {}", if module.functions.is_empty() { "(none)".to_string() } else { module.functions.join(", ") });
             println!("    structures: {}", if module.structures.is_empty() { "(none)".to_string() } else { module.structures.join(", ") });
         }
-        println!("Module sources were parsed and their public top-level declarations indexed. Use pkg-run or pkg-vm to validate and execute a package application.");
+        println!("Module sources were parsed and their public top-level declarations indexed. Use pkg-check to validate the application before executing it with pkg-run or pkg-vm.");
         return Ok(());
     }
 
@@ -818,7 +818,7 @@ fn run() -> Result<(), String> {
                 _ => println!("  {} {}@{} -> {}", symbol.kind, symbol.package_name, symbol.package_version, symbol.qualified_name),
             }
         }
-        println!("Link plan validated. Use pkg-run to validate imports, check package types, and execute the root application.");
+        println!("Link plan validated. Use pkg-check to validate the root and dependency sources; use pkg-run or pkg-vm to execute the application.");
         return Ok(());
     }
     if args.len() == 3 && (args[1] == "pkg-run" || args[1] == "pkg-vm") {
