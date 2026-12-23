@@ -1,0 +1,106 @@
+//! Local-first Qorvexa package graph and deterministic lockfile support.
+//! Registry downloads and remote publishing are deliberately not implemented yet.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+const MANIFEST: &str = "qorvexa.package.json";
+const LOCKFILE: &str = "qorvexa.lock.json";
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAX_PACKAGES: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPackage { pub name: String, pub version: String, pub manifest_path: PathBuf, pub dependencies: Vec<String> }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageGraph { pub root: ResolvedPackage, pub packages: Vec<ResolvedPackage>, pub lockfile_path: PathBuf }
+
+fn valid_name(value: &str) -> bool { !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') && value != "." && value != ".." }
+fn safe_relative(value: &str) -> Result<PathBuf, String> {
+    let path = Path::new(value);
+    if value.trim().is_empty() || path.is_absolute() || path.components().any(|part| matches!(part, Component::ParentDir | Component::RootDir | Component::Prefix(_))) { return Err(format!("package dependency path '{value}' must be relative and remain inside its package")); }
+    Ok(path.to_path_buf())
+}
+fn read_manifest(path: &Path) -> Result<(String, String, BTreeMap<String, (String, String)>), String> {
+    let metadata = fs::metadata(path).map_err(|error| format!("cannot inspect package manifest '{}': {error}", path.display()))?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES { return Err(format!("package manifest '{}' must be a file no larger than {MAX_MANIFEST_BYTES} bytes", path.display())); }
+    let text = fs::read_to_string(path).map_err(|error| format!("cannot read package manifest '{}': {error}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| format!("invalid package manifest '{}': {error}", path.display()))?;
+    if value.get("schemaVersion").and_then(serde_json::Value::as_u64) != Some(1) { return Err(format!("package manifest '{}' must use schemaVersion 1", path.display())); }
+    let name = value.get("name").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_string();
+    let version = value.get("version").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_string();
+    if !valid_name(&name) || version.is_empty() || version.len() > 128 { return Err(format!("package manifest '{}' has an invalid name or version", path.display())); }
+    let mut dependencies = BTreeMap::new();
+    if let Some(entries) = value.get("dependencies") {
+        let object = entries.as_object().ok_or_else(|| "package dependencies must be a JSON object".to_string())?;
+        if object.len() > MAX_PACKAGES { return Err(format!("package dependency count exceeds {MAX_PACKAGES}")); }
+        for (dependency_name, spec) in object {
+            if !valid_name(dependency_name) { return Err(format!("invalid dependency package name '{dependency_name}'")); }
+            let path = spec.get("path").and_then(serde_json::Value::as_str).ok_or_else(|| format!("dependency '{dependency_name}' requires a local 'path'"))?;
+            let version = spec.get("version").and_then(serde_json::Value::as_str).ok_or_else(|| format!("dependency '{dependency_name}' requires an exact 'version'"))?;
+            if version.trim().is_empty() || version.len() > 128 { return Err(format!("dependency '{dependency_name}' has an invalid exact version")); }
+            dependencies.insert(dependency_name.clone(), (path.to_string(), version.to_string()));
+        }
+    }
+    Ok((name, version, dependencies))
+}
+fn visit(manifest_path: &Path, expected: Option<(&str, &str)>, root_dir: &Path, visiting: &mut BTreeSet<PathBuf>, visited: &mut BTreeMap<PathBuf, ResolvedPackage>) -> Result<ResolvedPackage, String> {
+    let canonical = fs::canonicalize(manifest_path).map_err(|error| format!("cannot resolve package manifest '{}': {error}", manifest_path.display()))?;
+    if !canonical.starts_with(root_dir) { return Err(format!("package '{}' resolves outside the root package directory", canonical.display())); }
+    if let Some(package) = visited.get(&canonical) { if let Some((name, version)) = expected { if package.name != name || package.version != version { return Err(format!("dependency expected {name}@{version}, found {}@{}", package.name, package.version)); } } return Ok(package.clone()); }
+    if !visiting.insert(canonical.clone()) { return Err(format!("cyclic local package dependency detected at '{}'", canonical.display())); }
+    if visited.len() + visiting.len() > MAX_PACKAGES { return Err(format!("package graph exceeds the {MAX_PACKAGES} package limit")); }
+    let (name, version, dependencies) = read_manifest(&canonical)?;
+    if let Some((expected_name, expected_version)) = expected { if name != expected_name || version != expected_version { return Err(format!("dependency expected {expected_name}@{expected_version}, found {name}@{version}")); } }
+    let package_root = canonical.parent().ok_or_else(|| "package manifest has no parent directory".to_string())?;
+    let mut resolved_names = Vec::new();
+    for (dependency_name, (relative, dependency_version)) in dependencies {
+        let relative = safe_relative(&relative)?;
+        let dependency_manifest = package_root.join(relative).join(MANIFEST);
+        let dependency = visit(&dependency_manifest, Some((&dependency_name, &dependency_version)), root_dir, visiting, visited)?;
+        resolved_names.push(dependency.name);
+    }
+    visiting.remove(&canonical);
+    let package = ResolvedPackage { name, version, manifest_path: canonical.clone(), dependencies: resolved_names };
+    visited.insert(canonical, package.clone());
+    Ok(package)
+}
+pub fn resolve(manifest: &Path) -> Result<PackageGraph, String> {
+    let manifest = fs::canonicalize(manifest).map_err(|error| format!("cannot resolve package manifest '{}': {error}", manifest.display()))?;
+    let root_dir = manifest.parent().ok_or_else(|| "root package manifest has no parent".to_string())?.to_path_buf();
+    let mut visiting = BTreeSet::new(); let mut visited = BTreeMap::new();
+    let root = visit(&manifest, None, &root_dir, &mut visiting, &mut visited)?;
+    let mut packages = visited.into_values().collect::<Vec<_>>();
+    packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
+    Ok(PackageGraph { root, packages, lockfile_path: root_dir.join(LOCKFILE) })
+}
+fn lock_json(graph: &PackageGraph) -> String {
+    let packages = graph.packages.iter().map(|package| {
+        let relative = package.manifest_path.strip_prefix(graph.lockfile_path.parent().unwrap_or(Path::new("."))).unwrap_or(&package.manifest_path).to_string_lossy().replace('\\', "/");
+        serde_json::json!({"name": package.name, "version": package.version, "manifest": relative, "dependencies": package.dependencies})
+    }).collect::<Vec<_>>();
+    serde_json::to_string_pretty(&serde_json::json!({"lockVersion": 1, "root": {"name": graph.root.name, "version": graph.root.version}, "packages": packages})).unwrap_or_else(|_| "{}".to_string()) + "\n"
+}
+pub fn check(manifest: &Path) -> Result<PackageGraph, String> { resolve(manifest) }
+pub fn write_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
+    let graph = resolve(manifest)?; let content = lock_json(&graph);
+    let temporary = graph.lockfile_path.with_extension(format!("json.{}.tmp", std::process::id()));
+    fs::write(&temporary, content).map_err(|error| format!("cannot write temporary package lockfile: {error}"))?;
+    fs::rename(&temporary, &graph.lockfile_path).map_err(|error| format!("cannot atomically replace package lockfile: {error}"))?;
+    Ok(graph)
+}
+pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
+    let graph = resolve(manifest)?;
+    let actual = fs::read_to_string(&graph.lockfile_path).map_err(|error| format!("cannot read lockfile '{}': {error}; run qorvexa pkg-lock {}", graph.lockfile_path.display(), manifest.display()))?;
+    if actual != lock_json(&graph) { return Err(format!("package lockfile '{}' is stale or modified; run qorvexa pkg-lock {}", graph.lockfile_path.display(), manifest.display())); }
+    Ok(graph)
+}
+#[cfg(test)] mod tests {
+    use super::*;
+    fn temp_root(label: &str) -> PathBuf { let path = std::env::temp_dir().join(format!("qorvexa-pkg-{label}-{}", std::process::id())); let _ = fs::remove_dir_all(&path); fs::create_dir_all(&path).unwrap(); path }
+    fn package(path: &Path, name: &str, version: &str, dependencies: &str) { fs::create_dir_all(path).unwrap(); fs::write(path.join(MANIFEST), format!("{{\"schemaVersion\":1,\"name\":\"{name}\",\"version\":\"{version}\",\"dependencies\":{dependencies}}}")).unwrap(); }
+    #[test] fn resolves_local_dependencies_and_writes_deterministic_lockfile() { let root=temp_root("graph"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0","{}"); let manifest=root.join(MANIFEST); let graph=write_lockfile(&manifest).unwrap(); assert_eq!(graph.packages.len(),2); assert!(verify_lockfile(&manifest).is_ok()); fs::remove_dir_all(root).unwrap(); }
+    #[test] fn rejects_parent_traversal() { let root=temp_root("unsafe"); package(&root,"demo","1.0.0",r#"{"math":{"path":"../outside","version":"2.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("relative")); fs::remove_dir_all(root).unwrap(); }
+    #[test] fn rejects_cyclic_dependencies() { let root=temp_root("cycle"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0",r#"{"demo":{"path":"../..","version":"1.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).is_err()); fs::remove_dir_all(root).unwrap(); }
+    #[test] fn detects_modified_lockfile() { let root=temp_root("modified"); package(&root,"demo","1.0.0","{}"); let manifest=root.join(MANIFEST); write_lockfile(&manifest).unwrap(); fs::write(root.join(LOCKFILE),"{}").unwrap(); assert!(verify_lockfile(&manifest).is_err()); fs::remove_dir_all(root).unwrap(); }
+}
