@@ -397,3 +397,74 @@ pub fn validate_imports(
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+
+#[cfg(test)]
+mod import_validation_tests {
+    use super::*;
+
+    fn fixture(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("qorvexa-import-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("packages/math")).unwrap();
+        fs::write(
+            root.join(MANIFEST),
+            r#"{"schemaVersion":1,"name":"demo","version":"1.0.0","source":"main.qvx","dependencies":{"math":{"path":"packages/math","version":"1.0.0"}}}"#,
+        ).unwrap();
+        fs::write(root.join("main.qvx"), "print(1)").unwrap();
+        fs::write(
+            root.join("packages/math").join(MANIFEST),
+            r#"{"schemaVersion":1,"name":"math","version":"1.0.0","source":"lib.qvx"}"#,
+        ).unwrap();
+        fs::write(
+            root.join("packages/math/lib.qvx"),
+            "fn double(value: integer) { return value * 2 } struct Point { x: integer, y: integer }",
+        ).unwrap();
+        root
+    }
+
+    fn parse_app(source: &str) -> (Vec<Stmt>, HashMap<String, Vec<String>>) {
+        let tokens = Lexer::new(source).scan_tokens().unwrap();
+        let mut parser = Parser::new(tokens);
+        let statements = parser.parse().unwrap();
+        (statements, parser.imports().clone())
+    }
+
+    #[test]
+    fn validates_imported_function_arity_and_structure_fields() {
+        let root = fixture("valid");
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        let (statements, imports) = parse_app(
+            "use math as arithmetic; let point = arithmetic.Point { x: 1, y: 2 }; print(arithmetic.double(3))",
+        );
+        assert!(validate_imports(&plan, &statements, &imports).is_ok());
+        let function = plan.symbols.iter().find(|symbol| symbol.qualified_name == "math.double").unwrap();
+        assert_eq!(function.parameter_count, Some(1));
+        let structure = plan.symbols.iter().find(|symbol| symbol.qualified_name == "math.Point").unwrap();
+        assert_eq!(structure.fields, vec!["x", "y"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_unknown_export_and_wrong_argument_count() {
+        let root = fixture("bad-call");
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        let (unknown, unknown_imports) = parse_app("use math; print(math.missing(1))");
+        assert!(validate_imports(&plan, &unknown, &unknown_imports).unwrap_err().contains("does not export function"));
+        let (wrong_arity, arity_imports) = parse_app("use math; print(math.double())");
+        assert!(validate_imports(&plan, &wrong_arity, &arity_imports).unwrap_err().contains("expects 1 argument"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_package_references_without_import_and_invalid_structure_fields() {
+        let root = fixture("bad-structure");
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        let (not_imported, imports) = parse_app("print(math.double(2))");
+        assert!(validate_imports(&plan, &not_imported, &imports).unwrap_err().contains("must be imported"));
+        let (bad_field, bad_imports) = parse_app("use math; let point = math.Point { z: 1 }");
+        let error = validate_imports(&plan, &bad_field, &bad_imports).unwrap_err();
+        assert!(error.contains("has no field 'z'") || error.contains("missing field 'x'"));
+        fs::remove_dir_all(root).unwrap();
+    }
+}
