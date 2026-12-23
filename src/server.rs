@@ -363,6 +363,46 @@ async fn serve_async_listener_with_limit<F>(
 where
     F: std::future::Future<Output = ()>,
 {
+    let shared = Arc::new(std::sync::RwLock::new((app.clone(), handlers.to_string())));
+    serve_async_listener_with_reload_state(listener, shared, shutdown, max_connections).await
+}
+
+/// Shared application state lets the development host replace validated handlers
+/// without rebinding the listening socket or restarting the API server.
+pub type ReloadableApplication = Arc<std::sync::RwLock<(ApplicationDefinition, String)>>;
+
+pub async fn serve_async_with_reload<F>(
+    address: &str,
+    shared: ReloadableApplication,
+    shutdown: F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = ()>,
+{
+    use tokio::net::TcpListener as TokioTcpListener;
+    {
+        let state = shared.read().map_err(|_| "Qorvexa reloadable application state is poisoned".to_string())?;
+        framework::validate_application_handlers(&state.0, &state.1)
+            .map_err(|error| format!("Qorvexa application startup validation failed: {error}"))?;
+        if !state.0.services.is_empty() {
+            return Err("the async HTTP host does not yet construct declared external services".into());
+        }
+    }
+    let listener = TokioTcpListener::bind(address).await
+        .map_err(|error| format!("cannot bind Qorvexa async HTTP server: {error}"))?;
+    let limit = thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(2, MAX_WORKERS);
+    serve_async_listener_with_reload_state(listener, shared, shutdown, limit).await
+}
+
+async fn serve_async_listener_with_reload_state<F>(
+    listener: tokio::net::TcpListener,
+    shared: ReloadableApplication,
+    shutdown: F,
+    max_connections: usize,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = ()>,
+{
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
     use tokio::io::AsyncWriteExt;
@@ -370,21 +410,18 @@ where
     let bound = listener.local_addr().map_err(|error| error.to_string())?;
     let limit = max_connections.max(1).min(MAX_WORKERS);
     let permits = Arc::new(Semaphore::new(limit));
-    let app = Arc::new(app.clone());
-    let handlers: Arc<str> = Arc::from(handlers);
+    let app_name = shared.read().map_err(|_| "Qorvexa reloadable application state is poisoned".to_string())?.0.name.clone();
     let mut shutdown = Box::pin(shutdown);
     let mut tasks = JoinSet::new();
-    println!("Qorvexa async server for {} listening on http://{}", app.name, bound);
+    println!("Qorvexa async server for {} listening on http://{}", app_name, bound);
     println!("Async connection limit: {limit}; interpreter tasks use Tokio blocking pool");
 
     loop {
-        // Reap completed tasks so the JoinSet does not retain finished task records.
         while let Some(result) = tasks.try_join_next() {
             if let Err(error) = result {
                 eprintln!("Qorvexa async request task failed: {error}");
             }
         }
-
         let accepted = tokio::select! {
             _ = &mut shutdown => break,
             result = listener.accept() => result,
@@ -399,18 +436,22 @@ where
         let permit = match permits.clone().try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => {
-                // Reject overload synchronously in the accept loop. This keeps
-                // rejection work bounded instead of spawning unlimited tasks.
                 let response = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\nRetry-After: 1\r\n\r\n";
                 let _ = tokio::time::timeout(Duration::from_secs(1), stream.write_all(response)).await;
                 continue;
             }
         };
-        let app = Arc::clone(&app);
-        let handlers = Arc::clone(&handlers);
+        let snapshot = match shared.read() {
+            Ok(state) => (Arc::new(state.0.clone()), Arc::<str>::from(state.1.clone())),
+            Err(_) => {
+                let response = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\nRetry-After: 1\r\n\r\n";
+                let _ = tokio::time::timeout(Duration::from_secs(1), stream.write_all(response)).await;
+                continue;
+            }
+        };
         tasks.spawn(async move {
             let _permit = permit;
-            if let Err(error) = handle_async_connection(stream, app, handlers).await {
+            if let Err(error) = handle_async_connection(stream, snapshot.0, snapshot.1).await {
                 eprintln!("Qorvexa async connection error: {error}");
             }
         });
@@ -421,9 +462,7 @@ where
     if drained {
         println!("Qorvexa async HTTP server stopped gracefully");
     } else {
-        eprintln!(
-            "Qorvexa async shutdown grace period elapsed; remaining connection tasks were cancelled"
-        );
+        eprintln!("Qorvexa async shutdown grace period elapsed; remaining connection tasks were cancelled");
         println!("Qorvexa async HTTP server stopped after forced task cancellation");
     }
     Ok(())
