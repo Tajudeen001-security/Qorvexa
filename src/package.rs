@@ -242,13 +242,13 @@ pub fn lower_linked_program(
         for instruction in code {
             match instruction {
                 Instruction::Label(label) | Instruction::Jump(label) | Instruction::JumpIfFalse(label) => {
-                    *label = label.checked_add(*next_label)
+                    *label = (*label).checked_add(*next_label)
                         .ok_or_else(|| "package bytecode label offset overflowed".to_string())?;
                 }
                 _ => {}
             }
         }
-        *next_label = next_label.checked_add(span)
+        *next_label = (*next_label).checked_add(span)
             .ok_or_else(|| "combined package bytecode label range overflowed".to_string())?;
         Ok(())
     }
