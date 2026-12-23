@@ -579,6 +579,26 @@ pub fn validate_package_imports(
 
 #[cfg(test)] mod linker_tests {
     use super::*;
+    #[test]
+    fn builds_link_plan_from_preloaded_package_graph_without_reloading_sources() {
+        let root = std::env::temp_dir().join(format!("qorvexa-preloaded-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("packages/math")).unwrap();
+        fs::write(root.join(MANIFEST), r#"{"schemaVersion":1,"name":"demo","version":"1.0.0","source":"main.qvx","dependencies":{"math":{"path":"packages/math","version":"1.0.0"}}}"#).unwrap();
+        fs::write(root.join("main.qvx"), "print(1)").unwrap();
+        fs::write(root.join("packages/math").join(MANIFEST), r#"{"schemaVersion":1,"name":"math","version":"1.0.0","source":"lib.qvx"}"#).unwrap();
+        fs::write(root.join("packages/math/lib.qvx"), "fn double(x) { return x * 2 }").unwrap();
+
+        let (graph, modules) = load_modules(&root.join(MANIFEST)).unwrap();
+        let preloaded = link_loaded_modules(&graph, &modules).unwrap();
+        let resolved = link_modules(&root.join(MANIFEST)).unwrap();
+        assert_eq!(preloaded, resolved);
+
+        let error = link_loaded_modules(&graph, &[]).unwrap_err();
+        assert!(error.contains("exactly one loaded source module"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test] fn creates_stable_package_qualified_symbol_table() {
         let root = std::env::temp_dir().join(format!("qorvexa-link-{}", std::process::id())); let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("packages/math")).unwrap();
