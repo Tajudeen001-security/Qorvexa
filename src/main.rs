@@ -87,6 +87,7 @@ fn usage(program: &str) {
     eprintln!("  {program} pkg-lock <qorvexa.package.json> Resolve local packages and write a deterministic lockfile");
     eprintln!("  {program} pkg-verify-lock <qorvexa.package.json> Verify the committed package lockfile");
     eprintln!("  {program} pkg-modules <qorvexa.package.json> Safely load and list declared local .qvx module sources");
+    eprintln!("  {program} pkg-link <qorvexa.package.json> Build a deterministic package-qualified symbol/link plan");
     eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
     eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
     eprintln!("  {program} project-serve <qorvexa.project.json> [address] Run the manifest backend on loopback by default");
@@ -544,6 +545,16 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
+    if args.len() == 3 && args[1] == "pkg-link" {
+        let plan = package::link_modules(std::path::Path::new(&args[2]))?;
+        println!("Qorvexa link plan for {}@{}", plan.root_name, plan.root_version);
+        println!("Packages: {}", plan.packages.len());
+        for item in &plan.packages { println!("  {}@{} imports direct dependencies: {}", item.name, item.version, if item.direct_dependencies.is_empty() { "(none)".to_string() } else { item.direct_dependencies.join(", ") }); }
+        println!("Qualified symbols: {}", plan.symbols.len());
+        for symbol in &plan.symbols { println!("  {} {}@{} -> {}", symbol.kind, symbol.package_name, symbol.package_version, symbol.qualified_name); }
+        println!("Link plan validated. Runtime import binding and cross-package execution are the next linker stage.");
+        return Ok(());
+    }
     if args.len() == 2 && args[1] == "stdlib" {
         println!("Qorvexa Standard Library — first-party native foundations");
         println!("  strings      Unicode-scalar string operations, split, trim, replace, repeat");
