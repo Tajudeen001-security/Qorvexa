@@ -536,9 +536,11 @@ fn run() -> Result<(), String> {
         println!("Qorvexa local modules for {}@{}: {}", graph.root.name, graph.root.version, modules.len());
         for module in &modules {
             println!("  {}@{} — {}", module.package_name, module.package_version, module.source_path.display());
-            println!("    {} bytes loaded", module.source.len());
+            println!("    {} bytes parsed", module.source.len());
+            println!("    functions: {}", if module.functions.is_empty() { "(none)".to_string() } else { module.functions.join(", ") });
+            println!("    structures: {}", if module.structures.is_empty() { "(none)".to_string() } else { module.structures.join(", ") });
         }
-        println!("Module sources were loaded as text only; exports are not yet linked or executable across packages.");
+        println!("Module sources were parsed and their public top-level declarations indexed. Cross-package calls are not yet linked or executable.");
         return Ok(());
     }
 
