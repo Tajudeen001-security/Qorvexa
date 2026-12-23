@@ -36,3 +36,17 @@ port.close()
 ```
 
 Keep session calls on the host's chosen UI/runtime thread. The native registry serializes access to each session, but it does not automatically marshal calls onto Android's main thread. The consuming view must also expose the provider through its normal Android accessibility host integration.
+
+
+## Building the JNI libraries
+
+The Android module now includes an on-demand native build task. On a machine with Rust/Cargo, `cargo-ndk`, the Android NDK, and the Android SDK installed, set `ANDROID_NDK_HOME` (or `ANDROID_NDK_ROOT`) and run from the repository root:
+
+```bash
+cargo install cargo-ndk
+bash platform/android/build-native.sh
+```
+
+Or, from the Android Gradle project directory, run the Gradle task `buildQorvexaNative`. It invokes the same script and writes `libqorvexa.so` into the module's `src/main/jniLibs/<abi>/` folders for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`. The task is deliberately not wired into every Gradle build, so Android Studio sync and ordinary Kotlin builds do not require Rust to be installed. The script checks that every expected ABI library was actually produced.
+
+This repository change adds the reproducible build path; it does not mean the native binaries have already been built or checked in. Build and runtime verification still require a machine with the Android NDK and Rust toolchain.
