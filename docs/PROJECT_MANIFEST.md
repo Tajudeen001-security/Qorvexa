@@ -26,7 +26,7 @@ Run from the repository or project directory:
 qorvexa project-check qorvexa.project.json
 ```
 
-The validator checks the JSON schema version, required metadata, selected targets, application declaration, optional backend handler bindings and project-local source paths. Source files and the runtime directory must exist. Absolute paths, parent-directory traversal and symlinks that resolve outside the project root are rejected.
+The validator checks the JSON schema version, required metadata, selected targets, application declaration, optional backend handler bindings and project-local source paths. Source files and the configured runtime directory must exist. Absolute paths, parent-directory traversal and symlinks that resolve outside the project root are rejected.
 
 ## Important maturity note
 
