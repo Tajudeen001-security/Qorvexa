@@ -58,3 +58,20 @@ qorvexa project-serve qorvexa.project.json 127.0.0.1:3000
 ```
 
 The command revalidates the manifest and handler bindings, loads the same application and handler files declared by the project, and starts the existing experimental async HTTP host. It preserves Ctrl-C/SIGTERM graceful shutdown and drains accepted requests. The default address is loopback-only (`127.0.0.1:3000`); do not expose this experimental host directly to the public internet. Use a separately configured TLS/reverse-proxy boundary for controlled testing. This command runs the backend; it does not build the Android, iOS, desktop or other planned targets.
+
+
+## Run the web frontend and backend together
+
+For a project that selects both `web` and `server` and defines `handlersSource`, start the local development workflow:
+
+```sh
+qorvexa dev qorvexa.project.json
+```
+
+By default, the command builds the browser bundle into `.qorvexa/dev-web`, serves it at `http://127.0.0.1:4173`, and starts the Qorvexa API at `http://127.0.0.1:3000`. Override the addresses when needed:
+
+```sh
+qorvexa dev qorvexa.project.json 127.0.0.1:4173 127.0.0.1:3000
+```
+
+Both local servers stop together on Ctrl-C (and the backend also handles SIGTERM). The static host supports bounded GET/HEAD requests, common web asset MIME types, single-page route fallback, and a 16 MiB per-asset limit. It does not provide hot reload or rebuild-on-change yet. This is a local development host, not a production web server: it has no TLS, compression, caching strategy, authentication layer or production hardening. Keep the default loopback addresses and do not expose it directly to the public internet.
