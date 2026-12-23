@@ -163,6 +163,23 @@ mod json_tests {
         assert!(report.contains("\"rule\": \"QXSEC009\""));
         assert!(report.contains("\"summary\": {\"count\": 1, \"high\": 1}"));
     }
+
+    #[test]
+    fn dev_reload_installs_polling_client_and_version_file() {
+        let output = std::env::temp_dir().join(format!("qorvexa-live-reload-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&output);
+        fs::create_dir_all(&output).unwrap();
+        fs::write(output.join("index.html"), "<html><body>app</body></html>").unwrap();
+        prepare_dev_reload(&output).unwrap();
+        let html = fs::read_to_string(output.join("index.html")).unwrap();
+        let token: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(output.join(".qorvexa-reload.json")).unwrap()
+        ).unwrap();
+        assert!(html.contains("fetch('/.qorvexa-reload.json'"));
+        assert!(html.contains("location.reload()"));
+        assert!(token["version"].as_str().is_some());
+        let _ = fs::remove_dir_all(output);
+    }
 }
 
 fn run_playground_stdin() -> Result<(), String> {
