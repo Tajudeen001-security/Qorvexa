@@ -46,17 +46,20 @@ pub struct Parser {
     current: usize,
     enum_variants: HashMap<String, Vec<String>>,
     match_temp_counter: usize,
+    import_aliases: HashMap<String, Vec<String>>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, current: 0, enum_variants: HashMap::new(), match_temp_counter: 0 }
+        Self { tokens, current: 0, enum_variants: HashMap::new(), match_temp_counter: 0, import_aliases: HashMap::new() }
     }
 
     pub fn parse(&mut self) -> Result<Vec<Stmt>, ParseError> {
         let mut statements = Vec::new();
         while !self.is_at_end() {
-            if self.matches(&[TokenKind::Enum]) {
+            if self.matches(&[TokenKind::Use]) {
+                self.use_declaration()?;
+            } else if self.matches(&[TokenKind::Enum]) {
                 statements.extend(self.enum_declaration()?);
             } else {
                 statements.push(self.declaration()?);
@@ -66,6 +69,10 @@ impl Parser {
     }
 
     fn declaration(&mut self) -> Result<Stmt, ParseError> {
+        if self.check(&TokenKind::Use) {
+            let token = self.peek();
+            return Err(ParseError { message: "use declarations are only allowed at module scope".into(), line: token.line, column: token.column });
+        }
         if self.check(&TokenKind::Enum) {
             let token = self.peek();
             return Err(ParseError { message: "enum declarations are only allowed at module scope".into(), line: token.line, column: token.column });
@@ -83,6 +90,26 @@ impl Parser {
             return self.let_declaration(true);
         }
         self.statement()
+    }
+
+    fn use_declaration(&mut self) -> Result<(), ParseError> {
+        let root = self.consume_identifier("expected module namespace after 'use'")?;
+        self.consume(&TokenKind::Dot, "expected '.' in module path")?;
+        let module = self.consume_identifier("expected module name after namespace")?;
+        if root != "std" || !matches!(module.as_str(), "math" | "strings" | "encoding") {
+            return Err(self.error_here(&format!("unknown import module '{root}.{module}'")));
+        }
+        let alias = if self.matches(&[TokenKind::As]) {
+            self.consume_identifier("expected import alias after 'as'")?
+        } else {
+            module.clone()
+        };
+        if self.import_aliases.contains_key(&alias) {
+            return Err(self.error_here(&format!("import alias '{alias}' is already declared")));
+        }
+        self.import_aliases.insert(alias, vec![root, module]);
+        self.matches(&[TokenKind::Semicolon]);
+        Ok(())
     }
 
     fn struct_declaration(&mut self) -> Result<Stmt, ParseError> {
@@ -485,6 +512,12 @@ impl Parser {
                     }
                     self.consume(&TokenKind::RightBrace, "expected '}' after structure initializer")?;
                     Ok(Expr::StructInit { name, fields })
+                } else if let Some(path) = self.import_aliases.get(&name) {
+                    let mut expr = Expr::Variable(path[0].clone());
+                    for part in &path[1..] {
+                        expr = Expr::Get { object: Box::new(expr), name: part.clone() };
+                    }
+                    Ok(expr)
                 } else {
                     Ok(Expr::Variable(name))
                 }
@@ -651,6 +684,23 @@ mod tests {
     fn rejects_non_variable_assignment_target() {
         let error = parse("(a + b) = 4").unwrap_err();
         assert!(error.message.contains("invalid assignment target"));
+    }
+
+    #[test]
+    fn parses_builtin_module_imports_and_aliases() {
+        let statements = parse("use std.math; use std.strings as textops; print(math.factorial(5)); print(textops.reverse(\"abc\"))").unwrap();
+        assert_eq!(statements.len(), 2);
+        let Stmt::Print(Expr::Call { callee, .. }) = &statements[0] else { panic!("expected imported math call"); };
+        assert_eq!(qualified_callee_name(callee).as_deref(), Some("std.math.factorial"));
+        let Stmt::Print(Expr::Call { callee, .. }) = &statements[1] else { panic!("expected aliased strings call"); };
+        assert_eq!(qualified_callee_name(callee).as_deref(), Some("std.strings.reverse"));
+    }
+
+    #[test]
+    fn rejects_unknown_duplicate_and_nested_imports() {
+        assert!(parse("use std.filesystem").unwrap_err().message.contains("unknown import module"));
+        assert!(parse("use std.math; use std.math as math").unwrap_err().message.contains("already declared"));
+        assert!(parse("if (true) { use std.math }").unwrap_err().message.contains("only allowed at module scope"));
     }
 
     #[test]
