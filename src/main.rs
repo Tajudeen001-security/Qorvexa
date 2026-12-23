@@ -348,6 +348,46 @@ mod json_tests {
     }
 
     #[test]
+    fn package_source_check_validates_transitive_modules_and_imported_types() {
+        let base = std::env::temp_dir().join(format!("qorvexa-check-graph-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("packages/math/deps/text")).unwrap();
+
+        fs::write(
+            base.join("qorvexa.package.json"),
+            r#"{"schemaVersion":1,"name":"demo","version":"1.0.0","source":"src/main.qvx","dependencies":{"math":{"path":"packages/math","version":"1.0.0"}}}"#,
+        ).unwrap();
+        fs::create_dir_all(base.join("src")).unwrap();
+        fs::write(
+            base.join("src/main.qvx"),
+            "use math; print(math.quadruple(3)); print(math.make(7).x)",
+        ).unwrap();
+
+        fs::write(
+            base.join("packages/math/qorvexa.package.json"),
+            r#"{"schemaVersion":1,"name":"math","version":"1.0.0","source":"math.qvx","dependencies":{"text":{"path":"deps/text","version":"1.0.0"}}}"#,
+        ).unwrap();
+        fs::write(
+            base.join("packages/math/math.qvx"),
+            "use text as words; fn quadruple(value: integer) -> integer { return words.double(words.double(value)) } fn make(value: integer) -> words.Point { return words.Point { x: value } }",
+        ).unwrap();
+
+        fs::write(
+            base.join("packages/math/deps/text/qorvexa.package.json"),
+            r#"{"schemaVersion":1,"name":"text","version":"1.0.0","source":"text.qvx"}"#,
+        ).unwrap();
+        fs::write(
+            base.join("packages/math/deps/text/text.qvx"),
+            "struct Point { x: integer } fn double(value: integer) -> integer { return value * 2 }",
+        ).unwrap();
+
+        let checked = check_package_application(&base.join("qorvexa.package.json")).unwrap();
+        assert_eq!(checked.graph.packages.len(), 3);
+        assert_eq!(checked.modules.len(), 2);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn new_project_rejects_path_traversal_and_existing_directories() {
         let base = std::env::temp_dir().join(format!("qorvexa-new-invalid-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
