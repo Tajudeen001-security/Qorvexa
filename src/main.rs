@@ -81,6 +81,7 @@ fn usage(program: &str) {
     eprintln!("  {program} targets           List planned compilation targets");
     eprintln!("  {program} target-plan <web,android,ios,desktop,server> Validate a shared-source multi-platform build plan");
     eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
+    eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -317,6 +318,34 @@ fn run() -> Result<(), String> {
         } else {
             println!("Plan status: all selected backends are marked supported.");
         }
+        return Ok(());
+    }
+
+    if args.len() == 4 && args[1] == "project-build-web" {
+        let project_path = std::path::Path::new(&args[2]);
+        let output_dir = std::path::Path::new(&args[3]);
+        let project = project::load_and_validate(project_path)?;
+        if !project.target_plan.targets.iter().any(|target| target.name == "web" || target.name == "browser") {
+            return Err("project-build-web requires the 'web' target in the project manifest".into());
+        }
+        let runtime_dir = project.manifest.runtime_dir.as_ref()
+            .ok_or_else(|| "web target has no configured browser runtime directory".to_string())?;
+        let app_source = read_source(&project.manifest.app_source.to_string_lossy())?;
+        let app = framework::parse_application_source(&app_source)
+            .map_err(|error| format!("{}: application declaration: {error}", project.manifest.app_source.display()))?;
+        let report = build::build_browser_application(
+            &app,
+            &project.manifest.app_source,
+            output_dir,
+            runtime_dir,
+        )?;
+        println!("Qorvexa manifest-driven web build complete: {}", project.manifest.name);
+        println!("Application: {}", report.application);
+        println!("Pages: {}; routes: {}", report.page_count, report.route_count);
+        println!("Entry: {}", report.output_dir.join("index.html").display());
+        println!("Output: {}", report.output_dir.display());
+        for file in report.files { println!("  {}", file.display()); }
+        println!("Note: this is the experimental Qorvexa browser target; other selected targets are not built by this command.");
         return Ok(());
     }
 
