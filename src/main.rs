@@ -418,7 +418,7 @@ fn run_project_dev(
         let backend_shutdown = wait_for_dev_shutdown(shutdown_rx.clone());
         let frontend_root = report.output_dir.clone();
         let watcher = watch_project_dev(
-            project.manifest.app_source.clone(), handlers_path.clone(), runtime_dir.clone(),
+            project.manifest.app_source.clone(), handlers_path.to_path_buf(), runtime_dir.to_path_buf(),
             canonical_output.clone(), shutdown_rx.clone()
         );
         let frontend_address = web_address.to_owned();
