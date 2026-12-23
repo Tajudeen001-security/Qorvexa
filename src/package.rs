@@ -374,6 +374,28 @@ pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
     #[test] fn rejects_parent_traversal() { let root=temp_root("unsafe"); package(&root,"demo","1.0.0",r#"{"math":{"path":"../outside","version":"2.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("relative")); fs::remove_dir_all(root).unwrap(); }
     #[test] fn rejects_parent_traversal_in_dependency_paths() { let root=temp_root("traversal"); package(&root,"demo","1.0.0",r#"{"math":{"path":"../outside","version":"2.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("relative")); fs::remove_dir_all(root).unwrap(); }
     #[cfg(unix)] #[test] fn rejects_cyclic_dependencies_through_internal_symlinks() { use std::os::unix::fs::symlink; let root=temp_root("cycle"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0",r#"{"demo":{"path":"back-to-root","version":"1.0.0"}}"#); symlink(&root, root.join("packages/math/back-to-root")).unwrap(); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("cyclic")); fs::remove_dir_all(root).unwrap(); }
+    #[test]
+    fn load_modules_retains_parsed_declarations_and_import_aliases() {
+        let root = temp_root("parsed-module-cache");
+        package(&root, "demo", "1.0.0", r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#);
+        package(&root.join("packages/math"), "math", "2.0.0", "{}");
+        fs::write(root.join("main.qvx"), "print(1)").unwrap();
+        fs::write(root.join("packages/math/lib.qvx"), "use std.math as arithmetic; fn twice(x: integer) -> integer { return arithmetic.checked_mul(x, 2) }").unwrap();
+        let root_manifest = fs::read_to_string(root.join(MANIFEST)).unwrap()
+            .replace("\"dependencies\"", "\"source\":\"main.qvx\",\"dependencies\"");
+        fs::write(root.join(MANIFEST), root_manifest).unwrap();
+        let dependency_manifest_path = root.join("packages/math").join(MANIFEST);
+        let dependency_manifest = fs::read_to_string(&dependency_manifest_path).unwrap()
+            .replace("\"dependencies\"", "\"source\":\"lib.qvx\",\"dependencies\"");
+        fs::write(dependency_manifest_path, dependency_manifest).unwrap();
+
+        let (_, modules) = load_modules(&root.join(MANIFEST)).unwrap();
+        assert_eq!(modules.len(), 1);
+        assert_eq!(modules[0].imports.get("arithmetic").unwrap(), &vec!["std".to_string(), "math".to_string()]);
+        assert!(modules[0].declarations.iter().any(|statement| matches!(statement, Stmt::Function { name, .. } if name == "twice")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test] fn loads_declared_qorvexa_module_sources() { let root=temp_root("module"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0","{}"); fs::write(root.join("main.qvx"), "print(1)").unwrap(); fs::write(root.join("packages/math/lib.qvx"), "fn double(x) { return x * 2 }").unwrap(); let manifest_text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"main.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),manifest_text).unwrap(); let dep_manifest=root.join("packages/math").join(MANIFEST); let dep_text=fs::read_to_string(&dep_manifest).unwrap().replace("\"dependencies\"","\"source\":\"lib.qvx\",\"dependencies\""); fs::write(dep_manifest,dep_text).unwrap(); let (_, modules)=load_modules(&root.join(MANIFEST)).unwrap(); assert_eq!(modules.len(),1); assert!(modules.iter().any(|module| module.package_name=="math" && module.functions==vec!["double".to_string()])); fs::remove_dir_all(root).unwrap(); }
     #[test] fn rejects_escaping_or_non_qvx_module_sources() { let root=temp_root("badmodule"); package(&root,"demo","1.0.0","{}"); let text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"../outside.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),text).unwrap(); assert!(resolve(&root.join(MANIFEST)).is_err()); fs::remove_dir_all(root).unwrap(); }
     #[test]
