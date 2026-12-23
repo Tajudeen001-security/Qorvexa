@@ -36,7 +36,13 @@ qorvexa pkg-vm qorvexa.package.json
 
 ## Current boundaries
 
-The package manager is local-first. It resolves exact local versions, creates deterministic lockfiles, parses dependency sources, indexes exports, and builds a package-qualified symbol table. Both the interpreter and bytecode VM have experimental package execution paths. Remote downloads, publishing, install scripts, cryptographic content integrity, semantic-version ranges and package caching are not implemented. The lockfile records deterministic resolution metadata, not content hashes.
+The package manager is local-first. It resolves exact local versions, creates deterministic lockfiles, parses dependency sources, indexes exports, and builds a package-qualified symbol table. Both the interpreter and bytecode VM have experimental package execution paths. Lockfile version 2 records stable FNV-1a 64-bit fingerprints for each manifest and source plus a transitive build fingerprint that changes when a dependency changes. These non-cryptographic fingerprints are for incremental invalidation only; they are not signatures, authenticity proofs or a supply-chain security mechanism. Compiled-artifact caching, remote downloads, publishing, install scripts, cryptographic content integrity and semantic-version ranges are not implemented.
+
+
+
+## Incremental build invalidation
+
+Run `qorvexa pkg-lock qorvexa.package.json` after changing package manifests or source files. The lockfile stores a per-package build fingerprint derived from its manifest, optional source entrypoint, exact version and transitive dependency fingerprints. A dependency source change therefore changes the build fingerprint of the packages above it in the dependency graph. `qorvexa pkg-verify-lock` detects stale fingerprints and asks you to regenerate the lockfile. Fingerprints are deterministic non-cryptographic FNV-1a 64-bit values; they must not be used to authenticate third-party packages or protect against a maliciously modified cache. Persistent compiled-module cache artifacts are a separate future feature.
 
 ## Package symbol/link planning
 
