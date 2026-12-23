@@ -641,6 +641,26 @@ mod tests {
     }
 
     #[test]
+    fn typechecks_signatures_using_another_package_structure() {
+        let text = Parser::new(Lexer::new(
+            "struct Point { x: integer }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let math = Parser::new(Lexer::new(
+            "use text as words; fn create() -> words.Point { return words.Point { x: 4 } }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let app = Parser::new(Lexer::new(
+            "use math; print(math.create().x)",
+        ).scan_tokens().unwrap()).parse().unwrap();
+
+        let mut checker = TypeChecker::new();
+        checker.register_package_modules(&[
+            ("math".into(), math),
+            ("text".into(), text),
+        ]).unwrap();
+        assert!(checker.check(&app).is_ok());
+    }
+
+    #[test]
     fn rejects_imported_package_argument_and_structure_field_type_mismatches() {
         let module_tokens = Lexer::new(
             "struct Point { x: integer } fn double(value: integer) -> integer { return value * 2 }",
