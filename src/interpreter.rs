@@ -345,7 +345,13 @@ impl Interpreter {
                     .ok_or_else(|| RuntimeError { message: format!("structure '{structure_name}' has no field '{name}'") })
             }
             Expr::StructInit { name, fields } => {
-                let declared_fields = self.structures.get(name).cloned()
+                let resolved_name = if self.structures.contains_key(name) {
+                    name.clone()
+                } else if let Some(package) = self.active_packages.last() {
+                    let candidate = format!("{package}.{name}");
+                    if self.structures.contains_key(&candidate) { candidate } else { name.clone() }
+                } else { name.clone() };
+                let declared_fields = self.structures.get(&resolved_name).cloned()
                     .ok_or_else(|| RuntimeError { message: format!("unknown structure '{name}'") })?;
                 let mut values = Vec::with_capacity(fields.len());
                 for (field_name, expression) in fields {
@@ -363,7 +369,7 @@ impl Interpreter {
                     }
                 }
                 values.sort_by_key(|(field, _)| declared_fields.iter().position(|declared| declared == field).unwrap_or(usize::MAX));
-                Ok(Value::Struct { name: name.clone(), fields: Arc::new(values) })
+                Ok(Value::Struct { name: resolved_name, fields: Arc::new(values) })
             },
             Expr::Index { collection, index } => {
                 let collection = self.evaluate(collection)?;
@@ -792,6 +798,15 @@ mod tests {
         let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Interpreter::new().run(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn constructs_imported_package_structures_and_package_local_structures() {
+        let mut interpreter = Interpreter::new();
+        interpreter.load_package_module("math", "struct Point { x: integer, y: integer } fn make(x) { return Point { x: x, y: 7 } }").unwrap();
+        let tokens = Lexer::new("use math as arithmetic; let p = arithmetic.Point { x: 3, y: 4 }; print(p.x); print(arithmetic.make(9).y)").scan_tokens().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        assert_eq!(interpreter.run_with_modules(&statements).unwrap(), vec!["3", "7"]);
     }
 
     #[test]
