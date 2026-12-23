@@ -7,6 +7,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import org.json.JSONObject
 
 /** Immutable semantic node snapshot. Bounds are relative to the host view. */
 data class QorvexaAccessibilityNode(
@@ -333,6 +334,73 @@ class QorvexaJniNativeActionPort private constructor(
             nativeDestroySession(handle)
         }
     }
+
+    /**
+     * Pull the latest native semantic tree and publish it to Android's virtual-node provider.
+     * Call after creation and after every successful UI action or viewport/layout change.
+     */
+    fun publishAccessibilitySnapshot(provider: QorvexaAccessibilityProvider): Boolean {
+        if (closed) return false
+        val encoded = nativeAccessibilitySnapshot(handle) ?: return false
+        return try {
+            val root = JSONObject(encoded)
+            if (root.optInt("version", 0) != 1) return false
+            val array = root.getJSONArray("nodes")
+            if (array.length() > 10000) return false
+            val snapshot = ArrayList<QorvexaAccessibilityNode>(array.length())
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                val pathJson = item.getJSONArray("path")
+                if (pathJson.length() > 1024) return false
+                val path = LongArray(pathJson.length()) { pathJson.getLong(it) }
+                val childrenJson = item.getJSONArray("childVirtualIds")
+                val children = List(childrenJson.length()) { childrenJson.getInt(it) }
+                val parent = if (item.isNull("parentVirtualId")) null
+                    else item.getInt("parentVirtualId")
+                val liveRegion = when (item.optString("liveRegion", "OFF")) {
+                    "POLITE" -> QorvexaAccessibilityNode.LiveRegion.POLITE
+                    "ASSERTIVE" -> QorvexaAccessibilityNode.LiveRegion.ASSERTIVE
+                    else -> QorvexaAccessibilityNode.LiveRegion.OFF
+                }
+                snapshot += QorvexaAccessibilityNode(
+                    virtualId = item.getInt("virtualId"),
+                    path = path,
+                    parentVirtualId = parent,
+                    childVirtualIds = children,
+                    role = QorvexaAccessibilityNode.Role.valueOf(item.getString("role")),
+                    label = item.optionalString("label"),
+                    value = item.optionalString("value"),
+                    description = item.optionalString("description"),
+                    hint = item.optionalString("hint"),
+                    bounds = Rect(
+                        item.getInt("left"), item.getInt("top"),
+                        item.getInt("right"), item.getInt("bottom")
+                    ),
+                    focusable = item.optBoolean("focusable"),
+                    focused = item.optBoolean("focused"),
+                    enabled = item.optBoolean("enabled", true),
+                    clickable = item.optBoolean("clickable"),
+                    checkable = item.optBoolean("checkable"),
+                    checked = item.optBoolean("checked"),
+                    editable = item.optBoolean("editable"),
+                    password = item.optBoolean("password"),
+                    selected = item.optBoolean("selected"),
+                    required = item.optBoolean("required"),
+                    invalid = item.optBoolean("invalid"),
+                    liveRegion = liveRegion
+                )
+            }
+            provider.submitSnapshot(snapshot)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun JSONObject.optionalString(name: String): String? =
+        if (isNull(name)) null else optString(name).takeUnless { it == "null" }
+
+    private external fun nativeAccessibilitySnapshot(handle: Long): String?
 
     private external fun nativeDispatch(
         handle: Long,
