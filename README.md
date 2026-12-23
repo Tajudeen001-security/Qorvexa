@@ -21,12 +21,13 @@ qorvexa stdlib
 Qualified calls to the `std.math`, `std.strings`, and `std.encoding` namespaces are available in `.qvx` programs through both the tree-walking interpreter and experimental bytecode VM, with semantic and type-checker validation. Import them with `use std.math`, `use std.strings`, or `use std.encoding as bytes`; imported aliases resolve to the same canonical standard-library calls. The generic `collections` and UTC `time` modules remain host-library-only. See `docs/STANDARD_LIBRARY.md` for callable functions and limits.
 ## Qorvexa local package manager
 
-The first package manager foundation resolves local package dependencies using exact versions, validates the dependency graph and rejects unsafe paths, version mismatches and cycles. It writes a deterministic qorvexa.lock.json and can verify that lockfile later.
+The local package manager resolves exact-version dependencies and can now load optional, bounded `.qvx` source entrypoints from each package. It rejects unsafe paths and package cycles and records source paths in the deterministic lockfile. `pkg-modules` lists the entrypoints loaded as text; executable cross-package imports and export linking are not implemented yet.
 
 ```sh
 qorvexa pkg-check qorvexa.package.json
 qorvexa pkg-lock qorvexa.package.json
 qorvexa pkg-verify-lock qorvexa.package.json
+qorvexa pkg-modules qorvexa.package.json
 ```
 
 This is local-first package resolution only. Remote registries, package publishing, cryptographic content integrity and dependency installation/build execution are not implemented yet. See docs/PACKAGES.md.
