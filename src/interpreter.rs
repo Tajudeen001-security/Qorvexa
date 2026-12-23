@@ -220,7 +220,7 @@ impl Interpreter {
             }
         }
         for (name, fields) in staged_structures { self.structures.insert(name, fields); }
-        for (name, parameters, body) in staged_functions { self.functions.insert(name, Function { parameters, body, package: None }); }
+        for (name, parameters, body) in staged_functions { self.functions.insert(name, Function { parameters, body, package: Some(package.to_string()) }); }
         Ok(())
     }
 
@@ -792,6 +792,15 @@ mod tests {
         let tokens = Lexer::new(source).scan_tokens().map_err(|e| e.message)?;
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Interpreter::new().run(&statements).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn executes_namespaced_package_functions_and_local_helpers() {
+        let mut interpreter = Interpreter::new();
+        interpreter.load_package_module("math", "fn double(x) { return x * 2 } fn quadruple(x) { return double(double(x)) }").unwrap();
+        let tokens = Lexer::new("use math; print(math.quadruple(3))").scan_tokens().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        assert_eq!(interpreter.run_with_modules(&statements).unwrap(), vec!["12"]);
     }
 
     #[test]
