@@ -183,7 +183,7 @@ impl Checker {
                         }
                         return Ok(());
                     }
-                    if let Some(signature) = self.functions.get(name) {
+                    if let Some(signature) = self.functions.get(&name) {
                         if signature.parameters != arguments.len() {
                             return Err(CheckError { message: format!("function '{name}' expects {} argument(s), received {}", signature.parameters, arguments.len()) });
                         }
@@ -240,6 +240,12 @@ mod tests {
     #[test]
     fn accepts_null_literal() {
         assert!(check_source("let missing = null; print(missing)").is_ok());
+    }
+
+    #[test]
+    fn accepts_known_standard_library_calls_and_rejects_unknown_ones() {
+        assert!(check_source("print(std.math.factorial(5)); print(std.strings.reverse(\"abc\"))").is_ok());
+        assert!(check_source("print(std.math.not_a_function(1))").unwrap_err().contains("unknown Qorvexa standard-library function"));
     }
 
     #[test]
