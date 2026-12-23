@@ -999,10 +999,10 @@ mod tests {
         use tokio::sync::oneshot;
 
         let app = framework::parse_application_source(
-            "application HotReloadTest {\\n route GET \\"/\\" => hello\\n}"
+            "application HotReloadTest {\n route GET \"/\" => hello\n}"
         ).unwrap();
-        let old_handlers = "fn hello(request) { return \\"old response\\"; }".to_string();
-        let new_handlers = "fn hello(request) { return \\"new response\\"; }".to_string();
+        let old_handlers = "fn hello(request) { return \"old response\"; }".to_string();
+        let new_handlers = "fn hello(request) { return \"new response\"; }".to_string();
         let shared: ReloadableApplication = Arc::new(std::sync::RwLock::new((app, old_handlers)));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -1015,7 +1015,7 @@ mod tests {
         });
 
         let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
-        first.write_all(b"GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n").await.unwrap();
+        first.write_all(b"GET / HTTP/1.1\\r\nHost: localhost\\r\n\\r\n").await.unwrap();
         let mut first_response = Vec::new();
         first.read_to_end(&mut first_response).await.unwrap();
         assert!(String::from_utf8(first_response).unwrap().ends_with("old response"));
@@ -1026,7 +1026,7 @@ mod tests {
         }
 
         let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
-        second.write_all(b"GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n").await.unwrap();
+        second.write_all(b"GET / HTTP/1.1\\r\nHost: localhost\\r\n\\r\n").await.unwrap();
         let mut second_response = Vec::new();
         second.read_to_end(&mut second_response).await.unwrap();
         assert!(String::from_utf8(second_response).unwrap().ends_with("new response"));
