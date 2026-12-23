@@ -231,7 +231,10 @@ pub fn validate_imports(
     let root = plan.packages.iter().find(|package| package.name == plan.root_name)
         .ok_or_else(|| "link plan does not contain its root package".to_string())?;
     let direct: HashSet<String> = root.direct_dependencies.iter().cloned().collect();
-    let all_packages: HashSet<String> = plan.packages.iter().map(|package| package.name.clone()).collect();
+    let all_packages: HashSet<String> = plan.packages.iter()
+        .filter(|package| package.name != plan.root_name)
+        .map(|package| package.name.clone())
+        .collect();
     let mut imported = HashSet::new();
 
     for (alias, path) in imports {
@@ -293,15 +296,16 @@ pub fn validate_imports(
                 for argument in arguments { check_expr(argument, plan, all_packages, direct, imported)?; }
                 if let Some(name) = expression_name(callee) {
                     if check_package_access(&name, all_packages, direct, imported)?.is_some() {
-                        let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == name);
+                        let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == name && symbol.kind == "function");
                         match symbol {
-                            Some(symbol) if symbol.kind == "function" => {
+                            Some(symbol) => {
                                 let expected = symbol.parameter_count.unwrap_or(0);
                                 if expected != arguments.len() {
                                     return Err(format!("package function '{name}' expects {expected} argument(s), received {}", arguments.len()));
                                 }
                             }
-                            Some(_) => return Err(format!("'{}' is a structure, not a callable function", name)),
+                            None if plan.symbols.iter().any(|symbol| symbol.qualified_name == name && symbol.kind == "structure") =>
+                                return Err(format!("'{}' is a structure, not a callable function", name)),
                             None => return Err(format!("package does not export function '{name}'")),
                         }
                     }
@@ -316,10 +320,11 @@ pub fn validate_imports(
             Expr::Get { object, .. } => check_expr(object, plan, all_packages, direct, imported)?,
             Expr::StructInit { name, fields } => {
                 if check_package_access(name, all_packages, direct, imported)?.is_some() {
-                    let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == *name);
+                    let symbol = plan.symbols.iter().find(|symbol| symbol.qualified_name == *name && symbol.kind == "structure");
                     let structure = match symbol {
-                        Some(symbol) if symbol.kind == "structure" => symbol,
-                        Some(_) => return Err(format!("'{}' is a function, not a structure", name)),
+                        Some(symbol) => symbol,
+                        None if plan.symbols.iter().any(|symbol| symbol.qualified_name == *name && symbol.kind == "function") =>
+                            return Err(format!("'{}' is a function, not a structure", name)),
                         None => return Err(format!("package does not export structure '{name}'")),
                     };
                     let mut provided = HashSet::new();
