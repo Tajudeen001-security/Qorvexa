@@ -46,6 +46,7 @@ struct Binding {
 struct Function {
     parameters: Vec<String>,
     body: Vec<Stmt>,
+    package: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +66,7 @@ pub struct Interpreter {
     scopes: Vec<HashMap<String, Binding>>,
     functions: HashMap<String, Function>,
     structures: HashMap<String, Vec<String>>,
+    active_packages: Vec<String>,
     output: Vec<String>,
     output_bytes: usize,
     steps: usize,
@@ -92,6 +94,7 @@ impl Interpreter {
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
             structures: HashMap::new(),
+            active_packages: Vec::new(),
             output: Vec::new(),
             output_bytes: 0,
             steps: 0,
@@ -179,7 +182,7 @@ impl Interpreter {
 
         for (name, fields) in new_structures { self.structures.insert(name, fields); }
         for (name, parameters, body) in new_functions {
-            self.functions.insert(name, Function { parameters, body });
+            self.functions.insert(name, Function { parameters, body, package: None });
         }
         Ok(())
     }
@@ -217,7 +220,7 @@ impl Interpreter {
             }
         }
         for (name, fields) in staged_structures { self.structures.insert(name, fields); }
-        for (name, parameters, body) in staged_functions { self.functions.insert(name, Function { parameters, body }); }
+        for (name, parameters, body) in staged_functions { self.functions.insert(name, Function { parameters, body, package: None }); }
         Ok(())
     }
 
@@ -301,7 +304,7 @@ impl Interpreter {
                 if self.functions.contains_key(name) {
                     return Err(RuntimeError { message: format!("function '{name}' is already declared") });
                 }
-                self.functions.insert(name.clone(), Function { parameters: parameters.clone(), body: body.clone() });
+                self.functions.insert(name.clone(), Function { parameters: parameters.clone(), body: body.clone(), package: None });
             }
             Stmt::Return(value) => {
                 let result = if let Some(expr) = value { self.evaluate(expr)? } else { Value::Null };
@@ -446,7 +449,13 @@ impl Interpreter {
                         _ => Err(RuntimeError { message: "len expects a string or list argument".into() }),
                     };
                 }
-                let function = self.functions.get(name).cloned()
+                let resolved_name = if self.functions.contains_key(&name) {
+                    name.clone()
+                } else if let Some(package) = self.active_packages.last() {
+                    let candidate = format!("{package}.{name}");
+                    if self.functions.contains_key(&candidate) { candidate } else { name.clone() }
+                } else { name.clone() };
+                let function = self.functions.get(&resolved_name).cloned()
                     .ok_or_else(|| RuntimeError { message: format!("undefined function '{name}'") })?;
                 if function.parameters.len() != arguments.len() {
                     return Err(RuntimeError { message: format!("function '{name}' expects {} arguments but got {}", function.parameters.len(), arguments.len()) });
@@ -457,12 +466,14 @@ impl Interpreter {
                 let mut values = Vec::new();
                 for argument in arguments { values.push(self.evaluate(argument)?); }
                 self.call_depth += 1;
+                if let Some(package) = &function.package { self.active_packages.push(package.clone()); }
                 self.scopes.push(HashMap::new());
                 for (parameter, value) in function.parameters.iter().zip(values) {
                     self.scopes.last_mut().unwrap().insert(parameter.clone(), Binding { value, mutable: false });
                 }
                 let result = self.execute_statements(&function.body);
                 self.scopes.pop();
+                if function.package.is_some() { self.active_packages.pop(); }
                 self.call_depth -= 1;
                 match result? {
                     Flow::Continue => Ok(Value::Null),
