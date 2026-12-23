@@ -353,6 +353,17 @@ class QorvexaJniNativeActionPort private constructor(
     }
 
     /**
+     * Apply the host view's latest logical size to native layout, then refresh
+     * TalkBack bounds. Call from the host view's onSizeChanged callback.
+     */
+    fun resize(width: Float, height: Float, provider: QorvexaAccessibilityProvider): Boolean {
+        if (closed || !width.isFinite() || !height.isFinite() ||
+            width <= 0f || height <= 0f || width > 4096f || height > 4096f) return false
+        if (!nativeResizeSession(handle, width, height)) return false
+        return publishAccessibilitySnapshot(provider)
+    }
+
+    /**
      * Pull the latest native semantic tree and publish it to Android's virtual-node provider.
      * Call after creation and after every successful UI action or viewport/layout change.
      */
@@ -429,6 +440,8 @@ class QorvexaJniNativeActionPort private constructor(
 
     private fun JSONObject.optionalString(name: String): String? =
         if (isNull(name)) null else optString(name).takeUnless { it == "null" }
+
+    private external fun nativeResizeSession(handle: Long, width: Float, height: Float): Boolean
 
     private external fun nativeAccessibilitySnapshot(handle: Long): String?
 
