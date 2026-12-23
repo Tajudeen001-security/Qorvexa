@@ -1015,7 +1015,7 @@ mod tests {
         });
 
         let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
-        first.write_all(b"GET / HTTP/1.1\\r\nHost: localhost\\r\n\\r\n").await.unwrap();
+        first.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
         let mut first_response = Vec::new();
         first.read_to_end(&mut first_response).await.unwrap();
         assert!(String::from_utf8(first_response).unwrap().ends_with("old response"));
@@ -1026,7 +1026,7 @@ mod tests {
         }
 
         let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
-        second.write_all(b"GET / HTTP/1.1\\r\nHost: localhost\\r\n\\r\n").await.unwrap();
+        second.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
         let mut second_response = Vec::new();
         second.read_to_end(&mut second_response).await.unwrap();
         assert!(String::from_utf8(second_response).unwrap().ends_with("new response"));
