@@ -414,6 +414,19 @@ class QorvexaJniNativeActionPort private constructor(
         }
     }
 
+    /**
+     * Bind automatic post-action refresh and publish the initial snapshot.
+     * Construct the action sink and host view/provider before calling this.
+     */
+    fun attachAccessibility(
+        sink: QorvexaNativeAccessibilityActionSink,
+        provider: QorvexaAccessibilityProvider
+    ): Boolean {
+        if (closed) return false
+        sink.setSnapshotRefresh { publishAccessibilitySnapshot(provider) }
+        return publishAccessibilitySnapshot(provider)
+    }
+
     private fun JSONObject.optionalString(name: String): String? =
         if (isNull(name)) null else optString(name).takeUnless { it == "null" }
 
