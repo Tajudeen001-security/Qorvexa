@@ -600,7 +600,7 @@ fn run() -> Result<(), String> {
         println!("  collections  QxList, deterministic ordered QxMap and QxSet");
         println!("  time         validated UTC date/time and Unix timestamp conversion");
         println!("  encoding     hexadecimal byte encoding and decoding");
-        println!("These are host library APIs; direct Qorvexa source imports are not wired yet.");
+        println!("Source imports: std.math, std.strings and std.encoding. Collections and time are currently host-library APIs.");
         return Ok(());
     }
 
