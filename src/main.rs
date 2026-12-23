@@ -6,6 +6,7 @@ mod parser;
 mod security;
 mod type_checker;
 mod target;
+mod project;
 mod ui;
 mod style;
 mod reactive;
@@ -79,6 +80,7 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-css-dark <source.qvx> Emit responsive dark-theme component CSS");
     eprintln!("  {program} targets           List planned compilation targets");
     eprintln!("  {program} target-plan <web,android,ios,desktop,server> Validate a shared-source multi-platform build plan");
+    eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
     eprintln!("  {program} --version         Show version");
 }
 
@@ -314,6 +316,35 @@ fn run() -> Result<(), String> {
             println!("Plan status: valid selection; requested backends are experimental and require validation.");
         } else {
             println!("Plan status: all selected backends are marked supported.");
+        }
+        return Ok(());
+    }
+
+    if args.len() == 3 && args[1] == "project-check" {
+        let project_path = std::path::Path::new(&args[2]);
+        let project = project::load_and_validate(project_path)?;
+        println!("Qorvexa project check OK: {}", project.manifest.name);
+        println!("Version: {}", project.manifest.version);
+        println!("Application: {}", project.application_name);
+        println!("Routes: {}", project.route_count);
+        println!("Shared source: yes");
+        println!("App source: {}", project.manifest.app_source.display());
+        if let Some(path) = &project.manifest.handlers_source {
+            println!("Backend handlers: {}", path.display());
+        } else {
+            println!("Backend handlers: not configured");
+        }
+        println!("Runtime directory: {}", project.manifest.runtime_dir.display());
+        println!("Targets:");
+        for target in &project.target_plan.targets {
+            println!("  {} — {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
+        }
+        if project.target_plan.has_planned_targets() {
+            println!("Build status: manifest is valid; one or more selected platform backends are planned, not yet buildable.");
+        } else if project.target_plan.has_experimental_targets() {
+            println!("Build status: manifest is valid; selected backends are experimental.");
+        } else {
+            println!("Build status: all selected backends are marked supported.");
         }
         return Ok(());
     }
