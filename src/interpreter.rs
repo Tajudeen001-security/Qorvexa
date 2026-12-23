@@ -362,9 +362,14 @@ impl Interpreter {
                 self.binary(lhs, operator, rhs)
             }
             Expr::Call { callee, arguments } => {
-                let Expr::Variable(name) = callee.as_ref() else {
-                    return Err(RuntimeError { message: "only named functions can be called in this version".into() });
-                };
+                let name = qualified_callee_name(callee).ok_or_else(|| RuntimeError {
+                    message: "only named functions and standard-library functions can be called".into(),
+                })?;
+                if name.starts_with("std.") {
+                    let mut values = Vec::with_capacity(arguments.len());
+                    for argument in arguments { values.push(self.evaluate(argument)?); }
+                    return call_standard_library(&name, values);
+                }
                 if name == "print" {
                     if arguments.len() != 1 {
                         return Err(RuntimeError { message: "print expects exactly one argument".into() });
@@ -509,6 +514,162 @@ impl Value {
             Value::List(v) => !v.is_empty(),
             Value::Struct { .. } => true,
         }
+    }
+}
+
+
+fn qualified_callee_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Variable(name) => Some(name.clone()),
+        Expr::Get { object, name } => Some(format!("{}.{}", qualified_callee_name(object)?, name)),
+        _ => None,
+    }
+}
+
+fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Value, RuntimeError> {
+    fn arity(name: &str, args: &[Value], expected: usize) -> Result<(), RuntimeError> {
+        if args.len() == expected { Ok(()) } else {
+            Err(RuntimeError { message: format!("{name} expects {expected} arguments but got {}", args.len()) })
+        }
+    }
+    fn string_arg(name: &str, args: &[Value], index: usize) -> Result<&str, RuntimeError> {
+        match args.get(index) {
+            Some(Value::String(value)) => Ok(value),
+            Some(value) => Err(RuntimeError { message: format!("{name} argument {} must be a string, got {}", index + 1, value.type_name()) }),
+            None => Err(RuntimeError { message: format!("{name} is missing argument {}", index + 1) }),
+        }
+    }
+    fn integer_arg(name: &str, args: &[Value], index: usize) -> Result<i64, RuntimeError> {
+        match args.get(index) {
+            Some(Value::Integer(value)) => Ok(*value),
+            Some(value) => Err(RuntimeError { message: format!("{name} argument {} must be an integer, got {}", index + 1, value.type_name()) }),
+            None => Err(RuntimeError { message: format!("{name} is missing argument {}", index + 1) }),
+        }
+    }
+    fn numeric_arg(name: &str, args: &[Value], index: usize) -> Result<f64, RuntimeError> {
+        match args.get(index) {
+            Some(Value::Integer(value)) => Ok(*value as f64),
+            Some(Value::Decimal(value)) => Ok(*value),
+            Some(value) => Err(RuntimeError { message: format!("{name} argument {} must be numeric, got {}", index + 1, value.type_name()) }),
+            None => Err(RuntimeError { message: format!("{name} is missing argument {}", index + 1) }),
+        }
+    }
+    fn from_std_result<T: ToString>(result: Result<T, String>) -> Result<Value, RuntimeError> {
+        result.map(|value| Value::String(value.to_string()))
+            .map_err(|message| RuntimeError { message })
+    }
+
+    match name {
+        "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" | "std.math.checked_div" => {
+            arity(name, &args, 2)?;
+            let a = integer_arg(name, &args, 0)?;
+            let b = integer_arg(name, &args, 1)?;
+            let result = match name {
+                "std.math.checked_add" => crate::stdlib::math::checked_add(a, b),
+                "std.math.checked_sub" => crate::stdlib::math::checked_sub(a, b),
+                "std.math.checked_mul" => crate::stdlib::math::checked_mul(a, b),
+                _ => crate::stdlib::math::checked_div(a, b),
+            };
+            result.map(Value::Integer).map_err(|message| RuntimeError { message })
+        }
+        "std.math.gcd" | "std.math.lcm" => {
+            arity(name, &args, 2)?;
+            let a = integer_arg(name, &args, 0)?;
+            let b = integer_arg(name, &args, 1)?;
+            let result = if name == "std.math.gcd" {
+                Ok(crate::stdlib::math::gcd(a, b))
+            } else {
+                crate::stdlib::math::lcm(a, b)
+            }.map_err(|message: String| RuntimeError { message })?;
+            i64::try_from(result).map(Value::Integer)
+                .map_err(|_| RuntimeError { message: format!("{name} result exceeds Qorvexa's current integer range") })
+        }
+        "std.math.factorial" => {
+            arity(name, &args, 1)?;
+            let input = integer_arg(name, &args, 0)?;
+            let input = u32::try_from(input).map_err(|_| RuntimeError { message: "factorial expects an integer from 0 to 34".into() })?;
+            let result = crate::stdlib::math::factorial(input).map_err(|message| RuntimeError { message })?;
+            i64::try_from(result).map(Value::Integer)
+                .map_err(|_| RuntimeError { message: "factorial result exceeds Qorvexa's current integer range (maximum representable input is 20)".into() })
+        }
+        "std.math.pow_i64" => {
+            arity(name, &args, 2)?;
+            let base = integer_arg(name, &args, 0)?;
+            let exponent = u32::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "pow_i64 exponent must be a non-negative 32-bit integer".into() })?;
+            crate::stdlib::math::pow_i64(base, exponent).map(Value::Integer)
+                .map_err(|message| RuntimeError { message })
+        }
+        "std.math.clamp" => {
+            arity(name, &args, 3)?;
+            let value = numeric_arg(name, &args, 0)?;
+            let minimum = numeric_arg(name, &args, 1)?;
+            let maximum = numeric_arg(name, &args, 2)?;
+            crate::stdlib::math::clamp(value, minimum, maximum).map(Value::Decimal)
+                .map_err(|message| RuntimeError { message })
+        }
+        "std.math.approximately_equal" => {
+            arity(name, &args, 3)?;
+            Ok(Value::Boolean(crate::stdlib::math::approximately_equal(
+                numeric_arg(name, &args, 0)?, numeric_arg(name, &args, 1)?, numeric_arg(name, &args, 2)?
+            )))
+        }
+        "std.strings.byte_length" | "std.strings.length" | "std.strings.is_empty" |
+        "std.strings.trim" | "std.strings.reverse" | "std.strings.split_whitespace" => {
+            arity(name, &args, 1)?;
+            let value = string_arg(name, &args, 0)?;
+            match name {
+                "std.strings.byte_length" => Ok(Value::Integer(crate::stdlib::strings::byte_length(value) as i64)),
+                "std.strings.length" => Ok(Value::Integer(crate::stdlib::strings::length(value) as i64)),
+                "std.strings.is_empty" => Ok(Value::Boolean(crate::stdlib::strings::is_empty(value))),
+                "std.strings.trim" => Ok(Value::String(crate::stdlib::strings::trim(value))),
+                "std.strings.reverse" => Ok(Value::String(crate::stdlib::strings::reverse(value))),
+                _ => Ok(Value::List(Arc::new(crate::stdlib::strings::split_whitespace(value)
+                    .into_iter().map(Value::String).collect()))),
+            }
+        }
+        "std.strings.contains" | "std.strings.starts_with" | "std.strings.ends_with" => {
+            arity(name, &args, 2)?;
+            let value = string_arg(name, &args, 0)?;
+            let other = string_arg(name, &args, 1)?;
+            let result = match name {
+                "std.strings.contains" => crate::stdlib::strings::contains(value, other),
+                "std.strings.starts_with" => crate::stdlib::strings::starts_with(value, other),
+                _ => crate::stdlib::strings::ends_with(value, other),
+            };
+            Ok(Value::Boolean(result))
+        }
+        "std.strings.replace" | "std.strings.split" => {
+            arity(name, &args, 3.min(if name == "std.strings.replace" { 3 } else { 2 }))?;
+            let value = string_arg(name, &args, 0)?;
+            let from = string_arg(name, &args, 1)?;
+            if name == "std.strings.replace" {
+                Ok(Value::String(crate::stdlib::strings::replace(value, from, string_arg(name, &args, 2)?)))
+            } else {
+                Ok(Value::List(Arc::new(crate::stdlib::strings::split(value, from)
+                    .into_iter().map(Value::String).collect())))
+            }
+        }
+        "std.strings.repeat" => {
+            arity(name, &args, 2)?;
+            let value = string_arg(name, &args, 0)?;
+            let count = usize::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "repeat count must be a non-negative integer".into() })?;
+            crate::stdlib::strings::repeat(value, count).map(Value::String)
+                .map_err(|message| RuntimeError { message })
+        }
+        "std.encoding.hex_encode" => {
+            arity(name, &args, 1)?;
+            Ok(Value::String(crate::stdlib::encoding::hex_encode(string_arg(name, &args, 0)?.as_bytes())))
+        }
+        "std.encoding.hex_decode" => {
+            arity(name, &args, 1)?;
+            let decoded = crate::stdlib::encoding::hex_decode(string_arg(name, &args, 0)?)
+                .map_err(|message| RuntimeError { message })?;
+            String::from_utf8(decoded).map(Value::String)
+                .map_err(|_| RuntimeError { message: "decoded hexadecimal bytes are not valid UTF-8 text".into() })
+        }
+        _ => Err(RuntimeError { message: format!("unknown Qorvexa standard-library function '{name}'") }),
     }
 }
 
