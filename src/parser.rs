@@ -610,6 +610,14 @@ mod tests {
         Parser::new(tokens).parse()
     }
 
+    fn qualified_name(expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Variable(name) => Some(name.clone()),
+            Expr::Get { object, name } => Some(format!("{}.{}", qualified_name(object)?, name)),
+            _ => None,
+        }
+    }
+
     #[test]
     fn parses_structure_declarations_and_typed_fields() {
         let statements = parse("struct Student { name: string, age: integer, scores: list<integer> }").unwrap();
@@ -690,10 +698,12 @@ mod tests {
     fn parses_builtin_module_imports_and_aliases() {
         let statements = parse("use std.math; use std.strings as textops; print(math.factorial(5)); print(textops.reverse(\"abc\"))").unwrap();
         assert_eq!(statements.len(), 2);
-        let Stmt::Print(Expr::Call { callee, .. }) = &statements[0] else { panic!("expected imported math call"); };
-        assert_eq!(qualified_callee_name(callee).as_deref(), Some("std.math.factorial"));
-        let Stmt::Print(Expr::Call { callee, .. }) = &statements[1] else { panic!("expected aliased strings call"); };
-        assert_eq!(qualified_callee_name(callee).as_deref(), Some("std.strings.reverse"));
+        let Stmt::Print(Expr::Grouping(math_call)) = &statements[0] else { panic!("expected grouped imported math call"); };
+        let Expr::Call { callee, .. } = math_call.as_ref() else { panic!("expected math call"); };
+        assert_eq!(qualified_name(callee).as_deref(), Some("std.math.factorial"));
+        let Stmt::Print(Expr::Grouping(strings_call)) = &statements[1] else { panic!("expected grouped aliased strings call"); };
+        let Expr::Call { callee, .. } = strings_call.as_ref() else { panic!("expected strings call"); };
+        assert_eq!(qualified_name(callee).as_deref(), Some("std.strings.reverse"));
     }
 
     #[test]
