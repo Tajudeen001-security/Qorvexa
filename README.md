@@ -3,9 +3,9 @@
 **One Language. Every Possibility.**  
 *By JagX and JRILICENSE*
 
-Qorvexa is a planned general-purpose programming language and development ecosystem for application development, AI, web services, mobile software, graphics, scientific computing, systems programming, robotics, and other computing domains.
+Qorvexa is an experimental programming language and first-party development ecosystem. The repository contains a usable CLI for the implemented language subset, lexer/parser, semantic and static type checkers, tree-walking interpreter, intermediate representation (IR) lowerer, experimental bytecode VM, local package graph and package execution. It also contains early framework, networking, data, security and platform UI foundations.
 
-> **Status: Experimental prototype.** The repository contains a lexer, parser, semantic and type checkers, a tree-walking interpreter, an intermediate representation (IR) lowerer, and an experimental bytecode virtual machine for a growing subset of Qorvexa. This is not a production-ready compiler, and most roadmap domains are not implemented. CI is configured to build and test the prototype; successful CI results must be checked before calling a revision verified.
+> **Status: Experimental developer preview, not production-ready.** The core source subset and local package execution can be built and used from the repository with Cargo. The bytecode VM is not a native-code compiler; most cross-platform backends remain planned or experimental; some framework and systems modules are host-integration contracts rather than turnkey services. The hosted playground is fail-closed until its deployment security prerequisites are configured and verified. See [Getting Started](docs/GETTING_STARTED.md) and [the capability roadmap](docs/UNIVERSAL_PLATFORM_AND_CAPABILITY_ROADMAP.md).
 
 
 
@@ -21,16 +21,16 @@ qorvexa stdlib
 Qualified calls to the `std.math`, `std.strings`, and `std.encoding` namespaces are available in `.qvx` programs through both the tree-walking interpreter and experimental bytecode VM, with semantic and type-checker validation. Import them with `use std.math`, `use std.strings`, or `use std.encoding as bytes`; imported aliases resolve to the same canonical standard-library calls. The generic `collections` and UTC `time` modules remain host-library-only. See `docs/STANDARD_LIBRARY.md` for callable functions and limits.
 ## Qorvexa local package manager
 
-The local package manager resolves exact-version dependencies, safely loads and parses optional bounded `.qvx` entrypoints, and indexes top-level function and structure exports. `pkg-modules` displays those exports; executable cross-package imports and export linking are still under development.
+Create a runnable local starter with:
 
-```sh
-qorvexa pkg-check qorvexa.package.json
-qorvexa pkg-lock qorvexa.package.json
-qorvexa pkg-verify-lock qorvexa.package.json
-qorvexa pkg-modules qorvexa.package.json
-```
+    qorvexa new hello-world
+    cd hello-world
+    qorvexa pkg-check qorvexa.package.json
+    qorvexa pkg-run qorvexa.package.json
+    qorvexa pkg-vm qorvexa.package.json
 
-This is local-first package resolution only. Remote registries, package publishing, cryptographic content integrity and dependency installation/build execution are not implemented yet. See docs/PACKAGES.md.
+The package manager resolves exact-version local dependencies, validates direct-dependency visibility and qualified imports, type-checks package function bodies and the root application, and supports package calls/structures in the interpreter and experimental VM. It does not download or publish packages. Remote registries, signed package verification and production-grade binary caching are not implemented yet. See [Getting Started](docs/GETTING_STARTED.md) and [the package guide](docs/PACKAGES.md).
+
 ## Versioned schema migrations
 
 `src/migration.rs` provides storage-neutral migration definitions with monotonically numbered versions, ordered pending-migration planning, applied-version history validation, and automatically generated rollback operations. Operations cover model creation/deletion, column addition/removal, and index creation/removal. Rollback metadata preserves the full schema, column, or index definition and reverses operation order.
