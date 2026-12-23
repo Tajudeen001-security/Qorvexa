@@ -39,7 +39,7 @@ This milestone provides safe source discovery, parsing and export indexing, not 
 
 The `qorvexa pkg-link qorvexa.package.json` command resolves and parses the package graph, then emits a deterministic symbol table. Each exported function and structure receives a package-qualified name such as `math.double` or `math.Point`, preventing same-named exports in different packages from colliding. The plan records each package's direct dependencies so a later compiler/runtime stage can enforce import visibility.
 
-This is a linker-planning milestone, not yet executable package imports. The current interpreter and bytecode VM do not bind these qualified package symbols to dependency function bodies; source-level `use package` declarations, imported-signature type checking, and cross-package calls remain future work.
+The linker plan is now consumed by an experimental interpreter execution path described below. Bytecode VM linking and imported-signature type checking remain future work.
 
 ## Executing package functions
 
