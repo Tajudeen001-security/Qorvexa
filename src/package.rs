@@ -619,20 +619,49 @@ mod vm_link_tests {
 mod dependency_import_tests {
     use super::*;
 
-    fn dependency_fixture(label: &str, math_dependencies: &str) -> PathBuf {
+    fn write_package(path: &Path, name: &str, dependencies: &str) {
+        fs::create_dir_all(path).unwrap();
+        fs::write(
+            path.join(MANIFEST),
+            format!(r#"{{"schemaVersion":1,"name":"{name}","version":"1.0.0","dependencies":{dependencies}}}"#),
+        ).unwrap();
+    }
+
+    fn dependency_fixture(label: &str, root_has_text: bool, math_has_text: bool) -> PathBuf {
         let root = std::env::temp_dir().join(format!("qorvexa-dependency-import-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        package(&root, "demo", "1.0.0", r#"{"math":{"path":"packages/math","version":"1.0.0"},"text":{"path":"packages/text","version":"1.0.0"}}"#);
-        package(&root.join("packages/math"), "math", "1.0.0", math_dependencies);
-        package(&root.join("packages/text"), "text", "1.0.0", "{}");
+        let root_deps = if root_has_text {
+            r#"{"math":{"path":"packages/math","version":"1.0.0"},"text":{"path":"packages/text","version":"1.0.0"}}"#
+        } else {
+            r#"{"math":{"path":"packages/math","version":"1.0.0"}}"#
+        };
+        let math_deps = if math_has_text {
+            r#"{"text":{"path":"deps/text","version":"1.0.0"}}"#
+        } else {
+            "{}"
+        };
+        write_package(&root, "demo", root_deps);
+        write_package(&root.join("packages/math"), "math", math_deps);
         fs::write(root.join("main.qvx"), "print(1)").unwrap();
         fs::write(root.join("packages/math/math.qvx"), "use text as words; fn doubled(value: integer) -> integer { return words.double(value) }").unwrap();
-        fs::write(root.join("packages/text/text.qvx"), "fn double(value: integer) -> integer { return value * 2 }").unwrap();
-        for (directory, source) in [("packages/math", "math.qvx"), ("packages/text", "text.qvx")] {
+
+        let text_dir = if math_has_text {
+            root.join("packages/math/deps/text")
+        } else {
+            root.join("packages/text")
+        };
+        write_package(&text_dir, "text", "{}");
+        fs::write(text_dir.join("text.qvx"), "fn double(value: integer) -> integer { return value * 2 }").unwrap();
+
+        for (directory, source) in [("packages/math", "math.qvx")] {
             let manifest = root.join(directory).join(MANIFEST);
             let value = fs::read_to_string(&manifest).unwrap();
             fs::write(manifest, value.replace("\"schemaVersion\":1,", &format!("\"schemaVersion\":1,\"source\":\"{source}\","))).unwrap();
         }
+        let text_manifest = text_dir.join(MANIFEST);
+        let value = fs::read_to_string(&text_manifest).unwrap();
+        fs::write(text_manifest, value.replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"source\":\"text.qvx\",")).unwrap();
+
         let root_manifest = root.join(MANIFEST);
         let value = fs::read_to_string(&root_manifest).unwrap();
         fs::write(root_manifest, value.replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"source\":\"main.qvx\",")).unwrap();
@@ -641,7 +670,7 @@ mod dependency_import_tests {
 
     #[test]
     fn allows_a_package_to_import_its_declared_dependency() {
-        let root = dependency_fixture("allowed", r#"{"text":{"path":"../text","version":"1.0.0"}}"#);
+        let root = dependency_fixture("allowed", false, true);
         let plan = link_modules(&root.join(MANIFEST)).unwrap();
         let source = fs::read_to_string(root.join("packages/math/math.qvx")).unwrap();
         let mut parser = Parser::new(Lexer::new(&source).scan_tokens().unwrap());
@@ -652,7 +681,7 @@ mod dependency_import_tests {
 
     #[test]
     fn rejects_an_import_that_is_only_a_sibling_dependency() {
-        let root = dependency_fixture("sibling", "{}");
+        let root = dependency_fixture("sibling", true, false);
         let plan = link_modules(&root.join(MANIFEST)).unwrap();
         let source = fs::read_to_string(root.join("packages/math/math.qvx")).unwrap();
         let mut parser = Parser::new(Lexer::new(&source).scan_tokens().unwrap());
@@ -664,7 +693,7 @@ mod dependency_import_tests {
 
     #[test]
     fn rejects_references_to_a_dependency_that_was_not_imported() {
-        let root = dependency_fixture("missing-import", r#"{"text":{"path":"../text","version":"1.0.0"}}"#);
+        let root = dependency_fixture("missing-import", false, true);
         let plan = link_modules(&root.join(MANIFEST)).unwrap();
         let source = "fn bad(value: integer) { return text.double(value) }";
         let mut parser = Parser::new(Lexer::new(source).scan_tokens().unwrap());
