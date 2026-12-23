@@ -70,20 +70,37 @@ fun interface QorvexaNativeActionPort {
 class QorvexaNativeAccessibilityActionSink(
     private val port: QorvexaNativeActionPort
 ) : QorvexaAccessibilityActionSink {
+    @Volatile
+    private var afterSuccessfulAction: (() -> Unit)? = null
+
+    /**
+     * Install after constructing the provider. A successful action immediately
+     * refreshes its virtual-node snapshot from the native session.
+     */
+    fun setSnapshotRefresh(refresh: (() -> Unit)?) {
+        afterSuccessfulAction = refresh
+    }
+
+    private fun dispatchAndRefresh(action: QorvexaNativeAction): Boolean {
+        val handled = port.dispatch(action)
+        if (handled) afterSuccessfulAction?.invoke()
+        return handled
+    }
+
     override fun focus(path: LongArray): Boolean =
-        port.dispatch(QorvexaNativeAction.Focus(path.copyOf()))
+        dispatchAndRefresh(QorvexaNativeAction.Focus(path.copyOf()))
 
     override fun clearFocus(path: LongArray): Boolean =
-        port.dispatch(QorvexaNativeAction.ClearFocus(path.copyOf()))
+        dispatchAndRefresh(QorvexaNativeAction.ClearFocus(path.copyOf()))
 
     override fun activate(path: LongArray): Boolean =
-        port.dispatch(QorvexaNativeAction.Activate(path.copyOf()))
+        dispatchAndRefresh(QorvexaNativeAction.Activate(path.copyOf()))
 
     override fun setText(path: LongArray, text: String): Boolean =
-        port.dispatch(QorvexaNativeAction.SetText(path.copyOf(), text))
+        dispatchAndRefresh(QorvexaNativeAction.SetText(path.copyOf(), text))
 
     override fun setChecked(path: LongArray, checked: Boolean): Boolean =
-        port.dispatch(QorvexaNativeAction.SetChecked(path.copyOf(), checked))
+        dispatchAndRefresh(QorvexaNativeAction.SetChecked(path.copyOf(), checked))
 }
 
 /**
