@@ -16,7 +16,7 @@ A `qorvexa.project.json` file is the entry point for a shared-source Qorvexa app
 }
 ```
 
-`handlersSource` and `runtimeDir` are optional. If `runtimeDir` is omitted, it defaults to `website/runtime`. At least one target must be selected. Target names currently include `web`, `wasm`, `wasm-component`, `android`, `ios`, `desktop`, `server` and `embedded`.
+`handlersSource` and `runtimeDir` are optional. If `web` is selected and `runtimeDir` is omitted, it defaults to `website/runtime`; non-web projects do not need a browser runtime directory. If `runtimeDir` is explicitly supplied, it must exist inside the project. At least one target must be selected. Target names currently include `web`, `wasm`, `wasm-component`, `android`, `ios`, `desktop`, `server` and `embedded`.
 
 ## Validate
 
