@@ -490,6 +490,12 @@ impl Parser {
         Ok(expr)
     }
 
+    fn looks_like_qualified_struct_initializer(&self) -> bool {
+        if !self.check(&TokenKind::Dot) { return false; }
+        matches!(self.tokens.get(self.current + 1).map(|token| &token.kind), Some(TokenKind::Identifier(_)))
+            && self.tokens.get(self.current + 2).is_some_and(|token| token.kind == TokenKind::LeftBrace)
+    }
+
     fn looks_like_struct_initializer(&self) -> bool {
         if !self.check(&TokenKind::LeftBrace) {
             return false;
@@ -520,7 +526,26 @@ impl Parser {
             TokenKind::Null => Ok(Expr::Null),
             TokenKind::Text => Ok(Expr::Variable("text".into())),
             TokenKind::Identifier(name) => {
-                if self.looks_like_struct_initializer() {
+                if self.looks_like_qualified_struct_initializer() {
+                    self.consume(&TokenKind::Dot, "expected '.' in qualified structure name")?;
+                    let structure_name = self.consume_identifier("expected structure name after package namespace")?;
+                    let path = self.import_aliases.get(&name)
+                        .ok_or_else(|| self.error_here(&format!("'{name}' is not an imported package namespace")))?;
+                    let qualified_name = format!("{}.{}", path.join("."), structure_name);
+                    self.consume(&TokenKind::LeftBrace, "expected '{' after qualified structure name")?;
+                    let mut fields = Vec::new();
+                    if !self.check(&TokenKind::RightBrace) {
+                        loop {
+                            let field_name = self.consume_identifier("expected field name in structure initializer")?;
+                            self.consume(&TokenKind::Colon, "expected ':' after structure field name")?;
+                            fields.push((field_name, self.expression()?));
+                            if !self.matches(&[TokenKind::Comma]) { break; }
+                            if self.check(&TokenKind::RightBrace) { break; }
+                        }
+                    }
+                    self.consume(&TokenKind::RightBrace, "expected '}' after structure initializer")?;
+                    Ok(Expr::StructInit { name: qualified_name, fields })
+                } else if self.looks_like_struct_initializer() {
                     self.advance();
                     let mut fields = Vec::new();
                     if !self.check(&TokenKind::RightBrace) {
@@ -661,6 +686,14 @@ mod tests {
                 ("age".into(), "integer".into()),
                 ("scores".into(), "list<integer>".into())
             ]));
+    }
+
+    #[test]
+    fn parses_package_qualified_structure_initializers_and_aliases() {
+        let statements = parse("use math as arithmetic; let point = arithmetic.Point { x: 3, y: 4 }").unwrap();
+        assert!(matches!(&statements[0], Stmt::Let {
+            initializer: Expr::StructInit { name, fields }, ..
+        } if name == "math.Point" && fields.len() == 2));
     }
 
     #[test]
