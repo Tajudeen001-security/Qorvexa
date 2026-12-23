@@ -324,6 +324,48 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
 }
 
 pub fn check(manifest: &Path) -> Result<PackageGraph, String> { resolve(manifest) }
+fn replace_lockfile(temporary: &Path, destination: &Path) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        fs::rename(temporary, destination)
+            .map_err(|error| format!("cannot atomically replace package lockfile: {error}"))?;
+    }
+
+    #[cfg(windows)]
+    {
+        // std::fs::rename cannot replace an existing destination on Windows.
+        // Move the old file aside first and restore it if installing the new
+        // lockfile fails, so users never lose a valid lockfile on write errors.
+        let backup = destination.with_extension(format!("json.{}.bak", std::process::id()));
+        match fs::rename(destination, &backup) {
+            Ok(()) => {
+                if let Err(error) = fs::rename(temporary, destination) {
+                    let restore = fs::rename(&backup, destination);
+                    let _ = fs::remove_file(temporary);
+                    return match restore {
+                        Ok(()) => Err(format!("cannot install new package lockfile: {error}; previous lockfile restored")),
+                        Err(restore_error) => Err(format!(
+                            "cannot install new package lockfile: {error}; cannot restore previous lockfile: {restore_error}; previous copy remains at '{}'",
+                            backup.display()
+                        )),
+                    };
+                }
+                // The new lockfile is safely installed. A stale backup is
+                // harmless if the filesystem refuses its cleanup.
+                let _ = fs::remove_file(&backup);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::rename(temporary, destination)
+                    .map_err(|install_error| format!("cannot install package lockfile: {install_error}"))?;
+            }
+            Err(error) => {
+                return Err(format!("cannot preserve the existing package lockfile before replacement: {error}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn write_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
     use std::io::Write;
 
@@ -341,9 +383,9 @@ pub fn write_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
         return Err(format!("cannot finish writing temporary package lockfile: {error}"));
     }
     drop(file);
-    if let Err(error) = fs::rename(&temporary, &graph.lockfile_path) {
+    if let Err(error) = replace_lockfile(&temporary, &graph.lockfile_path) {
         let _ = fs::remove_file(&temporary);
-        return Err(format!("cannot atomically replace package lockfile: {error}"));
+        return Err(error);
     }
     Ok(graph)
 }
