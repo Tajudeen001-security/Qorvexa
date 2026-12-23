@@ -993,6 +993,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn async_server_uses_reloaded_handlers_without_rebinding() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use tokio::sync::oneshot;
+
+        let app = framework::parse_application_source(
+            "application HotReloadTest {\\n route GET \\"/\\" => hello\\n}"
+        ).unwrap();
+        let old_handlers = "fn hello(request) { return \\"old response\\"; }".to_string();
+        let new_handlers = "fn hello(request) { return \\"new response\\"; }".to_string();
+        let shared: ReloadableApplication = Arc::new(std::sync::RwLock::new((app, old_handlers)));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let server_state = Arc::clone(&shared);
+        let server = tokio::spawn(async move {
+            serve_async_listener_with_reload_state(listener, server_state, async {
+                let _ = shutdown_rx.await;
+            }, 4).await
+        });
+
+        let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
+        first.write_all(b"GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n").await.unwrap();
+        let mut first_response = Vec::new();
+        first.read_to_end(&mut first_response).await.unwrap();
+        assert!(String::from_utf8(first_response).unwrap().ends_with("old response"));
+
+        {
+            let mut state = shared.write().unwrap();
+            state.1 = new_handlers;
+        }
+
+        let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
+        second.write_all(b"GET / HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n").await.unwrap();
+        let mut second_response = Vec::new();
+        second.read_to_end(&mut second_response).await.unwrap();
+        assert!(String::from_utf8(second_response).unwrap().ends_with("new response"));
+
+        shutdown_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
     async fn async_host_serves_a_real_tcp_request() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
