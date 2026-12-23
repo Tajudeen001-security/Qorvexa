@@ -251,7 +251,7 @@ mod json_tests {
         TypeChecker::new().check(&statements).unwrap();
 
         let interpreted = Interpreter::new().run(&statements).unwrap();
-        assert_eq!(interpreted, vec!["Welcome to hello_world!", "144"]);
+        assert_eq!(interpreted, vec!["Welcome to hello_world!".to_string(), "144".to_string()]);
         let bytecode = package::lower_linked_program(&[], &statements).unwrap();
         let vm_output = Vm::new().run(&bytecode).unwrap();
         assert_eq!(vm_output, interpreted);
@@ -655,7 +655,7 @@ fn run() -> Result<(), String> {
             println!("    functions: {}", if module.functions.is_empty() { "(none)".to_string() } else { module.functions.join(", ") });
             println!("    structures: {}", if module.structures.is_empty() { "(none)".to_string() } else { module.structures.join(", ") });
         }
-        println!("Module sources were parsed and their public top-level declarations indexed. Cross-package calls are not yet linked or executable.");
+        println!("Module sources were parsed and their public top-level declarations indexed. Use pkg-run or pkg-vm to validate and execute a package application.");
         return Ok(());
     }
 
