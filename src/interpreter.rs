@@ -198,6 +198,19 @@ impl Interpreter {
         let statements = Parser::new(tokens).parse().map_err(|error| RuntimeError {
             message: format!("package syntax error at {}:{}: {}", error.line, error.column, error.message),
         })?;
+        self.load_package_module_statements(package, &statements)
+    }
+
+    /// Register a package module that has already been parsed by the compiler
+    /// pipeline. This avoids lexing and parsing the same source twice.
+    pub fn load_package_module_statements(
+        &mut self,
+        package: &str,
+        statements: &[Stmt],
+    ) -> Result<(), RuntimeError> {
+        if package.is_empty() || package == "std" {
+            return Err(RuntimeError { message: format!("invalid or reserved package namespace '{package}'") });
+        }
         let mut staged_structures: Vec<(String, Vec<String>)> = Vec::new();
         let mut staged_functions: Vec<(String, Vec<String>, Vec<Stmt>)> = Vec::new();
         for statement in statements {
@@ -207,20 +220,22 @@ impl Interpreter {
                     if self.structures.contains_key(&qualified) || staged_structures.iter().any(|(existing, _)| existing == &qualified) {
                         return Err(RuntimeError { message: format!("package structure '{qualified}' is already registered") });
                     }
-                    staged_structures.push((qualified, fields.into_iter().map(|(field, _)| field).collect()));
+                    staged_structures.push((qualified, fields.iter().map(|(field, _)| field.clone()).collect()));
                 }
                 Stmt::Function { name, parameters, body, .. } => {
                     let qualified = format!("{package}.{name}");
                     if self.functions.contains_key(&qualified) || staged_functions.iter().any(|(existing, _, _)| existing == &qualified) {
                         return Err(RuntimeError { message: format!("package function '{qualified}' is already registered") });
                     }
-                    staged_functions.push((qualified, parameters, body));
+                    staged_functions.push((qualified, parameters.clone(), body.clone()));
                 }
                 _ => return Err(RuntimeError { message: "package modules may contain only top-level functions and structures".into() }),
             }
         }
         for (name, fields) in staged_structures { self.structures.insert(name, fields); }
-        for (name, parameters, body) in staged_functions { self.functions.insert(name, Function { parameters, body, package: Some(package.to_string()) }); }
+        for (name, parameters, body) in staged_functions {
+            self.functions.insert(name, Function { parameters, body, package: Some(package.to_string()) });
+        }
         Ok(())
     }
 
