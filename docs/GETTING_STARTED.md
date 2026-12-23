@@ -47,7 +47,7 @@ Then use qorvexa directly:
 
 ## Create a project
 
-The CLI can scaffold a local application with a manifest, source entrypoint, README and deterministic lockfile:
+The CLI can scaffold a local application with a manifest, source entrypoint, README and deterministic lockfile. Run `pkg-check` to validate the dependency graph, source modules, imports, semantic rules and types without executing application code:
 
     qorvexa new hello-world
     cd hello-world
