@@ -562,14 +562,20 @@ fn run() -> Result<(), String> {
         println!("Link plan validated. Use pkg-run to validate imports, check package types, and execute the root application.");
         return Ok(());
     }
-    if args.len() == 3 && args[1] == "pkg-run" {
+    if args.len() == 3 && (args[1] == "pkg-run" || args[1] == "pkg-vm") {
         let manifest = std::path::Path::new(&args[2]);
         let graph = package::resolve(manifest)?;
         let root_source = graph.root.source_path.as_ref().ok_or_else(|| "root package manifest must declare a .qvx source entrypoint for pkg-run".to_string())?;
         let (_, modules) = package::load_modules(manifest)?;
+        let use_vm = args[1] == "pkg-vm";
         let mut runtime = Interpreter::new();
-        for module in &modules {
-            if module.package_name != graph.root.name { runtime.load_package_module(&module.package_name, &module.source).map_err(|error| format!("{}: {}", module.source_path.display(), error.message))?; }
+        if !use_vm {
+            for module in &modules {
+                if module.package_name != graph.root.name {
+                    runtime.load_package_module(&module.package_name, &module.source)
+                        .map_err(|error| format!("{}: {}", module.source_path.display(), error.message))?;
+                }
+            }
         }
         let link_plan = package::link_modules(manifest)?;
         let source = read_source(root_source.to_str().ok_or_else(|| "root source path is not valid UTF-8".to_string())?)?;
@@ -595,8 +601,16 @@ fn run() -> Result<(), String> {
         package_type_checker.check(&statements)
             .map_err(|error| format!("{}: type error: {}", root_source.display(), error.message))?;
 
-        let output = runtime.run_with_modules(&statements).map_err(|error| error.message)?;
-        for line in output { println!("{line}"); }
+        if use_vm {
+            let program = package::lower_linked_program(&package_declarations, &statements)?;
+            let output = Vm::new().run(&program).map_err(|error| {
+                format!("bytecode VM error at instruction {}: {}", error.instruction, error.message)
+            })?;
+            for line in output { println!("{line}"); }
+        } else {
+            let output = runtime.run_with_modules(&statements).map_err(|error| error.message)?;
+            for line in output { println!("{line}"); }
+        }
         return Ok(());
     }
     if args.len() == 2 && args[1] == "stdlib" {
