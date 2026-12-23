@@ -10,6 +10,17 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 
 
 
+## Qorvexa local package manager
+
+The first package manager foundation resolves local package dependencies using exact versions, validates the dependency graph and rejects unsafe paths, version mismatches and cycles. It writes a deterministic qorvexa.lock.json and can verify that lockfile later.
+
+```sh
+qorvexa pkg-check qorvexa.package.json
+qorvexa pkg-lock qorvexa.package.json
+qorvexa pkg-verify-lock qorvexa.package.json
+```
+
+This is local-first package resolution only. Remote registries, package publishing, cryptographic content integrity and dependency installation/build execution are not implemented yet. See docs/PACKAGES.md.
 ## Versioned schema migrations
 
 `src/migration.rs` provides storage-neutral migration definitions with monotonically numbered versions, ordered pending-migration planning, applied-version history validation, and automatically generated rollback operations. Operations cover model creation/deletion, column addition/removal, and index creation/removal. Rollback metadata preserves the full schema, column, or index definition and reverses operation order.
