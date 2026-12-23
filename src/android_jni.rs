@@ -137,6 +137,29 @@ pub extern "system" fn Java_dev_qorvexa_accessibility_QorvexaJniNativeActionPort
 }
 
 
+/// Update a live session's logical viewport after Android layout or rotation.
+#[no_mangle]
+pub extern "system" fn Java_dev_qorvexa_accessibility_QorvexaJniNativeActionPort_nativeResizeSession(
+    _env: JNIEnv,
+    _this: jni::objects::JObject,
+    handle: jlong,
+    width: jfloat,
+    height: jfloat,
+) -> jboolean {
+    if handle <= 0 || !width.is_finite() || !height.is_finite()
+        || width <= 0.0 || height <= 0.0 || width > 4096.0 || height > 4096.0 {
+        return JNI_FALSE;
+    }
+    let Ok(mut registry) = sessions().lock() else { return JNI_FALSE; };
+    let Some(session) = registry.get_mut(&(handle as i64)) else { return JNI_FALSE; };
+    let viewport = QxRect { x: 0.0, y: 0.0, width, height };
+    match session.resize(viewport) {
+        Ok(()) => JNI_TRUE,
+        Err(_) => JNI_FALSE,
+    }
+}
+
+
 /// Minimal backend used to obtain the current semantic frame without drawing.
 struct SnapshotBackend;
 
