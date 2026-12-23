@@ -421,6 +421,8 @@ fn run_project_dev(
     println!("Web assets: {}", report.output_dir.display());
     println!("Frontend: http://{web_address}");
     println!("Backend:  http://{api_address}");
+    println!("Live reload is active for app, page-component and browser-runtime changes.");
+    println!("Backend handler edits require restarting this development session.");
     println!("Press Ctrl-C to stop both servers.");
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
