@@ -1003,7 +1003,7 @@ mod tests {
         get.write_all(b"GET /assets/logo.png HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
         let mut get_response = Vec::new();
         get.read_to_end(&mut get_response).await.unwrap();
-        assert!(get_response.windows(24).any(|part| part == b"Content-Type: image/png"));
+        assert!(get_response.windows(b"Content-Type: image/png".len()).any(|part| part == b"Content-Type: image/png"));
         assert!(get_response.ends_with(&[0, 255, 1, 2]));
 
         let mut head = tokio::net::TcpStream::connect(address).await.unwrap();
