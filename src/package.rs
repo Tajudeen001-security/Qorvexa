@@ -333,6 +333,19 @@ pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
     fn temp_root(label: &str) -> PathBuf { let path = std::env::temp_dir().join(format!("qorvexa-pkg-{label}-{}", std::process::id())); let _ = fs::remove_dir_all(&path); fs::create_dir_all(&path).unwrap(); path }
     fn package(path: &Path, name: &str, version: &str, dependencies: &str) { fs::create_dir_all(path).unwrap(); fs::write(path.join(MANIFEST), format!("{{\"schemaVersion\":1,\"name\":\"{name}\",\"version\":\"{version}\",\"dependencies\":{dependencies}}}")).unwrap(); }
     #[test] fn resolves_local_dependencies_and_writes_deterministic_lockfile() { let root=temp_root("graph"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0","{}"); let manifest=root.join(MANIFEST); let graph=write_lockfile(&manifest).unwrap(); assert_eq!(graph.packages.len(),2); assert!(verify_lockfile(&manifest).is_ok()); fs::remove_dir_all(root).unwrap(); }
+    #[test]
+    fn rejects_duplicate_package_names_across_dependency_branches() {
+        let root = temp_root("duplicate-package-names");
+        package(&root, "demo", "1.0.0", r#"{"left":{"path":"packages/left","version":"1.0.0"},"right":{"path":"packages/right","version":"1.0.0"}}"#);
+        package(&root.join("packages/left"), "left", "1.0.0", r#"{"math":{"path":"deps/math","version":"1.0.0"}}"#);
+        package(&root.join("packages/right"), "right", "1.0.0", r#"{"math":{"path":"deps/math","version":"2.0.0"}}"#);
+        package(&root.join("packages/left/deps/math"), "math", "1.0.0", "{}");
+        package(&root.join("packages/right/deps/math"), "math", "2.0.0", "{}");
+        let error = resolve(&root.join(MANIFEST)).unwrap_err();
+        assert!(error.contains("package namespace 'math'"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test] fn rejects_parent_traversal() { let root=temp_root("unsafe"); package(&root,"demo","1.0.0",r#"{"math":{"path":"../outside","version":"2.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("relative")); fs::remove_dir_all(root).unwrap(); }
     #[test] fn rejects_parent_traversal_in_dependency_paths() { let root=temp_root("traversal"); package(&root,"demo","1.0.0",r#"{"math":{"path":"../outside","version":"2.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("relative")); fs::remove_dir_all(root).unwrap(); }
     #[cfg(unix)] #[test] fn rejects_cyclic_dependencies_through_internal_symlinks() { use std::os::unix::fs::symlink; let root=temp_root("cycle"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0",r#"{"demo":{"path":"back-to-root","version":"1.0.0"}}"#); symlink(&root, root.join("packages/math/back-to-root")).unwrap(); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("cyclic")); fs::remove_dir_all(root).unwrap(); }
