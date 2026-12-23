@@ -181,6 +181,21 @@ impl TypeChecker {
         self.parse_type(&format!("{package}.{name}"), context)
     }
 
+    /// Type-check every package module in its own local namespace while exposing
+    /// the complete graph's qualified signatures for cross-package calls.
+    pub fn check_package_modules(
+        modules: &[(String, Vec<Stmt>)],
+    ) -> Result<(), TypeError> {
+        for (package, statements) in modules {
+            let mut checker = TypeChecker::new();
+            checker.register_package_modules(modules)?;
+            checker.check(statements).map_err(|error| TypeError {
+                message: format!("package '{package}': {}", error.message),
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn check(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
         // Register all structure names before resolving fields so declarations can
         // refer to structures declared later in the same module.
@@ -623,6 +638,44 @@ mod tests {
         let statements = Parser::new(tokens).parse().map_err(|e| e.message)?;
         Checker::new().check(&statements).map_err(|e| e.message)?;
         TypeChecker::new().check(&statements).map_err(|e| e.message)
+    }
+
+
+    #[test]
+    fn typechecks_each_package_body_with_imported_dependency_signatures() {
+        let text = Parser::new(Lexer::new(
+            "struct Point { x: integer } fn double(value: integer) -> integer { return value * 2 }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let math = Parser::new(Lexer::new(
+            "use text as words; fn quadruple(value: integer) -> integer { return words.double(words.double(value)) } fn make(value: integer) -> words.Point { return words.Point { x: value } }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let modules = vec![("math".into(), math), ("text".into(), text)];
+        assert!(TypeChecker::check_package_modules(&modules).is_ok());
+    }
+
+    #[test]
+    fn rejects_bad_return_types_inside_dependency_function_bodies() {
+        let math = Parser::new(Lexer::new(
+            "fn broken(value: integer) -> integer { return \"not an integer\" }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let modules = vec![("math".into(), math)];
+        let error = TypeChecker::check_package_modules(&modules).unwrap_err();
+        assert!(error.message.contains("package 'math'"));
+        assert!(error.message.contains("return type mismatch"));
+    }
+
+    #[test]
+    fn rejects_wrong_argument_types_in_cross_package_dependency_bodies() {
+        let text = Parser::new(Lexer::new(
+            "fn double(value: integer) -> integer { return value * 2 }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let math = Parser::new(Lexer::new(
+            "use text; fn broken() -> integer { return text.double(\"wrong\") }",
+        ).scan_tokens().unwrap()).parse().unwrap();
+        let modules = vec![("math".into(), math), ("text".into(), text)];
+        let error = TypeChecker::check_package_modules(&modules).unwrap_err();
+        assert!(error.message.contains("package 'math'"));
+        assert!(error.message.contains("expects integer"));
     }
 
     #[test]
