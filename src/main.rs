@@ -684,7 +684,7 @@ fn run() -> Result<(), String> {
         if !use_vm {
             for module in &modules {
                 if module.package_name != graph.root.name {
-                    runtime.load_package_module(&module.package_name, &module.source)
+                    runtime.load_package_module_statements(&module.package_name, &module.declarations)
                         .map_err(|error| format!("{}: {}", module.source_path.display(), error.message))?;
                 }
             }
@@ -697,19 +697,14 @@ fn run() -> Result<(), String> {
         package::validate_imports(&link_plan, &statements, parser.imports())
             .map_err(|error| format!("{}: package validation failed: {error}", root_source.display()))?;
 
-        let mut package_declarations = Vec::with_capacity(modules.len());
-        let mut package_imports = Vec::with_capacity(modules.len());
-        for module in &modules {
-            let tokens = Lexer::new(&module.source).scan_tokens().map_err(|error| {
-                format!("{}: package lexical error: {}", module.source_path.display(), error.message)
-            })?;
-            let mut module_parser = Parser::new(tokens);
-            let declarations = module_parser.parse().map_err(|error| {
-                format!("{}:{}:{}: package syntax error: {}", module.source_path.display(), error.line, error.column, error.message)
-            })?;
-            package_imports.push((module.package_name.clone(), module_parser.imports().clone()));
-            package_declarations.push((module.package_name.clone(), declarations));
-        }
+        // Package sources were lexed and parsed once by load_modules. Reuse the
+        // retained AST and import aliases for execution, checking and linking.
+        let package_declarations = modules.iter()
+            .map(|module| (module.package_name.clone(), module.declarations.clone()))
+            .collect::<Vec<_>>();
+        let package_imports = modules.iter()
+            .map(|module| (module.package_name.clone(), module.imports.clone()))
+            .collect::<Vec<_>>();
         for ((package_name, declarations), (import_owner, imports)) in package_declarations.iter().zip(&package_imports) {
             if package_name != import_owner {
                 return Err("internal package import metadata mismatch".into());
