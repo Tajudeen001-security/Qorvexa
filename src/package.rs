@@ -450,6 +450,22 @@ pub fn validate_package_imports(
         Ok(())
     }
 
+    fn check_type_name(
+        annotation: &str,
+        all_packages: &HashSet<String>,
+        direct: &HashSet<String>,
+        imported: &HashSet<String>,
+    ) -> Result<(), String> {
+        if let Some(element) = annotation.strip_prefix("list<").and_then(|value| value.strip_suffix('>')) {
+            if element.is_empty() { return Err("list type annotation requires an element type".into()); }
+            return check_type_name(element, all_packages, direct, imported);
+        }
+        if annotation.contains('.') {
+            check_package_access(annotation, all_packages, direct, imported)?;
+        }
+        Ok(())
+    }
+
     fn check_stmt(
         statement: &Stmt,
         plan: &PackageLinkPlan,
@@ -458,8 +474,14 @@ pub fn validate_package_imports(
         imported: &HashSet<String>,
     ) -> Result<(), String> {
         match statement {
-            Stmt::Let { initializer, .. } | Stmt::Print(initializer) | Stmt::Expression(initializer) =>
-                check_expr(initializer, plan, all_packages, direct, imported)?,
+            Stmt::Let { initializer, type_annotation, .. } => {
+                if let Some(annotation) = type_annotation {
+                    check_type_name(annotation, all_packages, direct, imported)?;
+                }
+                check_expr(initializer, plan, all_packages, direct, imported)?;
+            }
+            Stmt::Print(expression) | Stmt::Expression(expression) =>
+                check_expr(expression, plan, all_packages, direct, imported)?,
             Stmt::Block(items) => for item in items { check_stmt(item, plan, all_packages, direct, imported)?; },
             Stmt::If { condition, then_branch, else_branch } => {
                 check_expr(condition, plan, all_packages, direct, imported)?;
@@ -470,9 +492,21 @@ pub fn validate_package_imports(
                 check_expr(condition, plan, all_packages, direct, imported)?;
                 check_stmt(body, plan, all_packages, direct, imported)?;
             }
-            Stmt::Function { body, .. } => for item in body { check_stmt(item, plan, all_packages, direct, imported)?; },
+            Stmt::Function { parameter_types, return_type, body, .. } => {
+                for annotation in parameter_types.iter().flatten() {
+                    check_type_name(annotation, all_packages, direct, imported)?;
+                }
+                if let Some(annotation) = return_type {
+                    check_type_name(annotation, all_packages, direct, imported)?;
+                }
+                for item in body { check_stmt(item, plan, all_packages, direct, imported)?; }
+            }
             Stmt::Return(value) => if let Some(value) = value { check_expr(value, plan, all_packages, direct, imported)?; },
-            Stmt::Struct { .. } => {}
+            Stmt::Struct { fields, .. } => {
+                for (_, annotation) in fields {
+                    check_type_name(annotation, all_packages, direct, imported)?;
+                }
+            }
         }
         Ok(())
     }
@@ -651,7 +685,7 @@ mod dependency_import_tests {
             root.join("packages/text")
         };
         write_package(&text_dir, "text", "{}");
-        fs::write(text_dir.join("text.qvx"), "fn double(value: integer) -> integer { return value * 2 }").unwrap();
+        fs::write(text_dir.join("text.qvx"), "struct Point { x: integer } fn double(value: integer) -> integer { return value * 2 }").unwrap();
 
         for (directory, source) in [("packages/math", "math.qvx")] {
             let manifest = root.join(directory).join(MANIFEST);
@@ -688,6 +722,26 @@ mod dependency_import_tests {
         let statements = parser.parse().unwrap();
         let error = validate_package_imports(&plan, "math", &statements, parser.imports()).unwrap_err();
         assert!(error.contains("not a direct dependency of 'math'"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+
+
+    #[test]
+    fn validates_package_type_import_visibility_and_aliases() {
+        let root = dependency_fixture("type-import", false, true);
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+
+        let source = "fn needs(value: text.Point) { return value }";
+        let mut parser = Parser::new(Lexer::new(source).scan_tokens().unwrap());
+        let statements = parser.parse().unwrap();
+        let error = validate_package_imports(&plan, "math", &statements, parser.imports()).unwrap_err();
+        assert!(error.contains("must be imported by 'math'"));
+
+        let source = "use text as words; fn needs(value: words.Point) { return value }";
+        let mut parser = Parser::new(Lexer::new(source).scan_tokens().unwrap());
+        let statements = parser.parse().unwrap();
+        assert!(validate_package_imports(&plan, "math", &statements, parser.imports()).is_ok());
         fs::remove_dir_all(root).unwrap();
     }
 
