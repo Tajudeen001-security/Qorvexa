@@ -358,7 +358,10 @@ pub fn validate_package_imports(
         owner_package: &str,
     ) -> Result<Option<String>, String> {
         let Some((namespace, _)) = qualified.split_once('.') else { return Ok(None); };
-        if !all_packages.contains(namespace) { return Ok(None); }
+        if namespace == "std" { return Ok(None); }
+        if !all_packages.contains(namespace) {
+            return Err(format!("unknown package namespace '{namespace}' referenced by '{owner_package}'"));
+        }
         if !direct.contains(namespace) {
             return Err(format!("package '{namespace}' is not a direct dependency of '{owner_package}' and cannot be referenced by this module"));
         }
@@ -765,6 +768,18 @@ mod dependency_import_tests {
         let mut parser = Parser::new(Lexer::new(source).scan_tokens().unwrap());
         let statements = parser.parse().unwrap();
         assert!(validate_package_imports(&plan, "math", &statements, parser.imports()).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_unknown_package_namespaces() {
+        let root = dependency_fixture("unknown-package", false, true);
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        let source = "fn bad(value: integer) { return phantom.double(value) }";
+        let mut parser = Parser::new(Lexer::new(source).scan_tokens().unwrap());
+        let statements = parser.parse().unwrap();
+        let error = validate_package_imports(&plan, "math", &statements, parser.imports()).unwrap_err();
+        assert!(error.contains("unknown package namespace 'phantom'"));
         fs::remove_dir_all(root).unwrap();
     }
 
