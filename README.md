@@ -10,6 +10,15 @@ Qorvexa is a planned general-purpose programming language and development ecosys
 
 
 
+## Qorvexa standard library foundation
+
+The first-party standard library now has native foundations for strings, checked mathematics, deterministic collections, UTC date/time conversion and hexadecimal encoding. Inspect the module inventory with:
+
+```sh
+qorvexa stdlib
+```
+
+These APIs are currently exposed through the Rust library; direct imports and calls from `.qvx` programs are not wired yet. See `docs/STANDARD_LIBRARY.md` for implemented APIs and limits.
 ## Qorvexa local package manager
 
 The first package manager foundation resolves local package dependencies using exact versions, validates the dependency graph and rejects unsafe paths, version mismatches and cycles. It writes a deterministic qorvexa.lock.json and can verify that lockfile later.
