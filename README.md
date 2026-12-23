@@ -579,3 +579,32 @@ can call it after Android view measurement or rotation; Qorvexa recomputes its
 logical layout and refreshes accessibility-node bounds. This is a source-level
 integration step: native library compilation and emulator/physical-device
 rotation tests are still pending.
+
+
+## Universal, single-source application direction
+
+Qorvexa's intended application model is one project with shared language modules,
+business logic, data contracts, validation, state and UI descriptions. A build
+selects one or more targets; each target uses a Qorvexa-owned backend adapter.
+The web target is the first experimental UI packaging path. Android has a
+native accessibility/JNI integration foundation. iOS, desktop, WebAssembly,
+embedded and several other backends remain planned.
+
+The target planner is available as:
+
+```sh
+qorvexa targets
+qorvexa target-plan web,android,ios,desktop,server
+```
+
+The planner validates target names, preserves selection order, identifies when
+platform SDK adapters are required, and clearly labels experimental/planned
+backends. It is not a multi-platform compiler yet: it does not generate Android,
+iOS, desktop, WebAssembly or embedded binaries. The current browser builder
+continues to emit an experimental web bundle from Qorvexa component manifests.
+HTML/CSS are browser-host output formats only; they are not Qorvexa's source
+language or the native UI model.
+
+For the full capability inventory, architectural boundaries, shared-code
+contract, security rules and staged implementation plan, see
+`docs/UNIVERSAL_PLATFORM_AND_CAPABILITY_ROADMAP.md`.
