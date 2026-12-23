@@ -662,9 +662,8 @@ fn run() -> Result<(), String> {
     }
     if args.len() == 3 && (args[1] == "pkg-run" || args[1] == "pkg-vm") {
         let manifest = std::path::Path::new(&args[2]);
-        let graph = package::resolve(manifest)?;
+        let (graph, modules) = package::load_modules(manifest)?;
         let root_source = graph.root.source_path.as_ref().ok_or_else(|| "root package manifest must declare a .qvx source entrypoint for package execution".to_string())?;
-        let (_, modules) = package::load_modules(manifest)?;
         let use_vm = args[1] == "pkg-vm";
         let mut runtime = Interpreter::new();
         if !use_vm {
@@ -675,7 +674,7 @@ fn run() -> Result<(), String> {
                 }
             }
         }
-        let link_plan = package::link_modules(manifest)?;
+        let link_plan = package::link_loaded_modules(&graph, &modules)?;
         let source = read_source(root_source.to_str().ok_or_else(|| "root source path is not valid UTF-8".to_string())?)?;
         let tokens = Lexer::new(&source).scan_tokens().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
         let mut parser = Parser::new(tokens);
