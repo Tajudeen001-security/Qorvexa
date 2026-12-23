@@ -526,7 +526,7 @@ fn qualified_callee_name(expr: &Expr) -> Option<String> {
     }
 }
 
-fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Value, RuntimeError> {
+pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Value, RuntimeError> {
     fn arity(name: &str, args: &[Value], expected: usize) -> Result<(), RuntimeError> {
         if args.len() == expected { Ok(()) } else {
             Err(RuntimeError { message: format!("{name} expects {expected} arguments but got {}", args.len()) })
