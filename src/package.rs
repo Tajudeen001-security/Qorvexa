@@ -275,7 +275,7 @@ pub fn lower_linked_program(
         for instruction in &mut code {
             match instruction {
                 Instruction::Function(name, _) => {
-                    if !functions.contains(name) {
+                    if !functions.contains(name.as_str()) {
                         return Err(format!("package '{package}' has inconsistent function metadata for '{name}'"));
                     }
                     *name = format!("{package}.{name}");
@@ -285,7 +285,7 @@ pub fn lower_linked_program(
                 Instruction::Call(name, _) if inside_function && functions.contains(name) => {
                     *name = format!("{package}.{name}");
                 }
-                Instruction::MakeStruct(name, _) if inside_function && structures.contains(name) => {
+                Instruction::MakeStruct(name, _) if inside_function && structures.contains(name.as_str()) => {
                     *name = format!("{package}.{name}");
                 }
                 _ => {}
