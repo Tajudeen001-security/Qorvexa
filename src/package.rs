@@ -112,8 +112,8 @@ fn resolve_module_source(package_root: &Path, relative: &str) -> Result<PathBuf,
     Ok(resolved)
 }
 
-/// Resolve the local dependency graph and load every declared Qorvexa source entrypoint.
-/// This discovers source modules safely; it does not yet link or execute their exports.
+/// Resolve the local dependency graph and load each dependency's declared Qorvexa source module.
+/// This safely discovers and indexes exports; execution is handled by the interpreter linker.
 pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule>), String> {
     let graph = resolve(manifest)?;
     let mut modules = Vec::new();
