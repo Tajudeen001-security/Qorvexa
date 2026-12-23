@@ -660,4 +660,4 @@ contract, security rules and staged implementation plan, see
 `docs/UNIVERSAL_PLATFORM_AND_CAPABILITY_ROADMAP.md`.
 
 
-**Executable local packages (experimental):** declare a root `source` entrypoint and local dependency `.qvx` sources in `qorvexa.package.json`, then run `qorvexa pkg-run qorvexa.package.json`. Import direct package namespaces with `use package_name`; imported functions and structures are checked against the linked export table before interpreter execution (function existence/arity and structure fields). Full imported parameter/return type checking, bytecode VM linking, and remote packages are not yet available.
+**Executable local packages (experimental):** declare a root `source` entrypoint and local dependency `.qvx` sources in `qorvexa.package.json`, then run `qorvexa pkg-run qorvexa.package.json`. Import direct package namespaces with `use package_name`; imported function and structure exports are validated before execution, and annotated package parameter/return/field types participate in root-app type checking. Package function bodies are not yet independently type-checked; bytecode VM linking and remote packages remain future work.
