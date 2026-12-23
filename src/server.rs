@@ -608,7 +608,7 @@ async fn serve_static_connection(
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
     };
-    write!(stream, "HTTP/1.1 200 OK\\r\\nContent-Type: {content_type}\\r\\nContent-Length: {}\\r\\nCache-Control: no-store\\r\\nConnection: close\\r\\nX-Content-Type-Options: nosniff\\r\\n\\r\\n", metadata.len())?;
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n", metadata.len())?;
     if !is_head {
         stream.write_all(&bytes).await?;
     }
