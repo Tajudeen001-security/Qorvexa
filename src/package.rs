@@ -17,8 +17,20 @@ const MAX_MODULE_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPackage { pub name: String, pub version: String, pub manifest_path: PathBuf, pub source_path: Option<PathBuf>, pub dependencies: Vec<String> }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedModule { pub package_name: String, pub package_version: String, pub source_path: PathBuf, pub source: String, pub functions: Vec<String>, pub structures: Vec<String>, pub function_arities: BTreeMap<String, usize>, pub structure_fields: BTreeMap<String, Vec<String>> }
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedModule {
+    pub package_name: String,
+    pub package_version: String,
+    pub source_path: PathBuf,
+    pub source: String,
+    pub functions: Vec<String>,
+    pub structures: Vec<String>,
+    pub function_arities: BTreeMap<String, usize>,
+    pub structure_fields: BTreeMap<String, Vec<String>>,
+    /// Parsed declarations and import aliases retained for the rest of the build.
+    pub declarations: Vec<Stmt>,
+    pub imports: HashMap<String, Vec<String>>,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageGraph { pub root: ResolvedPackage, pub packages: Vec<ResolvedPackage>, pub lockfile_path: PathBuf }
 
@@ -268,20 +280,22 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
             }
             let source = fs::read_to_string(source_path).map_err(|error| format!("cannot read package source '{}': {error}", source_path.display()))?;
             let tokens = Lexer::new(&source).scan_tokens().map_err(|error| format!("{}: lexical error: {}", source_path.display(), error.message))?;
-            let statements = Parser::new(tokens).parse().map_err(|error| format!("{}:{}:{}: syntax error: {}", source_path.display(), error.line, error.column, error.message))?;
+            let mut parser = Parser::new(tokens);
+            let statements = parser.parse().map_err(|error| format!("{}:{}:{}: syntax error: {}", source_path.display(), error.line, error.column, error.message))?;
+            let imports = parser.imports().clone();
             let mut functions = Vec::new();
             let mut structures = Vec::new();
             let mut function_arities = BTreeMap::new();
             let mut structure_fields = BTreeMap::new();
-            for statement in statements {
+            for statement in &statements {
                 match statement {
                     Stmt::Function { name, parameters, .. } => {
                         function_arities.insert(name.clone(), parameters.len());
-                        functions.push(name);
+                        functions.push(name.clone());
                     }
                     Stmt::Struct { name, fields } => {
-                        structure_fields.insert(name.clone(), fields.into_iter().map(|(field, _)| field).collect());
-                        structures.push(name);
+                        structure_fields.insert(name.clone(), fields.iter().map(|(field, _)| field.clone()).collect());
+                        structures.push(name.clone());
                     }
                     _ => return Err(format!("package module '{}' may export only top-level functions and structures", source_path.display())),
                 }
@@ -291,7 +305,18 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
             if functions.windows(2).any(|pair| pair[0] == pair[1]) || structures.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(format!("package module '{}' contains duplicate exported declarations", source_path.display()));
             }
-            modules.push(ResolvedModule { package_name: package.name.clone(), package_version: package.version.clone(), source_path: source_path.clone(), source, functions, structures, function_arities, structure_fields });
+            modules.push(ResolvedModule {
+                package_name: package.name.clone(),
+                package_version: package.version.clone(),
+                source_path: source_path.clone(),
+                source,
+                functions,
+                structures,
+                function_arities,
+                structure_fields,
+                declarations: statements,
+                imports,
+            });
         }
     }
     modules.sort_by(|a, b| a.package_name.cmp(&b.package_name).then(a.package_version.cmp(&b.package_version)));
