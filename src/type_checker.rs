@@ -564,10 +564,10 @@ mod tests {
 
     #[test]
     fn infers_types_for_standard_library_functions() {
-        assert_eq!(infer_source("std.math.factorial(5)").unwrap(), Type::Integer);
-        assert_eq!(infer_source("std.strings.reverse(\"abc\")").unwrap(), Type::String);
-        assert_eq!(infer_source("std.strings.split(\"a,b\", \",\")").unwrap(), Type::List(Box::new(Type::String)));
-        assert!(infer_source("std.math.not_a_function(1)").unwrap_err().contains("unknown Qorvexa standard-library function"));
+        assert!(check_source("let result: integer = std.math.factorial(5)").is_ok());
+        assert!(check_source("let result: string = std.strings.reverse(\"abc\")").is_ok());
+        assert!(check_source("let result: list<string> = std.strings.split(\"a,b\", \",")").is_ok());
+        assert!(check_source("let result: integer = std.math.not_a_function(1)").unwrap_err().contains("unknown Qorvexa standard-library function"));
     }
 
     #[test]
