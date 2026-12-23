@@ -142,11 +142,11 @@ pub fn plan_targets(names: &[&str]) -> Result<UniversalBuildPlan, String> {
         if name.is_empty() {
             return Err("build target names cannot be empty".into());
         }
-        if targets.iter().any(|target: &&TargetDescriptor| target.name == name) {
-            return Err(format!("build target '{name}' was selected more than once"));
-        }
         let target = find_target(name)
             .ok_or_else(|| format!("unknown Qorvexa build target '{name}'"))?;
+        if targets.iter().any(|prior: &&TargetDescriptor| prior.kind == target.kind) {
+            return Err(format!("build target '{name}' duplicates an already selected target or compatibility alias"));
+        }
         targets.push(target);
     }
     let platform_adapters_required = targets.iter().any(|target| target.requires_platform_sdk);
