@@ -314,11 +314,23 @@ pub fn validate_imports(
     statements: &[Stmt],
     imports: &HashMap<String, Vec<String>>,
 ) -> Result<(), String> {
-    let root = plan.packages.iter().find(|package| package.name == plan.root_name)
-        .ok_or_else(|| "link plan does not contain its root package".to_string())?;
-    let direct: HashSet<String> = root.direct_dependencies.iter().cloned().collect();
+    validate_package_imports(plan, &plan.root_name, statements, imports)
+}
+
+/// Validate imports and qualified package references from one module in the graph.
+/// Each module may import only its own direct dependencies, even when another
+/// package elsewhere in the graph also depends on that package.
+pub fn validate_package_imports(
+    plan: &PackageLinkPlan,
+    owner_package: &str,
+    statements: &[Stmt],
+    imports: &HashMap<String, Vec<String>>,
+) -> Result<(), String> {
+    let owner = plan.packages.iter().find(|package| package.name == owner_package)
+        .ok_or_else(|| format!("link plan does not contain package '{owner_package}'"))?;
+    let direct: HashSet<String> = owner.direct_dependencies.iter().cloned().collect();
     let all_packages: HashSet<String> = plan.packages.iter()
-        .filter(|package| package.name != plan.root_name)
+        .filter(|package| package.name != owner_package)
         .map(|package| package.name.clone())
         .collect();
     let mut imported = HashSet::new();
@@ -333,7 +345,7 @@ pub fn validate_imports(
             return Err(format!("import '{alias}' refers to unknown package '{package}'"));
         }
         if !direct.contains(package) {
-            return Err(format!("package '{package}' is not a direct dependency of '{}'; add it to the root package manifest", plan.root_name));
+            return Err(format!("package '{package}' is not a direct dependency of '{owner_package}'; declare it in that package's manifest"));
         }
         imported.insert(package.clone());
     }
@@ -347,10 +359,10 @@ pub fn validate_imports(
         let Some((namespace, _)) = qualified.split_once('.') else { return Ok(None); };
         if !all_packages.contains(namespace) { return Ok(None); }
         if !direct.contains(namespace) {
-            return Err(format!("package '{namespace}' is transitive-only and cannot be referenced directly by the root application"));
+            return Err(format!("package '{namespace}' is not a direct dependency of '{owner_package}' and cannot be referenced by this module"));
         }
         if !imported.contains(namespace) {
-            return Err(format!("package '{namespace}' must be imported with 'use {namespace}' before its exports can be used"));
+            return Err(format!("package '{namespace}' must be imported by '{owner_package}' with 'use {namespace}' before its exports can be used"));
         }
         Ok(Some(namespace.to_string()))
     }
@@ -599,5 +611,66 @@ mod vm_link_tests {
             &root,
         ).unwrap();
         assert_eq!(Vm::new().run(&program).unwrap(), vec!["8", "12"]);
+    }
+}
+
+
+#[cfg(test)]
+mod dependency_import_tests {
+    use super::*;
+
+    fn dependency_fixture(label: &str, math_dependencies: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("qorvexa-dependency-import-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        package(&root, "demo", "1.0.0", r#"{"math":{"path":"packages/math","version":"1.0.0"},"text":{"path":"packages/text","version":"1.0.0"}}"#);
+        package(&root.join("packages/math"), "math", "1.0.0", math_dependencies);
+        package(&root.join("packages/text"), "text", "1.0.0", "{}");
+        fs::write(root.join("main.qvx"), "print(1)").unwrap();
+        fs::write(root.join("packages/math/math.qvx"), "use text as words; fn doubled(value: integer) -> integer { return words.double(value) }").unwrap();
+        fs::write(root.join("packages/text/text.qvx"), "fn double(value: integer) -> integer { return value * 2 }").unwrap();
+        for (directory, source) in [("packages/math", "math.qvx"), ("packages/text", "text.qvx")] {
+            let manifest = root.join(directory).join(MANIFEST);
+            let value = fs::read_to_string(&manifest).unwrap();
+            fs::write(manifest, value.replace("\"schemaVersion\":1,", &format!("\"schemaVersion\":1,\"source\":\"{source}\","))).unwrap();
+        }
+        let root_manifest = root.join(MANIFEST);
+        let value = fs::read_to_string(&root_manifest).unwrap();
+        fs::write(root_manifest, value.replace("\"schemaVersion\":1,", "\"schemaVersion\":1,\"source\":\"main.qvx\",")).unwrap();
+        root
+    }
+
+    #[test]
+    fn allows_a_package_to_import_its_declared_dependency() {
+        let root = dependency_fixture("allowed", r#"{"text":{"path":"../text","version":"1.0.0"}}"#);
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        let source = fs::read_to_string(root.join("packages/math/math.qvx")).unwrap();
+        let mut parser = Parser::new(Lexer::new(&source).scan_tokens().unwrap());
+        let statements = parser.parse().unwrap();
+        assert!(validate_package_imports(&plan, "math", &statements, parser.imports()).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_an_import_that_is_only_a_sibling_dependency() {
+        let root = dependency_fixture("sibling", "{}");
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        let source = fs::read_to_string(root.join("packages/math/math.qvx")).unwrap();
+        let mut parser = Parser::new(Lexer::new(&source).scan_tokens().unwrap());
+        let statements = parser.parse().unwrap();
+        let error = validate_package_imports(&plan, "math", &statements, parser.imports()).unwrap_err();
+        assert!(error.contains("not a direct dependency of 'math'"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_references_to_a_dependency_that_was_not_imported() {
+        let root = dependency_fixture("missing-import", r#"{"text":{"path":"../text","version":"1.0.0"}}"#);
+        let plan = link_modules(&root.join(MANIFEST)).unwrap();
+        let source = "fn bad(value: integer) { return text.double(value) }";
+        let mut parser = Parser::new(Lexer::new(source).scan_tokens().unwrap());
+        let statements = parser.parse().unwrap();
+        let error = validate_package_imports(&plan, "math", &statements, parser.imports()).unwrap_err();
+        assert!(error.contains("must be imported by 'math'"));
+        fs::remove_dir_all(root).unwrap();
     }
 }
