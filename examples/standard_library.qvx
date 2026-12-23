@@ -1,0 +1,10 @@
+// Qorvexa standard-library source integration example
+print(std.math.factorial(5))
+print(std.math.gcd(24, 18))
+print(std.strings.reverse("Qorvexa"))
+print(std.strings.length("café🙂"))
+print(std.strings.split("red,blue", ","))
+print(std.strings.replace("Qorvexa language", "language", "ecosystem"))
+print(std.strings.repeat("qx", 3))
+print(std.encoding.hex_encode("Hi"))
+print(std.encoding.hex_decode("4869"))
