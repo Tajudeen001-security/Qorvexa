@@ -606,6 +606,24 @@ fn run() -> Result<(), String> {
             package::validate_package_imports(&link_plan, package_name, declarations, imports)
                 .map_err(|error| format!("package '{package_name}': package validation failed: {error}"))?;
         }
+        // Check every dependency module independently while exposing only the
+        // already-validated package graph's qualified signatures to each checker.
+        for (package_name, declarations) in &package_declarations {
+            let mut package_checker = Checker::new();
+            package_checker.register_package_modules(&package_declarations)
+                .map_err(|error| format!("package '{package_name}': export registration failed: {}", error.message))?;
+            package_checker.check(declarations)
+                .map_err(|error| format!("package '{package_name}': semantic error: {}", error.message))?;
+        }
+        TypeChecker::check_package_modules(&package_declarations)
+            .map_err(|error| format!("{}: package type error: {}", root_source.display(), error.message))?;
+
+        let mut root_checker = Checker::new();
+        root_checker.register_package_modules(&package_declarations)
+            .map_err(|error| format!("{}: package export registration failed: {}", root_source.display(), error.message))?;
+        root_checker.check(&statements)
+            .map_err(|error| format!("{}: semantic error: {}", root_source.display(), error.message))?;
+
         let mut package_type_checker = TypeChecker::new();
         package_type_checker.register_package_modules(&package_declarations)
             .map_err(|error| format!("{}: package type registration failed: {}", root_source.display(), error.message))?;
