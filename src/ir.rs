@@ -281,14 +281,30 @@ impl Lowerer {
             }
             Expr::Grouping(inner) => self.expression(inner)?,
             Expr::Call { callee, arguments } => {
-                let Expr::Variable(name) = callee.as_ref() else {
-                    return Err(LowerError { message: "only named function calls can be lowered".into() });
-                };
+                let name = qualified_callee_name(callee).ok_or_else(|| LowerError {
+                    message: "only named functions and qualified namespace calls can be lowered".into(),
+                })?;
                 for arg in arguments { self.expression(arg)?; }
-                self.emit(Instruction::Call(name.clone(), arguments.len()));
+                self.emit(Instruction::Call(name, arguments.len()));
             }
         }
         Ok(())
+    }
+}
+
+fn qualified_callee_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Variable(name) => Some(name.clone()),
+        Expr::Get { object, name } => Some(format!("{}.{}", qualified_callee_name(object)?, name)),
+        _ => None,
+    }
+}
+
+fn qualified_callee_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Variable(name) => Some(name.clone()),
+        Expr::Get { object, name } => Some(format!("{}.{}", qualified_callee_name(object)?, name)),
+        _ => None,
     }
 }
 
@@ -301,6 +317,13 @@ mod tests {
         let tokens = Lexer::new(src).scan_tokens().unwrap();
         let ast = Parser::new(tokens).parse().unwrap();
         Lowerer::new().lower(&ast).unwrap()
+    }
+
+    #[test]
+    fn lowers_qualified_standard_library_calls_as_single_call_names() {
+        let code = lower("print(std.math.factorial(5)); print(std.strings.reverse(\"abc\"))");
+        assert!(code.contains(&Instruction::Call("std.math.factorial".into(), 1)));
+        assert!(code.contains(&Instruction::Call("std.strings.reverse".into(), 1)));
     }
 
     #[test]
