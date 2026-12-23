@@ -608,7 +608,7 @@ async fn serve_static_connection(
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
     };
-    let headers = format!("HTTP/1.1 200 OK\\r\\nContent-Type: {content_type}\\r\\nContent-Length: {}\\r\\nCache-Control: no-store\\r\\nConnection: close\\r\\nX-Content-Type-Options: nosniff\\r\\n\\r\\n", metadata.len());
+    let headers = format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n", metadata.len());
     stream.write_all(headers.as_bytes()).await?;
     if !is_head {
         tokio::time::timeout(READ_TIMEOUT, stream.write_all(&bytes)).await
