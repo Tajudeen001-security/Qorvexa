@@ -88,6 +88,7 @@ fn usage(program: &str) {
     eprintln!("  {program} pkg-verify-lock <qorvexa.package.json> Verify the committed package lockfile");
     eprintln!("  {program} pkg-modules <qorvexa.package.json> Safely load and list declared local .qvx module sources");
     eprintln!("  {program} pkg-link <qorvexa.package.json> Build a deterministic package-qualified symbol/link plan");
+    eprintln!("  {program} pkg-run <qorvexa.package.json> Execute the root package source with linked local function modules");
     eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
     eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
     eprintln!("  {program} project-serve <qorvexa.project.json> [address] Run the manifest backend on loopback by default");
@@ -553,6 +554,22 @@ fn run() -> Result<(), String> {
         println!("Qualified symbols: {}", plan.symbols.len());
         for symbol in &plan.symbols { println!("  {} {}@{} -> {}", symbol.kind, symbol.package_name, symbol.package_version, symbol.qualified_name); }
         println!("Link plan validated. Runtime import binding and cross-package execution are the next linker stage.");
+        return Ok(());
+    }
+    if args.len() == 3 && args[1] == "pkg-run" {
+        let manifest = std::path::Path::new(&args[2]);
+        let graph = package::resolve(manifest)?;
+        let root_source = graph.root.source_path.as_ref().ok_or_else(|| "root package manifest must declare a .qvx source entrypoint for pkg-run".to_string())?;
+        let (_, modules) = package::load_modules(manifest)?;
+        let mut runtime = Interpreter::new();
+        for module in &modules {
+            if module.package_name != graph.root.name { runtime.load_package_module(&module.package_name, &module.source).map_err(|error| format!("{}: {}", module.source_path.display(), error.message))?; }
+        }
+        let source = read_source(root_source.to_str().ok_or_else(|| "root source path is not valid UTF-8".to_string())?)?;
+        let tokens = Lexer::new(&source).scan_tokens().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
+        let statements = Parser::new(tokens).parse().map_err(|error| format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message))?;
+        let output = runtime.run_with_modules(&statements).map_err(|error| error.message)?;
+        for line in output { println!("{line}"); }
         return Ok(());
     }
     if args.len() == 2 && args[1] == "stdlib" {
