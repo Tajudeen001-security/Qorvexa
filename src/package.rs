@@ -34,7 +34,11 @@ fn read_manifest(path: &Path) -> Result<(String, String, Option<String>, BTreeMa
     let name = value.get("name").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_string();
     let version = value.get("version").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_string();
     if !valid_name(&name) || version.is_empty() || version.len() > 128 { return Err(format!("package manifest '{}' has an invalid name or version", path.display())); }
-    let source = value.get("source").and_then(serde_json::Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let source = match value.get("source") {
+        None => None,
+        Some(serde_json::Value::String(source)) if !source.trim().is_empty() => Some(source.trim().to_string()),
+        Some(_) => return Err(format!("package manifest '{}' field 'source' must be a non-empty relative .qvx path string", path.display())),
+    };
     let mut dependencies = BTreeMap::new();
     if let Some(entries) = value.get("dependencies") {
         let object = entries.as_object().ok_or_else(|| "package dependencies must be a JSON object".to_string())?;
