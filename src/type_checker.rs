@@ -414,8 +414,26 @@ impl TypeChecker {
                 }
             }
             Expr::Call { callee, arguments } => {
-                if let Expr::Variable(name) = callee.as_ref() {
-                    if name == "to_string" {
+                if let Some(name) = qualified_callee_name(callee) {
+                    if name.starts_with("std.") {
+                        let result_type = match name.as_str() {
+                            "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
+                            "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" |
+                            "std.math.factorial" | "std.math.pow_i64" |
+                            "std.strings.byte_length" | "std.strings.length" => Type::Integer,
+                            "std.math.clamp" => Type::Decimal,
+                            "std.math.approximately_equal" | "std.strings.is_empty" |
+                            "std.strings.contains" | "std.strings.starts_with" |
+                            "std.strings.ends_with" => Type::Boolean,
+                            "std.strings.split" | "std.strings.split_whitespace" => Type::List(Box::new(Type::String)),
+                            "std.strings.trim" | "std.strings.reverse" | "std.strings.replace" |
+                            "std.strings.repeat" | "std.encoding.hex_encode" | "std.encoding.hex_decode" => Type::String,
+                            _ => return Err(TypeError { message: format!("unknown Qorvexa standard-library function '{name}'") }),
+                        };
+                        for argument in arguments { self.infer(argument)?; }
+                        return Ok(result_type);
+                    }
+                    if matches!(callee.as_ref(), Expr::Variable(_)) && name == "to_string" {
                         if arguments.len() != 1 {
                             return Err(TypeError { message: format!("to_string expects 1 argument, received {}", arguments.len()) });
                         }
@@ -459,6 +477,15 @@ impl TypeChecker {
 
     fn lookup(&self, name: &str) -> Option<&BindingType> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+}
+
+
+fn qualified_callee_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Variable(name) => Some(name.clone()),
+        Expr::Get { object, name } => Some(format!("{}.{}", qualified_callee_name(object)?, name)),
+        _ => None,
     }
 }
 
