@@ -20,17 +20,18 @@ The worker command runs the actual Qorvexa lexer, parser, semantic checker, type
 ## Fail-closed activation
 
 The endpoint intentionally returns HTTP 503 unless all of these deployment settings are explicitly configured:
-- `QORVEXA_PLAYGROUND_ENABLED=true`
-- `QORVEXA_PLAYGROUND_RATE_LIMIT_READY=true` only after a shared rate limiter and Vercel Firewall protections have actually been configured.
+- `QORVEXA_PLAYGROUND_ENABLED=true`.
+- `QORVEXA_FIREWALL_READY=true` only after Vercel Firewall rules for the execution endpoint have actually been enabled and verified.
+- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for the shared sliding-window rate limiter (20 requests per minute per hashed client IP). There is no separate rate-limit-ready flag; Redis failures reject execution.
+- `QORVEXA_SANDBOX_IMAGE` must name the prepared Rust runner image; the endpoint checks that the image contains `cargo` and `rustc`.
 - The Vercel project must have Vercel Sandbox enabled for its team.
-- The sandbox image must contain `cargo` and `rustc`. The endpoint checks this and refuses execution if either is absent.
 - If the GitHub repository is private, configure a narrowly scoped read-only `GITHUB_TOKEN` for source checkout. Never expose it to the browser or pass it into the sandbox environment.
 
-Do not set the activation flags until the team has configured shared rate limiting, firewall rules, sandbox entitlement, a reproducible Rust toolchain image, and runtime verification. A successful Vercel static deployment alone does not mean code execution is live.
+Do not set the activation flags until the team has configured shared rate limiting, verified firewall rules, sandbox entitlement, a reproducible Rust toolchain image, private-source access where required, and runtime verification. A successful Vercel static deployment alone does not mean code execution is live.
 
 ## Security boundaries and remaining work
 
-Sandbox egress is denied. Each run is isolated in an ephemeral Firecracker microVM with a strict session timeout and one vCPU. The endpoint does not grant user programs credentials, network access, or persistent storage. The platform still needs a shared per-IP rate limiter, request concurrency quotas, WAF rules, monitoring and abuse controls before public activation. Vercel plan quotas and Sandbox usage costs apply.
+Sandbox egress is denied. Each run is isolated in an ephemeral Firecracker microVM with a strict session timeout and one vCPU. The endpoint does not grant user programs credentials, network access, or persistent storage. The endpoint uses the configured shared per-IP rate limiter. Request concurrency quotas, WAF/firewall rules, monitoring and abuse controls must also be verified before public activation. Vercel plan quotas and Sandbox usage costs apply.
 
 The default Vercel Sandbox image is not assumed to contain Rust. Toolchain availability is checked at runtime rather than silently falling back to browser-side interpretation. Build and pin a dedicated Rust runner image before enabling the public gateway.
 
@@ -57,10 +58,10 @@ The gateway remains disabled until the sandbox image exists, the team has Sandbo
 
 ## Compiler verification
 
-The language source was compiled and tested in a temporary Vercel Sandbox using Rust 1.100.1 and the system C build toolchain. The verified snapshot completed:
+The source snapshot pinned by the current playground API is `d4024cb2f0056ad9735e8c2c3fc1a297a3e87b9d` (December 20, 2026). That snapshot was compiled and tested in a temporary Vercel Sandbox using Rust 1.100.1 and the system C build toolchain. It completed:
 - `cargo test`: **215 passed, 0 failed**.
 - `cargo build --release`: successful optimized build.
 - `playground-stdin`: accepted a typed function program and returned JSON output `42`.
 - `playground-run examples/hello.qvx`: returned the expected greeting and loop output.
 
-These checks were run directly in Vercel Sandbox; no GitHub Actions workflow was invoked. The temporary verification sandbox is not the production execution image. The production image still needs to be built and pushed to VCR, then configured with `QORVEXA_SANDBOX_IMAGE` before the API can be enabled.
+These checks apply to the pinned December 20 snapshot only; they do not certify later changes on `main`. They were run directly in a temporary Vercel Sandbox; no GitHub Actions workflow was invoked. The temporary verification sandbox is not the production execution image. The production image still needs to be built and pushed to VCR, then configured with `QORVEXA_SANDBOX_IMAGE` before the API can be enabled.
