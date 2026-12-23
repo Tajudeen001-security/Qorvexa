@@ -282,7 +282,7 @@ pub fn lower_linked_program(
                     inside_function = true;
                 }
                 Instruction::EndFunction => inside_function = false,
-                Instruction::Call(name, _) if inside_function && functions.contains(name) => {
+                Instruction::Call(name, _) if inside_function && functions.contains(name.as_str()) => {
                     *name = format!("{package}.{name}");
                 }
                 Instruction::MakeStruct(name, _) if inside_function && structures.contains(name.as_str()) => {
