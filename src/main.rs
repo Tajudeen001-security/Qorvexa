@@ -8,6 +8,7 @@ mod type_checker;
 mod target;
 mod project;
 mod package;
+mod stdlib;
 mod ui;
 mod style;
 mod reactive;
@@ -62,6 +63,7 @@ fn usage(program: &str) {
     eprintln!("  {program} trace <logfile>    Triage a local security log/trace file");
     eprintln!("  {program} trace-json <file>  Emit machine-readable JSON trace findings");
     eprintln!("  {program} framework           Inspect Qorvexa full-stack framework modules");
+    eprintln!("  {program} stdlib              List available Qorvexa standard-library modules");
     eprintln!("  {program} app-check <app.qvx> [handlers.qvx] Parse app declarations and optionally bind routes to Qorvexa functions");
     eprintln!("  {program} build <app.qvx> <output-dir> Compile route components into a reproducible application bundle");
     eprintln!("  {program} build-browser <app.qvx> <output-dir> [runtime-dir] Build a deployable static browser application");
@@ -528,6 +530,17 @@ fn run() -> Result<(), String> {
         else { println!("Package graph valid. No packages were downloaded or executed."); }
         return Ok(());
     }
+    if args.len() == 2 && args[1] == "stdlib" {
+        println!("Qorvexa Standard Library — first-party native foundations");
+        println!("  strings      Unicode-scalar string operations, split, trim, replace, repeat");
+        println!("  math         checked integer arithmetic, gcd/lcm, factorial, powers, float helpers");
+        println!("  collections  QxList, deterministic ordered QxMap and QxSet");
+        println!("  time         validated UTC date/time and Unix timestamp conversion");
+        println!("  encoding     hexadecimal byte encoding and decoding");
+        println!("These are host library APIs; direct Qorvexa source imports are not wired yet.");
+        return Ok(());
+    }
+
     if args.len() == 2 && args[1] == "framework" {
         println!("Qorvexa Framework — first-party full-stack application modules:");
         for module in framework::CORE_MODULES {
