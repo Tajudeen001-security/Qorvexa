@@ -47,7 +47,11 @@ The current Rust prototype is experimental. Its implemented subset includes:
 - A tree-walking interpreter and an experimental stack-based IR/VM execution path for the implemented subset. The VM is not a native compiler backend.
 - The CLI executes top-level statements; declaring `fn main()` does not automatically invoke it yet.
 
-Execution paths include resource limits and defensive checks, but they are experimental and do not provide production security guarantees. Modules, a native compiler backend, and most standard-library domains remain unimplemented. The tests in the repository are the source of truth for executable behavior.
+Execution paths include resource limits and defensive checks, but they are experimental and do not provide production security guarantees. Local-first package modules are implemented for function and structure declarations, direct-dependency imports, package-aware semantic/type checking, interpreter execution and experimental VM linking. The source-importable standard-library namespaces currently include std.math, std.strings and std.encoding; collection and UTC time helpers remain host-library APIs. Remote package registries, native-code generation and production-grade cross-platform backends remain unimplemented. The tests in the repository are the source of truth for executable behavior.
+
+
+
+The implementation status in this section changes as the repository evolves. For installation, runnable commands, and the current supported/unsupported boundaries, use [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) and the repository README. The syntax examples elsewhere in this specification remain design illustrations unless confirmed by executable examples and tests.
 
 ## 4. Type-system direction
 
