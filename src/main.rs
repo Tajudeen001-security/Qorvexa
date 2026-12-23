@@ -257,6 +257,107 @@ fn run_http_server(
 }
 
 
+
+fn dev_file_stamp(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().unwrap_or(std::time::UNIX_EPOCH)))
+}
+
+fn prepare_dev_reload(output_dir: &std::path::Path) -> Result<(), String> {
+    let token = format!("{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_nanos());
+    fs::write(output_dir.join(".qorvexa-reload.json"),
+        serde_json::json!({"version": token}).to_string())
+        .map_err(|error| format!("cannot write live-reload version: {error}"))?;
+    let index_path = output_dir.join("index.html");
+    let html = fs::read_to_string(&index_path)
+        .map_err(|error| format!("cannot read generated index for live reload: {error}"))?;
+    let script = r#"<script>
+(()=>{let version=null;const poll=async()=>{try{const response=await fetch('/.qorvexa-reload.json',{cache:'no-store'});if(!response.ok)return;const data=await response.json();if(version===null){version=data.version;return;}if(data.version!==version){location.reload();return;}}catch(_){}setTimeout(poll,700);};poll();})();
+</script>"#;
+    let updated = if let Some(position) = html.rfind("</body>") {
+        format!("{}{}\n{}", &html[..position], script, &html[position..])
+    } else { format!("{html}\n{script}\n") };
+    fs::write(&index_path, updated)
+        .map_err(|error| format!("cannot install browser live-reload client: {error}"))
+}
+
+async fn watch_project_dev(
+    app_source_path: std::path::PathBuf,
+    handlers_path: std::path::PathBuf,
+    runtime_dir: std::path::PathBuf,
+    output_dir: std::path::PathBuf,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    use std::collections::BTreeMap;
+    let mut watched = vec![app_source_path.clone(), handlers_path.clone()];
+    for name in ["qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"] {
+        watched.push(runtime_dir.join(name));
+    }
+    if let Ok(source) = fs::read_to_string(&app_source_path) {
+        if let Ok(app) = framework::parse_application_source(&source) {
+            if let Some(parent) = app_source_path.parent() {
+                for route in app.routes { watched.push(parent.join(format!("{}.qvx", route.handler))); }
+            }
+        }
+    }
+    watched.sort();
+    watched.dedup();
+    let mut stamps: BTreeMap<std::path::PathBuf, Option<(u64, std::time::SystemTime)>> =
+        watched.iter().map(|path| (path.clone(), dev_file_stamp(path))).collect();
+    let mut interval = tokio::time::interval(std::time::Duration::from_millis(500));
+    let mut shutdown = shutdown;
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {},
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() { break; }
+                continue;
+            }
+        }
+        if *shutdown.borrow() { break; }
+        let mut changed_paths = Vec::new();
+        for path in &watched {
+            let current = dev_file_stamp(path);
+            if stamps.get(path) != Some(&current) {
+                stamps.insert(path.clone(), current);
+                changed_paths.push(path.clone());
+            }
+        }
+        if changed_paths.is_empty() { continue; }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let backend_changed = changed_paths.iter().any(|path| path == &handlers_path);
+        let app_source = match read_source(&app_source_path.to_string_lossy()) {
+            Ok(source) => source,
+            Err(error) => { eprintln!("Qorvexa live reload: {error}; keeping last successful build."); continue; }
+        };
+        let app = match framework::parse_application_source(&app_source) {
+            Ok(app) => app,
+            Err(error) => { eprintln!("Qorvexa live reload compile error: {error}; keeping last successful build."); continue; }
+        };
+        match build::build_browser_application(&app, &app_source_path, &output_dir, &runtime_dir)
+            .and_then(|_| prepare_dev_reload(&output_dir)) {
+            Ok(()) => {
+                println!("Qorvexa live reload: rebuilt browser application after {} file change(s).", changed_paths.len());
+                if backend_changed {
+                    eprintln!("Qorvexa: backend handler changes detected; restart the dev command to load new handlers. The API server was not restarted.");
+                }
+                if let Some(parent) = app_source_path.parent() {
+                    for route in &app.routes {
+                        let path = parent.join(format!("{}.qvx", route.handler));
+                        if !watched.contains(&path) {
+                            stamps.insert(path.clone(), dev_file_stamp(&path));
+                            watched.push(path);
+                        }
+                    }
+                }
+            }
+            Err(error) => eprintln!("Qorvexa live reload build error: {error}; keeping last successful build."),
+        }
+    }
+}
+
 async fn wait_for_dev_shutdown(mut receiver: tokio::sync::watch::Receiver<bool>) {
     while !*receiver.borrow() {
         if receiver.changed().await.is_err() { break; }
@@ -298,6 +399,7 @@ fn run_project_dev(
     let report = build::build_browser_application(
         &app, &project.manifest.app_source, &canonical_output, runtime_dir
     )?;
+    prepare_dev_reload(&canonical_output)?;
     println!("Qorvexa development build ready: {}", project.manifest.name);
     println!("Web assets: {}", report.output_dir.display());
     println!("Frontend: http://{web_address}");
@@ -315,6 +417,10 @@ fn run_project_dev(
         let backend_address = api_address.to_owned();
         let backend_shutdown = wait_for_dev_shutdown(shutdown_rx.clone());
         let frontend_root = report.output_dir.clone();
+        let watcher = watch_project_dev(
+            project.manifest.app_source.clone(), handlers_path.clone(), runtime_dir.clone(),
+            canonical_output.clone(), shutdown_rx.clone()
+        );
         let frontend_address = web_address.to_owned();
         let frontend_shutdown = wait_for_dev_shutdown(shutdown_rx);
         let backend = server::serve_async_with_shutdown(
@@ -344,7 +450,7 @@ fn run_project_dev(
             let _ = shutdown_tx.send(true);
             Ok::<(), String>(())
         };
-        tokio::try_join!(backend, frontend, signal)?;
+        tokio::try_join!(backend, frontend, signal, watcher)?;
         Ok::<(), String>(())
     })?;
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
