@@ -51,7 +51,7 @@ qorvexa pkg-run qorvexa.package.json
 qorvexa pkg-vm qorvexa.package.json
 ```
 
-Use `pkg-run` for the tree-walking interpreter or `pkg-vm` for the bytecode VM. Both commands resolve the same local dependency graph and validate the root imports and signatures before execution. The VM linker combines dependency bytecode and root application bytecode into one validated program, rewrites package function names and package-local structure constructors, and offsets labels so independently lowered modules do not collide.
+Use `pkg-run` for the tree-walking interpreter or `pkg-vm` for the bytecode VM. Both commands resolve the same local dependency graph and validate imports and references for the root application and every dependency module before execution. The VM linker combines dependency bytecode and root application bytecode into one validated program, rewrites package function names and package-local structure constructors, and offsets labels so independently lowered modules do not collide.
 
 The loader registers dependency exports under package-qualified names. The root application may import its direct dependencies with `use math` (or an alias such as `use math as arithmetic`) and call exports as `math.double(21)` or `arithmetic.double(21)`. A dependency module may also import its own direct dependencies, for example `use text as words` inside the `math` package. The parser resolves those aliases to canonical package names, allowing package functions and structure types to call across module boundaries. Package modules are loaded without executing their top-level bodies; only function and structure declarations are accepted. The root application is then executed by the selected engine: the tree-walking interpreter or the bytecode VM.
 
