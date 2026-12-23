@@ -2,6 +2,8 @@
 //! Registry downloads and remote publishing are deliberately not implemented yet.
 
 use std::collections::{BTreeMap, BTreeSet};
+use crate::lexer::Lexer;
+use crate::parser::{Parser, Stmt};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -15,7 +17,7 @@ const MAX_MODULE_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 pub struct ResolvedPackage { pub name: String, pub version: String, pub manifest_path: PathBuf, pub source_path: Option<PathBuf>, pub dependencies: Vec<String> }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedModule { pub package_name: String, pub package_version: String, pub source_path: PathBuf, pub source: String }
+pub struct ResolvedModule { pub package_name: String, pub package_version: String, pub source_path: PathBuf, pub source: String, pub functions: Vec<String>, pub structures: Vec<String> }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageGraph { pub root: ResolvedPackage, pub packages: Vec<ResolvedPackage>, pub lockfile_path: PathBuf }
 
@@ -122,7 +124,23 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
                 return Err(format!("package source '{}' is not a file within the size limit", source_path.display()));
             }
             let source = fs::read_to_string(source_path).map_err(|error| format!("cannot read package source '{}': {error}", source_path.display()))?;
-            modules.push(ResolvedModule { package_name: package.name.clone(), package_version: package.version.clone(), source_path: source_path.clone(), source });
+            let tokens = Lexer::new(&source).scan_tokens().map_err(|error| format!("{}: lexical error: {}", source_path.display(), error.message))?;
+            let statements = Parser::new(tokens).parse().map_err(|error| format!("{}:{}:{}: syntax error: {}", source_path.display(), error.line, error.column, error.message))?;
+            let mut functions = Vec::new();
+            let mut structures = Vec::new();
+            for statement in statements {
+                match statement {
+                    Stmt::Function { name, .. } => functions.push(name),
+                    Stmt::Struct { name, .. } => structures.push(name),
+                    _ => return Err(format!("package module '{}' may export only top-level functions and structures", source_path.display())),
+                }
+            }
+            functions.sort();
+            structures.sort();
+            if functions.windows(2).any(|pair| pair[0] == pair[1]) || structures.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(format!("package module '{}' contains duplicate exported declarations", source_path.display()));
+            }
+            modules.push(ResolvedModule { package_name: package.name.clone(), package_version: package.version.clone(), source_path: source_path.clone(), source, functions, structures });
         }
     }
     modules.sort_by(|a, b| a.package_name.cmp(&b.package_name).then(a.package_version.cmp(&b.package_version)));
@@ -151,7 +169,7 @@ pub fn verify_lockfile(manifest: &Path) -> Result<PackageGraph, String> {
     #[test] fn rejects_parent_traversal() { let root=temp_root("unsafe"); package(&root,"demo","1.0.0",r#"{"math":{"path":"../outside","version":"2.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("relative")); fs::remove_dir_all(root).unwrap(); }
     #[test] fn rejects_parent_traversal_in_dependency_paths() { let root=temp_root("traversal"); package(&root,"demo","1.0.0",r#"{"math":{"path":"../outside","version":"2.0.0"}}"#); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("relative")); fs::remove_dir_all(root).unwrap(); }
     #[cfg(unix)] #[test] fn rejects_cyclic_dependencies_through_internal_symlinks() { use std::os::unix::fs::symlink; let root=temp_root("cycle"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0",r#"{"demo":{"path":"back-to-root","version":"1.0.0"}}"#); symlink(&root, root.join("packages/math/back-to-root")).unwrap(); assert!(resolve(&root.join(MANIFEST)).unwrap_err().contains("cyclic")); fs::remove_dir_all(root).unwrap(); }
-    #[test] fn loads_declared_qorvexa_module_sources() { let root=temp_root("module"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0","{}"); fs::write(root.join("main.qvx"), "print(1)").unwrap(); fs::write(root.join("packages/math/lib.qvx"), "fn double(x) { return x * 2 }").unwrap(); let manifest_text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"main.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),manifest_text).unwrap(); let dep_manifest=root.join("packages/math").join(MANIFEST); let dep_text=fs::read_to_string(&dep_manifest).unwrap().replace("\"dependencies\"","\"source\":\"lib.qvx\",\"dependencies\""); fs::write(dep_manifest,dep_text).unwrap(); let (_, modules)=load_modules(&root.join(MANIFEST)).unwrap(); assert_eq!(modules.len(),2); assert!(modules.iter().any(|module| module.package_name=="math" && module.source.contains("double"))); fs::remove_dir_all(root).unwrap(); }
+    #[test] fn loads_declared_qorvexa_module_sources() { let root=temp_root("module"); package(&root,"demo","1.0.0",r#"{"math":{"path":"packages/math","version":"2.0.0"}}"#); package(&root.join("packages/math"),"math","2.0.0","{}"); fs::write(root.join("main.qvx"), "print(1)").unwrap(); fs::write(root.join("packages/math/lib.qvx"), "fn double(x) { return x * 2 }").unwrap(); let manifest_text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"main.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),manifest_text).unwrap(); let dep_manifest=root.join("packages/math").join(MANIFEST); let dep_text=fs::read_to_string(&dep_manifest).unwrap().replace("\"dependencies\"","\"source\":\"lib.qvx\",\"dependencies\""); fs::write(dep_manifest,dep_text).unwrap(); let (_, modules)=load_modules(&root.join(MANIFEST)).unwrap(); assert_eq!(modules.len(),2); assert!(modules.iter().any(|module| module.package_name=="math" && module.functions==vec!["double".to_string()])); fs::remove_dir_all(root).unwrap(); }
     #[test] fn rejects_escaping_or_non_qvx_module_sources() { let root=temp_root("badmodule"); package(&root,"demo","1.0.0","{}"); let text=fs::read_to_string(root.join(MANIFEST)).unwrap().replace("\"dependencies\"","\"source\":\"../outside.qvx\",\"dependencies\""); fs::write(root.join(MANIFEST),text).unwrap(); assert!(resolve(&root.join(MANIFEST)).is_err()); fs::remove_dir_all(root).unwrap(); }
     #[test] fn detects_modified_lockfile() { let root=temp_root("modified"); package(&root,"demo","1.0.0","{}"); let manifest=root.join(MANIFEST); write_lockfile(&manifest).unwrap(); fs::write(root.join(LOCKFILE),"{}").unwrap(); assert!(verify_lockfile(&manifest).is_err()); fs::remove_dir_all(root).unwrap(); }
 }
