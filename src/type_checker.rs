@@ -430,7 +430,49 @@ impl TypeChecker {
                             "std.strings.repeat" | "std.encoding.hex_encode" | "std.encoding.hex_decode" => Type::String,
                             _ => return Err(TypeError { message: format!("unknown Qorvexa standard-library function '{name}'") }),
                         };
-                        for argument in arguments { self.infer(argument)?; }
+                        let expected_arity = match name.as_str() {
+                            "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
+                            "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" |
+                            "std.math.pow_i64" | "std.strings.contains" | "std.strings.starts_with" |
+                            "std.strings.ends_with" | "std.strings.split" => 2,
+                            "std.math.factorial" | "std.strings.byte_length" | "std.strings.length" |
+                            "std.strings.is_empty" | "std.strings.trim" | "std.strings.reverse" |
+                            "std.strings.split_whitespace" | "std.encoding.hex_encode" |
+                            "std.encoding.hex_decode" => 1,
+                            "std.math.clamp" | "std.math.approximately_equal" |
+                            "std.strings.replace" => 3,
+                            "std.strings.repeat" => 2,
+                            _ => 0,
+                        };
+                        if arguments.len() != expected_arity {
+                            return Err(TypeError { message: format!(
+                                "{name} expects {expected_arity} arguments, received {}", arguments.len()
+                            ) });
+                        }
+                        let argument_types = arguments.iter()
+                            .map(|argument| self.infer(argument))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        for (index, actual) in argument_types.iter().enumerate() {
+                            let expected = match name.as_str() {
+                                "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
+                                "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" |
+                                "std.math.factorial" | "std.math.pow_i64" => "integer",
+                                "std.math.clamp" | "std.math.approximately_equal" => "numeric",
+                                "std.strings.repeat" if index == 1 => "integer",
+                                _ => "string",
+                            };
+                            let compatible = match expected {
+                                "integer" => matches!(actual, Type::Integer | Type::Unknown),
+                                "string" => matches!(actual, Type::String | Type::Unknown),
+                                "numeric" => matches!(actual, Type::Integer | Type::Decimal | Type::Unknown),
+                                _ => false,
+                            };
+                            if !compatible {
+                                return Err(TypeError { message: format!(
+                                    "argument {} of {name} must be {expected}, got {}", index + 1, actual.name()
+                                ) });
+                            }
+                        }
                         return Ok(result_type);
                     }
                     if matches!(callee.as_ref(), Expr::Variable(_)) && name == "to_string" {
