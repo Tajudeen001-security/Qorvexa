@@ -34,3 +34,9 @@ qorvexa pkg-modules qorvexa.package.json
 ## Current boundaries
 
 This milestone provides safe source discovery, parsing and export indexing, not executable cross-package imports. The loader does not yet link or namespace dependency exports, type-check calls against imported signatures, or execute imported functions; the existing `use` syntax still supports only built-in standard-library modules. Remote downloads, publishing, install scripts, cryptographic content integrity, semantic-version ranges and package caching are also not implemented. The lockfile records deterministic resolution metadata, not content hashes.
+
+## Package symbol/link planning
+
+The `qorvexa pkg-link qorvexa.package.json` command resolves and parses the package graph, then emits a deterministic symbol table. Each exported function and structure receives a package-qualified name such as `math.double` or `math.Point`, preventing same-named exports in different packages from colliding. The plan records each package's direct dependencies so a later compiler/runtime stage can enforce import visibility.
+
+This is a linker-planning milestone, not yet executable package imports. The current interpreter and bytecode VM do not bind these qualified package symbols to dependency function bodies; source-level `use package` declarations, imported-signature type checking, and cross-package calls remain future work.
