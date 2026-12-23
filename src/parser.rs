@@ -104,24 +104,29 @@ impl Parser {
     }
 
     fn use_declaration(&mut self) -> Result<(), ParseError> {
-        let root = self.consume_identifier("expected module namespace after 'use'")?;
-        self.consume(&TokenKind::Dot, "expected '.' in module path")?;
-        let module = self.consume_identifier("expected module name after namespace")?;
-        if root != "std" || !matches!(module.as_str(), "math" | "strings" | "encoding") {
-            return Err(self.error_here(&format!("unknown import module '{root}.{module}'")));
-        }
+        let root = self.consume_identifier("expected module or package name after 'use'")?;
+        let (path, default_alias) = if self.matches(&[TokenKind::Dot]) {
+            let module = self.consume_identifier("expected module name after namespace")?;
+            if root != "std" || !matches!(module.as_str(), "math" | "strings" | "encoding") {
+                return Err(self.error_here(&format!("unknown import module '{root}.{module}'")));
+            }
+            (vec![root, module.clone()], module)
+        } else {
+            if matches!(root.as_str(), "std" | "print" | "len" | "type_of" | "to_string") {
+                return Err(self.error_here(&format!("'{root}' cannot be used as a package alias")));
+            }
+            (vec![root.clone()], root)
+        };
         let alias = if self.matches(&[TokenKind::As]) {
             self.consume_identifier("expected import alias after 'as'")?
-        } else {
-            module.clone()
-        };
+        } else { default_alias };
         if matches!(alias.as_str(), "std" | "print" | "len" | "type_of" | "to_string") {
             return Err(self.error_here(&format!("'{alias}' cannot be used as an import alias")));
         }
         if self.import_aliases.contains_key(&alias) {
             return Err(self.error_here(&format!("import alias '{alias}' is already declared")));
         }
-        self.import_aliases.insert(alias, vec![root, module]);
+        self.import_aliases.insert(alias, path);
         self.matches(&[TokenKind::Semicolon]);
         Ok(())
     }
