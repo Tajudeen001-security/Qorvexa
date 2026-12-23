@@ -48,6 +48,86 @@ use std::process::ExitCode;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 
+struct CheckedPackageApplication {
+    graph: package::PackageGraph,
+    modules: Vec<package::ResolvedModule>,
+    link_plan: package::PackageLinkPlan,
+    package_declarations: Vec<(String, Vec<parser::Stmt>)>,
+    root_statements: Vec<parser::Stmt>,
+}
+
+/// Load every local package source and perform the exact semantic/type validation
+/// used by pkg-run and pkg-vm, without executing application code.
+fn check_package_application(manifest: &std::path::Path) -> Result<CheckedPackageApplication, String> {
+    let (graph, modules) = package::load_modules(manifest)?;
+    let root_source = graph.root.source_path.as_ref().ok_or_else(|| {
+        "root package manifest must declare a .qvx source entrypoint for source validation".to_string()
+    })?;
+    let link_plan = package::link_loaded_modules(&graph, &modules)?;
+    let source = read_source(root_source.to_str().ok_or_else(|| {
+        "root source path is not valid UTF-8".to_string()
+    })?)?;
+    let tokens = Lexer::new(&source).scan_tokens().map_err(|error| {
+        format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message)
+    })?;
+    let mut parser = Parser::new(tokens);
+    let root_statements = parser.parse().map_err(|error| {
+        format!("{}:{}:{}: {}", root_source.display(), error.line, error.column, error.message)
+    })?;
+    package::validate_imports(&link_plan, &root_statements, parser.imports())
+        .map_err(|error| format!("{}: package validation failed: {error}", root_source.display()))?;
+
+    // The package loader already parsed every dependency. Keep the same AST and
+    // import table for checking, linking and interpreter execution.
+    let package_declarations = modules.iter()
+        .map(|module| (module.package_name.clone(), module.declarations.clone()))
+        .collect::<Vec<_>>();
+    for module in &modules {
+        package::validate_package_imports(
+            &link_plan,
+            &module.package_name,
+            &module.declarations,
+            &module.imports,
+        ).map_err(|error| {
+            format!("package '{}': package validation failed: {error}", module.package_name)
+        })?;
+    }
+
+    for (package_name, declarations) in &package_declarations {
+        let mut checker = Checker::new();
+        checker.register_package_modules(&package_declarations)
+            .map_err(|error| {
+                format!("package '{package_name}': export registration failed: {}", error.message)
+            })?;
+        checker.check(declarations)
+            .map_err(|error| {
+                format!("package '{package_name}': semantic error: {}", error.message)
+            })?;
+    }
+    TypeChecker::check_package_modules(&package_declarations)
+        .map_err(|error| format!("{}: package type error: {}", root_source.display(), error.message))?;
+
+    let mut root_checker = Checker::new();
+    root_checker.register_package_modules(&package_declarations)
+        .map_err(|error| format!("{}: package export registration failed: {}", root_source.display(), error.message))?;
+    root_checker.check(&root_statements)
+        .map_err(|error| format!("{}: semantic error: {}", root_source.display(), error.message))?;
+
+    let mut root_type_checker = TypeChecker::new();
+    root_type_checker.register_package_modules(&package_declarations)
+        .map_err(|error| format!("{}: package type registration failed: {}", root_source.display(), error.message))?;
+    root_type_checker.check(&root_statements)
+        .map_err(|error| format!("{}: type error: {}", root_source.display(), error.message))?;
+
+    Ok(CheckedPackageApplication {
+        graph,
+        modules,
+        link_plan,
+        package_declarations,
+        root_statements,
+    })
+}
+
 fn usage(program: &str) {
     eprintln!("Qorvexa {VERSION} — experimental language prototype");
     eprintln!("Usage:");
