@@ -305,6 +305,7 @@ async fn watch_project_dev(
     handlers_path: std::path::PathBuf,
     runtime_dir: std::path::PathBuf,
     output_dir: std::path::PathBuf,
+    backend_state: server::ReloadableApplication,
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     use std::collections::BTreeMap;
@@ -344,7 +345,6 @@ async fn watch_project_dev(
         }
         if changed_paths.is_empty() { continue; }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        let backend_changed = changed_paths.iter().any(|path| path == &handlers_path);
         let app_source = match read_source(&app_source_path.to_string_lossy()) {
             Ok(source) => source,
             Err(error) => { eprintln!("Qorvexa live reload: {error}; keeping last successful build."); continue; }
@@ -353,13 +353,35 @@ async fn watch_project_dev(
             Ok(app) => app,
             Err(error) => { eprintln!("Qorvexa live reload compile error: {error}; keeping last successful build."); continue; }
         };
+        let handlers_source = match read_source(&handlers_path.to_string_lossy()) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("Qorvexa backend hot reload: {error}; keeping the last active API handlers.");
+                continue;
+            }
+        };
+        if let Err(error) = framework::validate_application_handlers(&app, &handlers_source) {
+            eprintln!("Qorvexa backend hot reload validation error: {error}; keeping the last active API handlers.");
+            continue;
+        }
+        if !app.services.is_empty() {
+            eprintln!("Qorvexa backend hot reload: declared external services are not supported by this HTTP host; keeping the last active API handlers.");
+            continue;
+        }
+        match backend_state.write() {
+            Ok(mut state) => {
+                *state = (app.clone(), handlers_source);
+                println!("Qorvexa backend hot reload: validated application and handlers activated without restarting the API listener.");
+            }
+            Err(_) => {
+                eprintln!("Qorvexa backend hot reload failed: shared API state is unavailable.");
+                continue;
+            }
+        }
         match build::build_browser_application(&app, &app_source_path, &output_dir, &runtime_dir)
             .and_then(|_| prepare_dev_reload(&output_dir)) {
             Ok(()) => {
                 println!("Qorvexa live reload: rebuilt browser application after {} file change(s).", changed_paths.len());
-                if backend_changed {
-                    eprintln!("Qorvexa: backend handler changes detected; restart the dev command to load new handlers. The API server was not restarted.");
-                }
                 if let Some(parent) = app_source_path.parent() {
                     for route in &app.routes {
                         let path = parent.join(format!("{}.qvx", route.handler));
@@ -422,7 +444,7 @@ fn run_project_dev(
     println!("Frontend: http://{web_address}");
     println!("Backend:  http://{api_address}");
     println!("Live reload is active for app, page-component and browser-runtime changes.");
-    println!("Backend handler edits require restarting this development session.");
+    println!("Backend handler and application changes are validated and hot-reloaded.");
     println!("Press Ctrl-C to stop both servers.");
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -431,19 +453,19 @@ fn run_project_dev(
         .map_err(|error| format!("cannot start Qorvexa Tokio runtime: {error}"))?;
     runtime.block_on(async move {
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-        let backend_app = app.clone();
-        let backend_handlers = handlers_source.clone();
+        let backend_state: server::ReloadableApplication =
+            std::sync::Arc::new(std::sync::RwLock::new((app.clone(), handlers_source.clone())));
         let backend_address = api_address.to_owned();
         let backend_shutdown = wait_for_dev_shutdown(shutdown_rx.clone());
         let frontend_root = report.output_dir.clone();
         let watcher = watch_project_dev(
             project.manifest.app_source.clone(), handlers_path.to_path_buf(), runtime_dir.to_path_buf(),
-            canonical_output.clone(), shutdown_rx.clone()
+            canonical_output.clone(), backend_state.clone(), shutdown_rx.clone()
         );
         let frontend_address = web_address.to_owned();
         let frontend_shutdown = wait_for_dev_shutdown(shutdown_rx);
-        let backend = server::serve_async_with_shutdown(
-            &backend_address, &backend_app, &backend_handlers, backend_shutdown
+        let backend = server::serve_async_with_reload(
+            &backend_address, backend_state, backend_shutdown
         );
         let frontend = server::serve_static_async_with_shutdown(
             &frontend_address, &frontend_root, frontend_shutdown
