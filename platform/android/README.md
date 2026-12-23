@@ -50,3 +50,26 @@ bash platform/android/build-native.sh
 Or, from the Android Gradle project directory, run the Gradle task `buildQorvexaNative`. It invokes the same script and writes `libqorvexa.so` into the module's `src/main/jniLibs/<abi>/` folders for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`. The task is deliberately not wired into every Gradle build, so Android Studio sync and ordinary Kotlin builds do not require Rust to be installed. The script checks that every expected ABI library was actually produced.
 
 This repository change adds the reproducible build path; it does not mean the native binaries have already been built or checked in. Build and runtime verification still require a machine with the Android NDK and Rust toolchain.
+
+
+### Viewport resize and rotation
+
+The JNI action port exposes `resize(width, height, provider)`. Android hosts
+should call it from the owning view's `onSizeChanged` callback after measuring
+the view. It validates the logical dimensions, asks the native Qorvexa session
+to recompute layout, and publishes refreshed accessibility bounds only when
+the resize succeeds. Dimensions outside 1..4096 logical units are rejected;
+a rejected resize leaves the last valid native viewport unchanged.
+
+```kotlin
+override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (w > 0 && h > 0) {
+        nativePort.resize(w.toFloat(), h.toFloat(), qorvexaProvider)
+    }
+}
+```
+
+The host remains responsible for calling this on the UI thread and for
+redrawing its native surface. Native compilation and device rotation testing
+remain outstanding.
