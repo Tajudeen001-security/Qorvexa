@@ -17,7 +17,7 @@ pub struct ProjectManifest {
     pub version: String,
     pub app_source: PathBuf,
     pub handlers_source: Option<PathBuf>,
-    pub runtime_dir: PathBuf,
+    pub runtime_dir: Option<PathBuf>,
     pub targets: Vec<String>,
 }
 
@@ -86,10 +86,6 @@ pub fn load_and_validate(path: &Path) -> Result<ValidatedProject, String> {
     let name = required_string(&json, "name")?.to_owned();
     let version = required_string(&json, "version")?.to_owned();
     let app_relative = safe_relative_path(required_string(&json, "appSource")?, "appSource")?;
-    let runtime_relative = match json.get("runtimeDir").and_then(serde_json::Value::as_str) {
-        Some(value) => safe_relative_path(value, "runtimeDir")?,
-        None => PathBuf::from("website/runtime"),
-    };
     let handlers_relative = json.get("handlersSource")
         .and_then(serde_json::Value::as_str)
         .map(|value| safe_relative_path(value, "handlersSource"))
@@ -106,21 +102,29 @@ pub fn load_and_validate(path: &Path) -> Result<ValidatedProject, String> {
     let target_names = targets.iter().map(String::as_str).collect::<Vec<_>>();
     let target_plan = target::plan_targets(&target_names)?;
 
+    let runtime_relative = match json.get("runtimeDir").and_then(serde_json::Value::as_str) {
+        Some(value) => Some(safe_relative_path(value, "runtimeDir")?),
+        None if targets.iter().any(|name| name == "web" || name == "browser") => {
+            Some(PathBuf::from("website/runtime"))
+        }
+        None => None,
+    };
+
     let root = manifest_path.parent().ok_or_else(|| "project manifest has no parent directory".to_string())?;
     let app_source = resolve_project_file(root, &app_relative, "app source")?;
     let handlers_source = handlers_relative.as_ref()
         .map(|relative| resolve_project_file(root, relative, "handlers source"))
         .transpose()?;
-    let runtime_dir = {
-        let candidate = root.join(&runtime_relative);
+    let runtime_dir = runtime_relative.as_ref().map(|relative| {
+        let candidate = root.join(relative);
         let resolved = fs::canonicalize(&candidate)
             .map_err(|error| format!("cannot resolve project runtime directory '{}': {error}", candidate.display()))?;
         let canonical_root = fs::canonicalize(root).map_err(|error| error.to_string())?;
         if !resolved.starts_with(&canonical_root) || !resolved.is_dir() {
             return Err("project runtime directory must be an existing directory inside the project".into());
         }
-        resolved
-    };
+        Ok(resolved)
+    }).transpose()?;
 
     let app_text = read_bounded(&app_source, MAX_PROJECT_SOURCE_BYTES, "app source")?;
     let application = framework::parse_application_source(&app_text)
