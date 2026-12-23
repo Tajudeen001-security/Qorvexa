@@ -658,3 +658,6 @@ language or the native UI model.
 For the full capability inventory, architectural boundaries, shared-code
 contract, security rules and staged implementation plan, see
 `docs/UNIVERSAL_PLATFORM_AND_CAPABILITY_ROADMAP.md`.
+
+
+**Executable local package functions (experimental):** declare a root `source` entrypoint and local dependency `.qvx` sources in `qorvexa.package.json`, then run `qorvexa pkg-run qorvexa.package.json`. Import package namespaces with `use package_name` and call functions using `package_name.function(...)`. The first linker stage supports interpreter function calls; VM linking and package structure construction are not yet available.
