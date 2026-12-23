@@ -741,6 +741,13 @@ mod tests {
     }
 
     #[test]
+    fn parses_local_package_imports_and_aliases() {
+        let statements = parse("use math; use data as records; print(math.double(2)); print(records.load())").unwrap();
+        assert_eq!(statements.len(), 2);
+        assert!(parse("use math; use math as arithmetic").unwrap_err().message.contains("already declared"));
+    }
+
+    #[test]
     fn rejects_unknown_duplicate_and_nested_imports() {
         assert!(parse("use std.filesystem").unwrap_err().message.contains("unknown import module"));
         assert!(parse("use std.math; use std.math as math").unwrap_err().message.contains("already declared"));
