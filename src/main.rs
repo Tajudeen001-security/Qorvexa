@@ -334,7 +334,11 @@ fn run() -> Result<(), String> {
         } else {
             println!("Backend handlers: not configured");
         }
-        println!("Runtime directory: {}", project.manifest.runtime_dir.display());
+        if let Some(runtime_dir) = &project.manifest.runtime_dir {
+            println!("Runtime directory: {}", runtime_dir.display());
+        } else {
+            println!("Runtime directory: not required for selected targets");
+        }
         println!("Targets:");
         for target in &project.target_plan.targets {
             println!("  {} — {:?} — {}", target.name, target.support, target.intended_outputs.join(", "));
