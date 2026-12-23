@@ -34,6 +34,19 @@ jobs:
           cargo run -- check examples/hello.qvx
           cargo run -- vm examples/hello.qvx
           cargo run -- run examples/hello.qvx
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          cd "$tmpdir"
+          "$GITHUB_WORKSPACE/target/debug/qorvexa" new smoke
+          cd smoke
+          "$GITHUB_WORKSPACE/target/debug/qorvexa" pkg-check qorvexa.package.json
+          "$GITHUB_WORKSPACE/target/debug/qorvexa" pkg-verify-lock qorvexa.package.json
+          interpreter_output="$("$GITHUB_WORKSPACE/target/debug/qorvexa" pkg-run qorvexa.package.json)"
+          vm_output="$("$GITHUB_WORKSPACE/target/debug/qorvexa" pkg-vm qorvexa.package.json)"
+          expected_output="$(printf 'Welcome to smoke!\n144')"
+          test "$interpreter_output" = "$expected_output"
+          test "$vm_output" = "$expected_output"
+          cd "$GITHUB_WORKSPACE"
           cargo run -- ui-check website/qorvexa/academy_home.qvx
           cargo run -- ui-tree website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-ui-tree.txt
           cargo run -- ui-html website/qorvexa/academy_home.qvx > /tmp/qorvexa-academy-home.html
