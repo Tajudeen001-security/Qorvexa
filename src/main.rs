@@ -7,6 +7,7 @@ mod security;
 mod type_checker;
 mod target;
 mod project;
+mod package;
 mod ui;
 mod style;
 mod reactive;
@@ -80,6 +81,9 @@ fn usage(program: &str) {
     eprintln!("  {program} ui-css-dark <source.qvx> Emit responsive dark-theme component CSS");
     eprintln!("  {program} targets           List planned compilation targets");
     eprintln!("  {program} target-plan <web,android,ios,desktop,server> Validate a shared-source multi-platform build plan");
+    eprintln!("  {program} pkg-check <qorvexa.package.json> Validate a local package dependency graph");
+    eprintln!("  {program} pkg-lock <qorvexa.package.json> Resolve local packages and write a deterministic lockfile");
+    eprintln!("  {program} pkg-verify-lock <qorvexa.package.json> Verify the committed package lockfile");
     eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
     eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
     eprintln!("  {program} project-serve <qorvexa.project.json> [address] Run the manifest backend on loopback by default");
@@ -506,6 +510,22 @@ fn run() -> Result<(), String> {
 
     if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") {
         println!("Qorvexa {VERSION}");
+        return Ok(());
+    }
+
+    if args.len() == 3 && ["pkg-check", "pkg-lock", "pkg-verify-lock"].contains(&args[1].as_str()) {
+        let manifest = std::path::Path::new(&args[2]);
+        let graph = match args[1].as_str() {
+            "pkg-check" => package::check(manifest)?,
+            "pkg-lock" => package::write_lockfile(manifest)?,
+            "pkg-verify-lock" => package::verify_lockfile(manifest)?,
+            _ => unreachable!(),
+        };
+        println!("Qorvexa package graph {}@{}: {} package(s)", graph.root.name, graph.root.version, graph.packages.len());
+        for item in &graph.packages { println!("  {}@{} — {} direct dependency(ies)", item.name, item.version, item.dependencies.len()); }
+        if args[1] == "pkg-lock" { println!("Lockfile written: {}", graph.lockfile_path.display()); }
+        else if args[1] == "pkg-verify-lock" { println!("Lockfile verified: {}", graph.lockfile_path.display()); }
+        else { println!("Package graph valid. No packages were downloaded or executed."); }
         return Ok(());
     }
     if args.len() == 2 && args[1] == "framework" {
