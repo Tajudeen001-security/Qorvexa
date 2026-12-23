@@ -86,6 +86,7 @@ fn usage(program: &str) {
     eprintln!("  {program} pkg-check <qorvexa.package.json> Validate a local package dependency graph");
     eprintln!("  {program} pkg-lock <qorvexa.package.json> Resolve local packages and write a deterministic lockfile");
     eprintln!("  {program} pkg-verify-lock <qorvexa.package.json> Verify the committed package lockfile");
+    eprintln!("  {program} pkg-modules <qorvexa.package.json> Safely load and list declared local .qvx module sources");
     eprintln!("  {program} project-check <qorvexa.project.json> Validate one shared-source application project");
     eprintln!("  {program} project-build-web <qorvexa.project.json> <output-dir> Build the web target from a shared project manifest");
     eprintln!("  {program} project-serve <qorvexa.project.json> [address] Run the manifest backend on loopback by default");
@@ -530,6 +531,17 @@ fn run() -> Result<(), String> {
         else { println!("Package graph valid. No packages were downloaded or executed."); }
         return Ok(());
     }
+    if args.len() == 3 && args[1] == "pkg-modules" {
+        let (graph, modules) = package::load_modules(std::path::Path::new(&args[2]))?;
+        println!("Qorvexa local modules for {}@{}: {}", graph.root.name, graph.root.version, modules.len());
+        for module in &modules {
+            println!("  {}@{} — {}", module.package_name, module.package_version, module.source_path.display());
+            println!("    {} bytes loaded", module.source.len());
+        }
+        println!("Module sources were loaded as text only; exports are not yet linked or executable across packages.");
+        return Ok(());
+    }
+
     if args.len() == 2 && args[1] == "stdlib" {
         println!("Qorvexa Standard Library — first-party native foundations");
         println!("  strings      Unicode-scalar string operations, split, trim, replace, repeat");
