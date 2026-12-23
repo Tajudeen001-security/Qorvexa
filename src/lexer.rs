@@ -1,7 +1,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     Identifier(String), Integer(String), Decimal(String), StringLiteral(String),
-    Fn, Struct, Enum, Match, Let, Mut, Return, If, Else, While, True, False, Null, Print,
+    Fn, Struct, Enum, Match, Use, As, Let, Mut, Return, If, Else, While, True, False, Null, Print,
     Component, State, On, Click, Input, Change, Submit, Button, Text, Image, TextInput, Checkbox,
     LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Dot, Arrow, FatArrow,
     Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
@@ -107,7 +107,7 @@ impl Lexer {
         while is_identifier_continue(self.peek()) { self.advance(); }
         let text: String = self.chars[self.start..self.current].iter().collect();
         let kind = match text.as_str() {
-            "fn" => TokenKind::Fn, "struct" => TokenKind::Struct, "enum" => TokenKind::Enum, "match" => TokenKind::Match, "let" => TokenKind::Let, "mut" => TokenKind::Mut,
+            "fn" => TokenKind::Fn, "struct" => TokenKind::Struct, "enum" => TokenKind::Enum, "match" => TokenKind::Match, "use" => TokenKind::Use, "as" => TokenKind::As, "let" => TokenKind::Let, "mut" => TokenKind::Mut,
             "return" => TokenKind::Return, "if" => TokenKind::If, "else" => TokenKind::Else,
             "while" => TokenKind::While, "true" => TokenKind::True, "false" => TokenKind::False,
             "null" => TokenKind::Null, "print" => TokenKind::Print,
