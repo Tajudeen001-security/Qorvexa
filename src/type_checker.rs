@@ -108,7 +108,7 @@ impl TypeChecker {
         modules: &[(String, Vec<Stmt>)],
     ) -> Result<(), TypeError> {
         for (package, statements) in modules {
-            if package.is_empty() || package.starts_with("std") {
+            if package.is_empty() || package == "std" {
                 return Err(TypeError { message: format!("invalid package type namespace '{package}'") });
             }
             for statement in statements {
