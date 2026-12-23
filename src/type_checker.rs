@@ -175,7 +175,7 @@ impl TypeChecker {
         if matches!(name, "integer" | "decimal" | "string" | "boolean" | "null") {
             return self.parse_type(name, context);
         }
-        if self.structures.contains_key(name) {
+        if self.structures.contains_key(name) || name.contains('.') {
             return self.parse_type(name, context);
         }
         self.parse_type(&format!("{package}.{name}"), context)
