@@ -532,7 +532,7 @@ fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Value, RuntimeE
             Err(RuntimeError { message: format!("{name} expects {expected} arguments but got {}", args.len()) })
         }
     }
-    fn string_arg(name: &str, args: &[Value], index: usize) -> Result<&str, RuntimeError> {
+    fn string_arg<'a>(name: &str, args: &'a [Value], index: usize) -> Result<&'a str, RuntimeError> {
         match args.get(index) {
             Some(Value::String(value)) => Ok(value),
             Some(value) => Err(RuntimeError { message: format!("{name} argument {} must be a string, got {}", index + 1, value.type_name()) }),
@@ -554,11 +554,6 @@ fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Value, RuntimeE
             None => Err(RuntimeError { message: format!("{name} is missing argument {}", index + 1) }),
         }
     }
-    fn from_std_result<T: ToString>(result: Result<T, String>) -> Result<Value, RuntimeError> {
-        result.map(|value| Value::String(value.to_string()))
-            .map_err(|message| RuntimeError { message })
-    }
-
     match name {
         "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" | "std.math.checked_div" => {
             arity(name, &args, 2)?;
@@ -871,6 +866,31 @@ mod tests {
     fn executes_variables_and_functions() {
         let output = execute("fn add(a, b) { return a + b } let total = add(8, 5); print(total)").unwrap();
         assert_eq!(output, vec!["13"]);
+    }
+
+    #[test]
+    fn calls_namespaced_standard_library_functions_from_qorvexa_source() {
+        let source = r#"
+            print(std.math.factorial(5));
+            print(std.math.gcd(24, 18));
+            print(std.strings.reverse("Qorvexa"));
+            print(std.strings.length("é🙂"));
+            print(std.strings.split("red,blue", ","));
+            print(std.encoding.hex_encode("Hi"));
+            print(std.encoding.hex_decode("4869"));
+        "#;
+        assert_eq!(execute(source).unwrap(), vec![
+            "120", "6", "avexroQ", "2", "[red, blue]", "4869", "Hi"
+        ]);
+    }
+
+    #[test]
+    fn standard_library_reports_argument_and_range_errors() {
+        assert!(execute("print(std.math.factorial(-1))").unwrap_err().contains("0 to 34"));
+        assert!(execute("print(std.strings.reverse(42))").unwrap_err().contains("must be a string"));
+        assert!(execute("print(std.math.checked_div(5, 0))").unwrap_err().contains("division"));
+        assert!(execute("print(std.strings.repeat(\"x\", -1))").unwrap_err().contains("non-negative"));
+        assert!(execute("print(std.encoding.hex_decode(\"ff\"))").unwrap_err().contains("not valid UTF-8"));
     }
 
     #[test]
