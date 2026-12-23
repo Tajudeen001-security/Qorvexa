@@ -63,6 +63,7 @@ fn usage(program: &str) {
     eprintln!("  {program} app-check <app.qvx> [handlers.qvx] Parse app declarations and optionally bind routes to Qorvexa functions");
     eprintln!("  {program} build <app.qvx> <output-dir> Compile route components into a reproducible application bundle");
     eprintln!("  {program} build-browser <app.qvx> <output-dir> [runtime-dir] Build a deployable static browser application");
+    eprintln!("  {program} build-web <app.qvx> <output-dir> [runtime-dir] Build a deployable Qorvexa web application");
     eprintln!("  {program} app-route <app.qvx> <METHOD> <PATH> Resolve an exact framework route");
     eprintln!("  {program} app-exec <app.qvx> <handlers.qvx> <METHOD> <PATH> [BODY] Execute one in-process route handler");
     eprintln!("  {program} serve <app.qvx> <handlers.qvx> [address] Run the experimental HTTP server (default 127.0.0.1:3000)");
@@ -414,7 +415,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    if (args.len() == 4 || args.len() == 5) && args[1] == "build-browser" {
+    if (args.len() == 4 || args.len() == 5) && (args[1] == "build-browser" || args[1] == "build-web") {
         let app_path = args[2].as_str();
         let output_dir = std::path::Path::new(&args[3]);
         let runtime_dir = args.get(4).map(std::path::PathBuf::from)
