@@ -604,9 +604,10 @@ Validate it with:
 ```bash
 qorvexa project-check qorvexa.project.json
 qorvexa project-build-web qorvexa.project.json dist
+qorvexa project-serve qorvexa.project.json
 ```
 
-The validator checks manifest fields, target names, application declarations, optional handler bindings and project-contained paths (including symlink escape checks). It produces a target plan; it does not claim to build all selected targets. See [docs/PROJECT_MANIFEST.md](docs/PROJECT_MANIFEST.md) for the schema and current target maturity.
+The validator checks manifest fields, target names, application declarations, optional handler bindings and project-contained paths (including symlink escape checks). It produces a target plan; it does not claim to build all selected targets. See [docs/PROJECT_MANIFEST.md](docs/PROJECT_MANIFEST.md) for the schema and current target maturity. The manifest-driven backend command runs the declared server handlers through the experimental HTTP host; it defaults to loopback and retains graceful shutdown. See the project manifest guide for its safety limits.
 
 ## Universal, single-source application direction
 
