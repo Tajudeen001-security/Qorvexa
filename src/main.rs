@@ -587,14 +587,24 @@ fn run() -> Result<(), String> {
             .map_err(|error| format!("{}: package validation failed: {error}", root_source.display()))?;
 
         let mut package_declarations = Vec::with_capacity(modules.len());
+        let mut package_imports = Vec::with_capacity(modules.len());
         for module in &modules {
             let tokens = Lexer::new(&module.source).scan_tokens().map_err(|error| {
                 format!("{}: package lexical error: {}", module.source_path.display(), error.message)
             })?;
-            let declarations = Parser::new(tokens).parse().map_err(|error| {
+            let mut module_parser = Parser::new(tokens);
+            let declarations = module_parser.parse().map_err(|error| {
                 format!("{}:{}:{}: package syntax error: {}", module.source_path.display(), error.line, error.column, error.message)
             })?;
+            package_imports.push((module.package_name.clone(), module_parser.imports().clone()));
             package_declarations.push((module.package_name.clone(), declarations));
+        }
+        for ((package_name, declarations), (import_owner, imports)) in package_declarations.iter().zip(&package_imports) {
+            if package_name != import_owner {
+                return Err("internal package import metadata mismatch".into());
+            }
+            package::validate_package_imports(&link_plan, package_name, declarations, imports)
+                .map_err(|error| format!("package '{package_name}': package validation failed: {error}"))?;
         }
         let mut package_type_checker = TypeChecker::new();
         package_type_checker.register_package_modules(&package_declarations)
