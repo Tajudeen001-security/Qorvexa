@@ -810,6 +810,24 @@ mod tests {
     }
 
     #[test]
+    fn executes_cross_package_calls_and_imported_structures() {
+        let mut interpreter = Interpreter::new();
+        interpreter.load_package_module(
+            "text",
+            "struct Point { x: integer } fn double(value) { return value * 2 }",
+        ).unwrap();
+        interpreter.load_package_module(
+            "math",
+            "use text as words; fn quadruple(value) { return words.double(words.double(value)) } fn make(value) { return words.Point { x: value } }",
+        ).unwrap();
+        let tokens = Lexer::new(
+            "use math; print(math.quadruple(3)); print(math.make(8).x)",
+        ).scan_tokens().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        assert_eq!(interpreter.run_with_modules(&statements).unwrap(), vec!["12", "8"]);
+    }
+
+    #[test]
     fn executes_namespaced_package_functions_and_local_helpers() {
         let mut interpreter = Interpreter::new();
         interpreter.load_package_module("math", "fn double(x) { return x * 2 } fn quadruple(x) { return double(double(x)) }").unwrap();
