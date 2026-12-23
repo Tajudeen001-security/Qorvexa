@@ -37,6 +37,7 @@ Run the test suite before changing compiler code:
 To install the CLI into Cargo's binary directory:
 
     cargo install --path .
+    cd ..
 
 Then use qorvexa directly:
 
