@@ -566,7 +566,7 @@ fn run() -> Result<(), String> {
     if args.len() == 3 && (args[1] == "pkg-run" || args[1] == "pkg-vm") {
         let manifest = std::path::Path::new(&args[2]);
         let graph = package::resolve(manifest)?;
-        let root_source = graph.root.source_path.as_ref().ok_or_else(|| "root package manifest must declare a .qvx source entrypoint for pkg-run".to_string())?;
+        let root_source = graph.root.source_path.as_ref().ok_or_else(|| "root package manifest must declare a .qvx source entrypoint for package execution".to_string())?;
         let (_, modules) = package::load_modules(manifest)?;
         let use_vm = args[1] == "pkg-vm";
         let mut runtime = Interpreter::new();
