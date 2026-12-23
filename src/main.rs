@@ -552,8 +552,14 @@ fn run() -> Result<(), String> {
         println!("Packages: {}", plan.packages.len());
         for item in &plan.packages { println!("  {}@{} imports direct dependencies: {}", item.name, item.version, if item.direct_dependencies.is_empty() { "(none)".to_string() } else { item.direct_dependencies.join(", ") }); }
         println!("Qualified symbols: {}", plan.symbols.len());
-        for symbol in &plan.symbols { println!("  {} {}@{} -> {}", symbol.kind, symbol.package_name, symbol.package_version, symbol.qualified_name); }
-        println!("Link plan validated. Runtime import binding and cross-package execution are the next linker stage.");
+        for symbol in &plan.symbols {
+            match symbol.kind.as_str() {
+                "function" => println!("  function {}@{} -> {} ({} parameter(s))", symbol.package_name, symbol.package_version, symbol.qualified_name, symbol.parameter_count.unwrap_or(0)),
+                "structure" => println!("  structure {}@{} -> {} (fields: {})", symbol.package_name, symbol.package_version, symbol.qualified_name, if symbol.fields.is_empty() { "(none)".to_string() } else { symbol.fields.join(", ") }),
+                _ => println!("  {} {}@{} -> {}", symbol.kind, symbol.package_name, symbol.package_version, symbol.qualified_name),
+            }
+        }
+        println!("Link plan validated. Use pkg-run to validate imports, check package types, and execute the root application.");
         return Ok(());
     }
     if args.len() == 3 && args[1] == "pkg-run" {
