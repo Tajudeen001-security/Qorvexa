@@ -14,4 +14,25 @@ The action sink must marshal calls onto the Qorvexa runtime's owning thread. Qor
 
 ## Current limits
 
-This is now a standalone Android library module with Gradle settings, Android library configuration, and a manifest. The JNI symbols and opaque runtime-handle lifecycle are now implemented. The consuming app must package libqorvexa.so for its Android ABIs and provide the same component source used to build the accessibility snapshot. Semantic snapshot export is implemented: call QorvexaJniNativeActionPort.publishAccessibilitySnapshot(provider) after session creation and after each successful action or layout/state change. Rust builds the current frame, maps widget paths to deterministic positive virtual IDs, includes parent/child relationships, semantic roles, state flags, and host-relative bounds, then returns a bounded versioned JSON snapshot for the Kotlin adapter. Snapshot publication is explicit rather than automatic so the host controls its UI-thread refresh timing. The Rust library has not been compiled for Android, and emulator build, app integration, and TalkBack device verification remain outstanding. Invalid state maps to Android's content-invalid flag, live-region modes map to Android live-region constants, and required state is exposed as a namespaced node extra for host-specific tooling. TalkBack behavior must be tested on an emulator or real device before claiming support.
+This is now a standalone Android library module with Gradle settings, Android library configuration, and a manifest. The JNI symbols and opaque runtime-handle lifecycle are now implemented. The consuming app must package libqorvexa.so for its Android ABIs and provide the same component source used to build the accessibility snapshot. Semantic snapshot export and post-action refresh are implemented. After constructing the port, sink, and host view, call port.attachAccessibility(sink, hostView.qorvexaProvider). This installs a refresh callback and publishes the initial snapshot. Each successfully handled TalkBack action then refreshes the provider from the latest native frame. For host-driven layout or state changes that do not originate from an accessibility action, call port.publishAccessibilitySnapshot(hostView.qorvexaProvider) explicitly. Rust maps widget paths to deterministic positive virtual IDs and exports parent/child relationships, semantic roles, values, state flags, and host-relative bounds in a bounded versioned JSON snapshot. The Rust library has not been compiled for Android, and emulator build, app integration, and TalkBack device verification remain outstanding. Invalid state maps to Android's content-invalid flag, live-region modes map to Android live-region constants, and required state is exposed as a namespaced node extra for host-specific tooling. TalkBack behavior must be tested on an emulator or real device before claiming support.
+
+
+## Minimal wiring example
+
+```kotlin
+val port = QorvexaJniNativeActionPort.create(componentSource, width, height)
+    ?: error("Could not create Qorvexa session")
+val sink = QorvexaNativeAccessibilityActionSink(port)
+val hostView = QorvexaAccessibilityHostView(context, sink)
+check(port.attachAccessibility(sink, hostView.qorvexaProvider)) {
+    "Could not publish initial Qorvexa accessibility snapshot"
+}
+
+// After host-driven viewport/layout changes:
+port.publishAccessibilitySnapshot(hostView.qorvexaProvider)
+
+// When the screen is disposed:
+port.close()
+```
+
+Keep session calls on the host's chosen UI/runtime thread. The native registry serializes access to each session, but it does not automatically marshal calls onto Android's main thread. The consuming view must also expose the provider through its normal Android accessibility host integration.
