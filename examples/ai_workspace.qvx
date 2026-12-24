@@ -1,0 +1,66 @@
+component JagXAiWorkspace {
+    state prompt: string = ""
+    state model: string = "JagX Assistant"
+    state context_enabled: boolean = true
+    state generating: boolean = false
+
+    column {
+        row {
+            text("JagX AI")
+            badge("AI WORKSPACE")
+            badge("Experimental")
+        }
+
+        card {
+            row {
+                avatar("JagX AI")
+                column {
+                    text(model)
+                    text("Conversation workspace")
+                }
+            }
+            scroll {
+                card {
+                    text("You")
+                    text("Design a secure social application architecture.")
+                }
+                card {
+                    row {
+                        avatar("JagX AI")
+                        text("Assistant")
+                    }
+                    text("I can help plan the interface, data model, API boundaries, realtime events and security controls. Connect a QxAiProvider to send this request to a real model.")
+                }
+                badge("Provider connection required")
+            }
+        }
+
+        text_input("Your prompt","Ask JagX AI to build, explain or analyze...",prompt) {
+            required;
+            max_length(12000);
+        }
+
+        row {
+            checkbox("Use conversation context",context_enabled)
+            badge("Structured output ready")
+        }
+
+        row {
+            button("Generate") {
+                on click { generating = true }
+            }
+            button("Clear") {
+                on click { prompt = "" }
+            }
+        }
+
+        progress(28)
+        text("Provider integration status: interface contract available; hosted inference adapter not connected.")
+        divider()
+        card {
+            text("Developer tools")
+            link("AI provider contracts","/docs/ai-provider")
+            link("Tool authorization guidance","/docs/ai-tools")
+        }
+    }
+}
