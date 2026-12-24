@@ -18,7 +18,18 @@ The declarative component parser, platform-neutral UI tree, semantic render fram
 
 The grid currently uses a deterministic two-column layout in the platform-neutral layout engine; the browser adapter uses responsive CSS auto-fit columns. Card and scroll have first-party browser styles. These are useful primitives for dashboards, admin tools, chat panes, profile pages and feed cards, but this is not yet a complete component system: slots, reusable component properties, virtualized lists, rich text editing, animation timelines and production-grade browser integration tests remain to be implemented.
 
-## 2. Social application example
+## 2. Reusable component contracts
+
+The public Rust library now exports the reactive state and ui_library modules. The standard component catalogue includes typed prop/default/slot contracts for:
+
+- Social products: QxAvatar, QxBadge, QxTabs, QxFeedCard.
+- Messaging: QxChatMessage, QxMessageComposer.
+- Application shells: QxSidebar, QxTopBar, QxStatCard, QxDataTable.
+- AI workspaces: QxModelSelector, QxPromptComposer, QxToolCallCard, QxCodeBlock.
+
+These definitions validate property names and types, apply defaults and validate named slots. They let platform adapters and application frameworks share component contracts. They are not yet a complete visual renderer or a component-invocation syntax in .qvx source. The rich primitive components described above are the ones currently parsed and emitted by the experimental browser/raster pipeline. A component catalogue entry must not be mistaken for a working native/browser widget until a renderer and tests are added.
+
+## 3. Social application example
 
 The repository includes [`examples/social_feed.qvx`](../examples/social_feed.qvx). It demonstrates a feed composition with search state, post cards, avatars, verification badges, like state, comments, responsive statistic cards and profile links.
 
@@ -31,7 +42,7 @@ qorvexa ui-check examples/social_feed.qvx
 qorvexa ui-manifest examples/social_feed.qvx
 ```
 
-## 3. AI application contracts
+## 4. AI application contracts
 
 The new `src/ai.rs` module provides a provider-neutral AI boundary:
 
@@ -76,7 +87,7 @@ This example intentionally returns an error. It is an adapter contract, not a fu
 
 A production AI app still needs provider adapters, stream transport, tool permission grants, per-user quotas, audit logs, prompt-injection defenses, data-retention rules, evaluations and safe handling of untrusted model output.
 
-## 4. Realtime application contracts
+## 5. Realtime application contracts
 
 The new `src/realtime.rs` module defines event and transport contracts for use cases such as feeds, chat, presence, collaboration and background notifications:
 
@@ -88,13 +99,13 @@ The new `src/realtime.rs` module defines event and transport contracts for use c
 
 A concrete WebSocket, server-sent-events or broker adapter is **not** included yet. The host must provide authentication, TLS, reconnect policy, heartbeat, ordering and delivery guarantees, backpressure and cancellation. Do not describe the interface as live chat until an adapter has been connected and tested.
 
-## 5. Data, backend and deployment boundaries
+## 6. Data, backend and deployment boundaries
 
 Qorvexa already contains storage-neutral data model and migration APIs, PostgreSQL sync/async adapter foundations, HTTP request/response and server contracts, and a local project server. Those foundations are not equivalent to a complete social-platform backend.
 
 For production, the project still needs a deployed server/worker adapter, authentication and authorization, tenant isolation, rate limits, abuse controls, durable schema migrations, file storage, database pooling/observability, secrets, backups and integration tests. Cloudflare Pages currently publishes static files; it does not automatically run `.qvx` backend handlers as serverless functions. The local `qorvexa project-serve` workflow is a development server, not a production serverless adapter.
 
-## 6. Capability matrix
+## 7. Capability matrix
 
 | Capability | Current status |
 |---|---|
@@ -113,7 +124,7 @@ For production, the project still needs a deployed server/worker adapter, authen
 | Android/iOS native application compiler and packaging | Planned; native FFI foundations are not a complete target |
 | Windows/macOS/Linux desktop compiler | Planned |
 
-## 7. Engineering rule for a production claim
+## 8. Engineering rule for a production claim
 
 A feature is not supported just because the syntax parses or its UI appears in a screenshot. Each capability must pass compiler tests, adapter contract tests, integration tests against the real provider/database/transport, security review, representative load tests and deploy-and-rollback checks. Until then, label it experimental or a contract.
 
