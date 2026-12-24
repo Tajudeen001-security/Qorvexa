@@ -1,0 +1,119 @@
+# Building advanced applications with Qorvexa
+
+**Status: experimental framework capability guide.** This guide separates implemented compiler/runtime features from host integration work still required for a production social platform, AI application or realtime product.
+
+Qorvexa is being developed as a language and framework—not a thin syntax wrapper around a JavaScript framework. A Qorvexa project can own its application declarations, typed models, component source, state/events, server handlers and shared business rules. The compiler then emits the selected target. A browser build still contains generated browser assets; those are target output, not the source language.
+
+## 1. UI capabilities added to the framework
+
+The declarative component parser, platform-neutral UI tree, semantic render frame, browser adapter and CPU raster renderer now include:
+
+| Area | Implemented primitives |
+|---|---|
+| Layout | `surface`, `row`, `column`, `overlay`, `card`, `grid`, `scroll` |
+| Content | `text`, `image`, `badge`, `avatar`, `divider`, `link`, `progress` |
+| Interaction | `button`, `text_input`, `checkbox`, typed state bindings and click/input/change/submit handlers |
+| Forms | required, length and other field validation metadata |
+| Accessibility | semantic roles, labels, focusable controls and render-frame accessibility nodes |
+
+The grid currently uses a deterministic two-column layout in the platform-neutral layout engine; the browser adapter uses responsive CSS auto-fit columns. Card and scroll have first-party browser styles. These are useful primitives for dashboards, admin tools, chat panes, profile pages and feed cards, but this is not yet a complete component system: slots, reusable component properties, virtualized lists, rich text editing, animation timelines and production-grade browser integration tests remain to be implemented.
+
+## 2. Social application example
+
+The repository includes [`examples/social_feed.qvx`](../examples/social_feed.qvx). It demonstrates a feed composition with search state, post cards, avatars, verification badges, like state, comments, responsive statistic cards and profile links.
+
+The UI source is a starting point for a social product, not a working social network. A real social platform still needs authenticated users, authorization policies, durable post/comment/reaction storage, media upload, cursor pagination, abuse reporting, moderation, notification delivery, realtime transport and an API deployment adapter. The visual sample does not persist the like or comment to a server.
+
+Run the component check with:
+
+```sh
+qorvexa ui-check examples/social_feed.qvx
+qorvexa ui-manifest examples/social_feed.qvx
+```
+
+## 3. AI application contracts
+
+The new `src/ai.rs` module provides a provider-neutral AI boundary:
+
+- Chat messages with explicit system, user and assistant roles.
+- Model selection through an explicit allowlist.
+- Tool declarations with structured JSON schemas.
+- Optional structured-response schema.
+- Output-token, prompt-byte, response-byte and schema-size limits.
+- Provider adapter trait for hosted or local model runtimes.
+- Tool calls are returned as data. The client does **not** execute tools automatically.
+- Returned tool calls must belong to the requested tool list and configured policy.
+
+A host implements `QxAiProvider` to connect an approved model endpoint. The provider implementation is responsible for HTTPS/TLS, API credentials from a secret store, request deadlines, cancellation, provider retries, streaming and model-specific wire formats. No hosted model provider or model weights are bundled with Qorvexa yet.
+
+Minimal adapter shape:
+
+```rust
+use qorvexa::ai::{QxAiProvider, QxAiRequest, QxAiResponse, QxAiError};
+use qorvexa::network::QxFuture;
+
+struct ApprovedModelHost {
+    // Keep credentials in the host's secret manager.
+}
+
+impl QxAiProvider for ApprovedModelHost {
+    fn complete<'a>(
+        &'a self,
+        request: QxAiRequest,
+    ) -> QxFuture<'a, Result<QxAiResponse, QxAiError>> {
+        Box::pin(async move {
+            // Convert the validated request to your selected provider API.
+            // Enforce TLS, timeout, cancellation and output limits here.
+            let _ = request;
+            Err(QxAiError("connect a real provider adapter here".into()))
+        })
+    }
+}
+```
+
+This example intentionally returns an error. It is an adapter contract, not a functioning model connection. See [`examples/ai_workspace.qvx`](../examples/ai_workspace.qvx) for the Qorvexa-authored UI side of an AI workspace. The page is a visual example and does not perform inference.
+
+A production AI app still needs provider adapters, stream transport, tool permission grants, per-user quotas, audit logs, prompt-injection defenses, data-retention rules, evaluations and safe handling of untrusted model output.
+
+## 4. Realtime application contracts
+
+The new `src/realtime.rs` module defines event and transport contracts for use cases such as feeds, chat, presence, collaboration and background notifications:
+
+- Explicit topic-prefix allowlists; no topics are permitted by default.
+- Bounded topic names, event names, payload sizes and receive batches.
+- Event IDs and cursors for resumable reads.
+- Verification that a received event belongs to the requested topic.
+- Host-provided transport for publish and receive operations.
+
+A concrete WebSocket, server-sent-events or broker adapter is **not** included yet. The host must provide authentication, TLS, reconnect policy, heartbeat, ordering and delivery guarantees, backpressure and cancellation. Do not describe the interface as live chat until an adapter has been connected and tested.
+
+## 5. Data, backend and deployment boundaries
+
+Qorvexa already contains storage-neutral data model and migration APIs, PostgreSQL sync/async adapter foundations, HTTP request/response and server contracts, and a local project server. Those foundations are not equivalent to a complete social-platform backend.
+
+For production, the project still needs a deployed server/worker adapter, authentication and authorization, tenant isolation, rate limits, abuse controls, durable schema migrations, file storage, database pooling/observability, secrets, backups and integration tests. Cloudflare Pages currently publishes static files; it does not automatically run `.qvx` backend handlers as serverless functions. The local `qorvexa project-serve` workflow is a development server, not a production serverless adapter.
+
+## 6. Capability matrix
+
+| Capability | Current status |
+|---|---|
+| Qorvexa language compiler, interpreter, IR, package graph | Implemented subset; experimental |
+| Declarative UI and typed component state | Implemented subset; experimental |
+| Rich UI primitives and raster/browser render output | Added; experimental |
+| Static web project build | Working experimental target |
+| Shared application route and handler declarations | Implemented vertical slice |
+| Local HTTP project server | Experimental |
+| PostgreSQL adapters and model/migration contracts | Implemented foundations; validate for each workload |
+| AI request/policy/provider interface | Contract and tests added; provider not bundled |
+| Realtime event/policy/transport interface | Contract and tests added; concrete transport not bundled |
+| OAuth, passkeys, full identity/session runtime | Not complete |
+| Production WebSocket/SSE adapter | Not complete |
+| Serverless/edge deployment of `.qvx` handlers | Not complete |
+| Android/iOS native application compiler and packaging | Planned; native FFI foundations are not a complete target |
+| Windows/macOS/Linux desktop compiler | Planned |
+
+## 7. Engineering rule for a production claim
+
+A feature is not supported just because the syntax parses or its UI appears in a screenshot. Each capability must pass compiler tests, adapter contract tests, integration tests against the real provider/database/transport, security review, representative load tests and deploy-and-rollback checks. Until then, label it experimental or a contract.
+
+The aim is to make Qorvexa capable of building complex products through a consistent language and extensible framework. The next engineering priorities are reusable component composition, stateful data-driven/virtualized lists, route-aware UI navigation, streaming AI output, concrete realtime transport adapters, production identity, a deployable backend target, and native platform backends.
