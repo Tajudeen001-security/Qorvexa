@@ -55,7 +55,7 @@ impl QxPersistenceDefinition {
                 if !exists(field) {
                     return Err(err(&format!("$indexes[{i}]"), format!("unknown indexed field '{field}'")));
                 }
-                if seen.iter().any(|prior| prior == field) {
+                if seen.iter().any(|prior| *prior == field) {
                     return Err(err(&format!("$indexes[{i}]"), format!("duplicate indexed field '{field}'")));
                 }
                 seen.push(field);
