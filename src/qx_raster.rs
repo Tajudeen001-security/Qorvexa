@@ -823,7 +823,7 @@ mod tests {
         };
         renderer.submit_frame(&frame).unwrap();
         let image = renderer.image().unwrap();
-        assert_eq!(image.pixel(14, 8), Some(QxColor { alpha: 150, ..renderer.theme.accent }));
+        assert_eq!(image.pixel(19, 8), Some(QxColor { alpha: 150, ..renderer.theme.accent }));
         assert_eq!(image.pixel(20, 8), Some(renderer.theme.foreground));
     }
 
