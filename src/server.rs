@@ -541,7 +541,7 @@ async fn serve_static_connection(
     stream: &mut tokio::net::TcpStream,
     root: &std::path::Path,
 ) -> std::io::Result<()> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncReadExt;
     let mut header = Vec::with_capacity(1024);
     let mut byte = [0u8; 1];
     while header.len() < MAX_HEADER_BYTES {
