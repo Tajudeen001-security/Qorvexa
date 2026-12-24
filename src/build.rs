@@ -271,6 +271,30 @@ mod tests {
     }
 
     #[test]
+    fn web_build_uses_compiler_embedded_runtime_without_project_javascript_files() {
+        let app_path = Path::new("website/qorvexa/academy_app.qvx");
+        let source = fs::read_to_string(app_path).unwrap();
+        let app = framework::parse_application_source(&source).unwrap();
+        let output = std::env::temp_dir().join(format!("qorvexa-embedded-runtime-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&output);
+        let report = build_browser_application_with_runtime(&app, app_path, &output, None).unwrap();
+        assert_eq!(report.page_count, 3);
+
+        let index = fs::read_to_string(output.join("index.html")).unwrap();
+        assert!(index.contains("name=\\"qorvexa-source-language\\" content=\\"Qorvexa\\""));
+        for name in ["qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"] {
+            assert!(output.join("runtime").join(name).is_file(), "missing bundled runtime asset {name}");
+        }
+
+        let metadata: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(output.join("browser.json")).unwrap()
+        ).unwrap();
+        assert_eq!(metadata["sourceLanguage"], "Qorvexa");
+        assert_eq!(metadata["runtimeSource"], "compiler-embedded");
+        let _ = fs::remove_dir_all(output);
+    }
+
+    #[test]
     fn builder_rejects_missing_route_component_without_reporting_success() {
         let app = framework::parse_application_source(r#"application Missing {
  route GET "/" => missing_page
