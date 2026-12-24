@@ -100,6 +100,27 @@ impl CompiledComponent {
                 UiElement::Container { layout, children } => {
                     root = root.child(render_legacy_container(*layout, children, &self.state_ids, &self.store)?);
                 }
+                UiElement::Badge { label } => {
+                    root = root.child(UiNode::Element(HtmlElement::new(UiTag::Span).attr("class", "qvx-badge").text(label.clone())));
+                }
+                UiElement::Avatar { label, source } => {
+                    let node = if let Some(source) = source {
+                        HtmlElement::new(UiTag::Image).attr("class", "qvx-avatar").attr("src", source.clone()).attr("alt", label.clone())
+                    } else {
+                        HtmlElement::new(UiTag::Span).attr("class", "qvx-avatar qvx-avatar-initials").attr("role", "img").attr("aria-label", label.clone()).text(label.chars().take(2).collect::<String>())
+                    };
+                    root = root.child(UiNode::Element(node));
+                }
+                UiElement::Divider => {
+                    root = root.child(UiNode::Element(HtmlElement::new(UiTag::Div).attr("class", "qvx-divider").attr("role", "separator")));
+                }
+                UiElement::Link { label, href } => {
+                    root = root.child(UiNode::Element(HtmlElement::new(UiTag::Anchor).attr("class", "qvx-link").attr("href", href.clone()).text(label.clone())));
+                }
+                UiElement::Progress { value } => {
+                    root = root.child(UiNode::Element(HtmlElement::new(UiTag::Div).attr("class", "qvx-progress").attr("role", "progressbar").attr("aria-valuemin", "0").attr("aria-valuemax", "100").attr("aria-valuenow", value.to_string()).text(format!("{value}%"))));
+                }
+
             }
         }
         render_html(&UiNode::Element(root)).map_err(|error| UiCompileError::Render(error.to_string()))
@@ -117,6 +138,9 @@ fn render_legacy_container(
         UiLayoutKind::Row => "qvx-row",
         UiLayoutKind::Column => "qvx-column",
         UiLayoutKind::Overlay => "qvx-overlay",
+        UiLayoutKind::Card => "qvx-card",
+        UiLayoutKind::Grid => "qvx-grid",
+        UiLayoutKind::Scroll => "qvx-scroll",
     };
     let mut node = HtmlElement::new(UiTag::Div).attr("class", class_name);
     for child in children {
@@ -146,6 +170,22 @@ fn render_legacy_container(
                 if checked { field = field.attr("checked", ""); }
                 UiNode::Element(field)
             },
+            UiElement::Badge { label } =>
+                UiNode::Element(HtmlElement::new(UiTag::Span).attr("class", "qvx-badge").text(label.clone())),
+            UiElement::Avatar { label, source } => {
+                let node = if let Some(source) = source {
+                    HtmlElement::new(UiTag::Image).attr("class", "qvx-avatar").attr("src", source.clone()).attr("alt", label.clone())
+                } else {
+                    HtmlElement::new(UiTag::Span).attr("class", "qvx-avatar qvx-avatar-initials").attr("role", "img").attr("aria-label", label.clone()).text(label.chars().take(2).collect::<String>())
+                };
+                UiNode::Element(node)
+            }
+            UiElement::Divider =>
+                UiNode::Element(HtmlElement::new(UiTag::Div).attr("class", "qvx-divider").attr("role", "separator")),
+            UiElement::Link { label, href } =>
+                UiNode::Element(HtmlElement::new(UiTag::Anchor).attr("class", "qvx-link").attr("href", href.clone()).text(label.clone())),
+            UiElement::Progress { value } =>
+                UiNode::Element(HtmlElement::new(UiTag::Div).attr("class", "qvx-progress").attr("role", "progressbar").attr("aria-valuemin", "0").attr("aria-valuemax", "100").attr("aria-valuenow", value.to_string()).text(format!("{value}%"))),
             UiElement::Container { layout, children } => render_legacy_container(*layout, children, state_ids, store)?,
         };
         node = node.child(rendered);
