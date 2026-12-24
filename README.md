@@ -103,7 +103,7 @@ Qorvexa is being designed as a full-stack language and ecosystem: world-class fr
 
 ## Advanced application framework
 
-The experimental UI compiler now includes cards, responsive grids, scroll regions, avatars, badges, dividers, links and progress indicators, alongside typed component state, events, forms and accessibility metadata. See [the social feed example](examples/social_feed.qvx) and [AI workspace example](examples/ai_workspace.qvx).
+The experimental UI compiler now includes cards, responsive grids, scroll regions, avatars, badges, dividers, links and progress indicators, alongside typed component state, events, forms and accessibility metadata. See the [social feed component](examples/social_feed.qvx), [AI workspace component](examples/ai_workspace.qvx), and [five-route social platform starter](examples/social-platform/README.md).
 
 Provider-neutral contracts have also been added for AI requests/tool calls (`src/ai.rs`) and allowlisted realtime events (`src/realtime.rs`). They define validation and host-adapter boundaries; they do not include a hosted model provider, automatic tool execution, WebSocket/SSE service or production identity system.
 
