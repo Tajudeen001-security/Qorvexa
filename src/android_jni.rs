@@ -286,7 +286,7 @@ fn accessibility_snapshot_json(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_qorvexa_accessibility_QorvexaJniNativeActionPort_nativeAccessibilitySnapshot(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _this: jni::objects::JObject,
     handle: jlong,
 ) -> jni::sys::jstring {
