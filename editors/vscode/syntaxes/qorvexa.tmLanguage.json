@@ -62,7 +62,7 @@
     },
     "keywords": {
       "name": "keyword.control.qorvexa",
-      "match": "\\b(?:fn|struct|enum|match|use|as|let|mut|return|if|else|while|print|component|state|on|click|input|change|submit|button|text|image|text_input|checkbox)\\b"
+      "match": "\\b(?:fn|struct|enum|match|use|as|let|mut|return|if|else|while|print|application|route|GET|POST|PUT|PATCH|DELETE|component|state|on|click|input|change|submit|surface|column|row|overlay|text|button|image|textInput|checkbox)\\b"
     },
     "types": {
       "name": "support.type.qorvexa",
