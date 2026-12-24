@@ -441,9 +441,16 @@ where
                 continue;
             }
         };
-        let snapshot = match shared.read() {
-            Ok(state) => (Arc::new(state.0.clone()), Arc::<str>::from(state.1.clone())),
-            Err(_) => {
+        // Finish the synchronous lock read before any async branch. A standard
+        // RwLockReadGuard must never be retained across an await point.
+        let snapshot_result = {
+            shared.read()
+                .map(|state| (Arc::new(state.0.clone()), Arc::<str>::from(state.1.clone())))
+                .map_err(|_| ())
+        };
+        let snapshot = match snapshot_result {
+            Ok(snapshot) => snapshot,
+            Err(()) => {
                 let response = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\nRetry-After: 1\r\n\r\n";
                 let _ = tokio::time::timeout(Duration::from_secs(1), stream.write_all(response)).await;
                 continue;
