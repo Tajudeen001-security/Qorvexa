@@ -1,0 +1,17 @@
+// JagX Social — multi-page Qorvexa application starter.
+application JagXSocial {
+    use qx.ui
+    use qx.navigation
+    use qx.server
+    use qx.api
+
+    route GET "/" => feed
+    route GET "/explore" => explore
+    route GET "/messages" => messages
+    route GET "/profile" => profile
+    route GET "/settings" => settings
+
+    route GET "/api/health" => health
+    route GET "/api/feed" => feed_data
+    route GET "/api/profile" => profile_data
+}
