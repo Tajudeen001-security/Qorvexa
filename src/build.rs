@@ -10,6 +10,16 @@ use std::path::{Path, PathBuf};
 
 use crate::{framework, qx_ui, ui_compile, ui_dsl};
 
+/// Browser adapters are shipped with the compiler, not copied into every
+/// application repository. They are generated target assets; application
+/// authors continue to write Qorvexa source (.qvx).
+const EMBEDDED_BROWSER_RUNTIME: &[(&str, &str)] = &[
+    ("qorvexa-web.js", include_str!("../website/runtime/qorvexa-web.js")),
+    ("qorvexa-web.css", include_str!("../website/runtime/qorvexa-web.css")),
+    ("qorvexa-navigation.js", include_str!("../website/runtime/qorvexa-navigation.js")),
+    ("qorvexa-pages.js", include_str!("../website/runtime/qorvexa-pages.js")),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildReport {
     pub application: String,
@@ -87,6 +97,8 @@ pub fn build_application(
     let build_manifest = serde_json::json!({
         "schemaVersion": 1,
         "builder": "qorvexa",
+        "sourceLanguage": "Qorvexa",
+        "sourceExtension": ".qvx",
         "application": app.name,
         "source": app_source_path.to_string_lossy(),
         "artifacts": relative_files,
@@ -114,21 +126,39 @@ fn html_escape(value: &str) -> String {
 /// Package a compiled Qorvexa application as a static browser application.
 /// The output is host-neutral static assets; route fallback configuration is
 /// emitted for common static hosts.
+/// Package a compiled Qorvexa application as a static browser application.
+/// The runtime is embedded in the compiler by default, so application
+/// repositories do not need to contain handwritten JavaScript runtime files.
+/// An explicit runtime directory remains available for framework developers
+/// who intentionally need to override the bundled browser adapter.
 pub fn build_browser_application(
     app: &framework::ApplicationDefinition,
     app_source_path: &Path,
     output_dir: &Path,
     runtime_dir: &Path,
 ) -> Result<BuildReport, String> {
+    build_browser_application_with_runtime(app, app_source_path, output_dir, Some(runtime_dir))
+}
+
+/// Build with the compiler-bundled browser runtime or an explicit developer override.
+pub fn build_browser_application_with_runtime(
+    app: &framework::ApplicationDefinition,
+    app_source_path: &Path,
+    output_dir: &Path,
+    runtime_dir: Option<&Path>,
+) -> Result<BuildReport, String> {
     let mut report = build_application(app, app_source_path, output_dir)?;
     let runtime_out = output_dir.join("runtime");
     fs::create_dir_all(&runtime_out).map_err(|error| format!("cannot create '{}': {error}", runtime_out.display()))?;
-    let runtime_files = ["qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"];
-    for name in runtime_files {
-        let source = runtime_dir.join(name);
+    for (name, embedded_contents) in EMBEDDED_BROWSER_RUNTIME {
         let destination = runtime_out.join(name);
-        fs::copy(&source, &destination)
-            .map_err(|error| format!("cannot copy browser runtime '{}': {error}", source.display()))?;
+        if let Some(runtime_dir) = runtime_dir {
+            let source = runtime_dir.join(name);
+            fs::copy(&source, &destination)
+                .map_err(|error| format!("cannot copy browser runtime '{}': {error}", source.display()))?;
+        } else {
+            write_atomic(&destination, embedded_contents)?;
+        }
         report.files.push(destination);
     }
 
@@ -144,6 +174,8 @@ pub fn build_browser_application(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#090d18">
+<meta name="generator" content="Qorvexa compiler">
+<meta name="qorvexa-source-language" content="Qorvexa">
 <title>{title}</title>
 <link rel="stylesheet" href="/runtime/qorvexa-web.css">
 </head>
@@ -176,11 +208,13 @@ pub fn build_browser_application(
     let browser_manifest = serde_json::json!({
         "schemaVersion": 1,
         "target": "browser",
+        "sourceLanguage": "Qorvexa",
         "application": app.name,
         "entry": "index.html",
         "routeManifest": "routes.json",
         "pageDirectory": "pages/",
         "runtimeDirectory": "runtime/",
+        "runtimeSource": if runtime_dir.is_some() { "project-override" } else { "compiler-embedded" },
         "historyFallback": ["netlify.toml", "vercel.json"],
     });
     let target_path = output_dir.join("browser.json");
