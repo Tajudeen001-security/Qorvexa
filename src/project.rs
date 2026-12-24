@@ -113,7 +113,7 @@ pub fn load_and_validate(path: &Path) -> Result<ValidatedProject, String> {
     let handlers_source = handlers_relative.as_ref()
         .map(|relative| resolve_project_file(root, relative, "handlers source"))
         .transpose()?;
-    let runtime_dir = runtime_relative.as_ref().map(|relative| {
+    let runtime_dir = runtime_relative.as_ref().map(|relative| -> Result<PathBuf, String> {
         let candidate = root.join(relative);
         let resolved = fs::canonicalize(&candidate)
             .map_err(|error| format!("cannot resolve project runtime directory '{}': {error}", candidate.display()))?;
