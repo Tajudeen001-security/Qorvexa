@@ -91,11 +91,13 @@ pub fn build_application(
         files.push(manifest_path);
     }
 
+    let page_route_count = routes.len();
+    let api_route_count = api_routes.len();
     let routes_manifest = serde_json::json!({
         "schemaVersion": 1,
         "application": app.name,
-        "routes": routes,
-        "apiRoutes": api_routes,
+        "routes": &routes,
+        "apiRoutes": &api_routes,
     });
     let routes_path = output_dir.join("routes.json");
     write_atomic(&routes_path, &serde_json::to_string_pretty(&routes_manifest).map_err(|error| error.to_string())?)?;
@@ -113,8 +115,8 @@ pub fn build_application(
         "source": app_source_path.to_string_lossy(),
         "artifacts": relative_files,
         "pageCount": seen_pages.len(),
-        "routeCount": routes.len(),
-        "apiRouteCount": api_routes.len(),
+        "routeCount": page_route_count,
+        "apiRouteCount": api_route_count,
     });
     let build_path = output_dir.join("build.json");
     write_atomic(&build_path, &serde_json::to_string_pretty(&build_manifest).map_err(|error| error.to_string())?)?;
@@ -124,7 +126,7 @@ pub fn build_application(
         application: app.name.clone(),
         output_dir: output_dir.to_path_buf(),
         page_count: seen_pages.len(),
-        route_count: routes.len(),
+        route_count: page_route_count,
         files,
     })
 }
@@ -179,6 +181,7 @@ pub fn build_browser_application_with_runtime(
 
     let mut page_map = serde_json::Map::new();
     for route in &app.routes {
+        if is_api_route_path(&route.path) { continue; }
         page_map.insert(route.handler.clone(), serde_json::Value::String(format!("/pages/{}.manifest.json", route.handler)));
     }
     let page_map_json = serde_json::to_string(&page_map).map_err(|error| error.to_string())?;
