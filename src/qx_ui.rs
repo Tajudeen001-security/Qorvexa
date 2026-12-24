@@ -2973,7 +2973,7 @@ mod tests {
     }
 
     fn logical_layout_rejects_invalid_viewports() {
-        let document = lower_component(&parse_component_source("component Empty { text(\\"Hi\\") }").unwrap());
+        let document = lower_component(&parse_component_source("component Empty { text(\"Hi\") }").unwrap());
         assert!(layout_document(&document, QxRect {
             x: 0.0, y: 0.0, width: f32::NAN, height: 100.0,
         }).is_err());
