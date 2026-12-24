@@ -102,13 +102,11 @@ pub fn load_and_validate(path: &Path) -> Result<ValidatedProject, String> {
     let target_names = targets.iter().map(String::as_str).collect::<Vec<_>>();
     let target_plan = target::plan_targets(&target_names)?;
 
-    let runtime_relative = match json.get("runtimeDir").and_then(serde_json::Value::as_str) {
-        Some(value) => Some(safe_relative_path(value, "runtimeDir")?),
-        None if targets.iter().any(|name| name == "web" || name == "browser") => {
-            Some(PathBuf::from("website/runtime"))
-        }
-        None => None,
-    };
+    // Browser runtime assets are bundled with the Qorvexa compiler by default.
+    // Projects may provide runtimeDir only when intentionally overriding them.
+    let runtime_relative = json.get("runtimeDir").and_then(serde_json::Value::as_str)
+        .map(|value| safe_relative_path(value, "runtimeDir"))
+        .transpose()?;
 
     let root = manifest_path.parent().ok_or_else(|| "project manifest has no parent directory".to_string())?;
     let app_source = resolve_project_file(root, &app_relative, "app source")?;
