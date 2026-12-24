@@ -2534,7 +2534,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn ui_session_presents_resizes_and_dispatches_interactive_state() {
         struct RecordingBackend { frames: Vec<QxRenderFrame> }
         impl QxRenderBackend for RecordingBackend {
