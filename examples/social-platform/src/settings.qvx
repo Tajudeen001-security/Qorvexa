@@ -1,0 +1,31 @@
+component SocialSettings {
+    state notifications: boolean = true
+    state private_profile: boolean = false
+    state display_name: string = "Gbadamosi Tajudeen"
+
+    column {
+        row {
+            text("Settings")
+            badge("ACCOUNT")
+        }
+        card {
+            text("Profile")
+            text_input("Display name","Your public name",display_name) {
+                required;
+                max_length(80);
+            }
+        }
+        card {
+            text("Privacy and notifications")
+            checkbox("Enable notifications",notifications)
+            checkbox("Private profile",private_profile)
+            text("These controls demonstrate typed local state. Server-side preferences need authenticated persistence.")
+        }
+        card {
+            text("Security")
+            link("Review active sessions","/settings/sessions")
+            link("Privacy policy","/privacy")
+            link("Back to profile","/profile")
+        }
+    }
+}
