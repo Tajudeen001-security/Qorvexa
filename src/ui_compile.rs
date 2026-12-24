@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn legacy_html_adapter_renders_image_with_alt_text() {
         let component = compile_component_source(r#"component Gallery { image("/hero.png", "Mountain") }"#).unwrap();
-        assert_eq!(component.render_html().unwrap(), "<div class=\\"qorvexa-component\\" data-qvx-component=\\"Gallery\\"><img src=\\"/hero.png\\" alt=\\"Mountain\\"></div>");
+        assert_eq!(component.render_html().unwrap(), "<div class=\"qorvexa-component\" data-qvx-component=\"Gallery\"><img src=\"/hero.png\" alt=\"Mountain\"></div>");
     }
 
     #[test]
