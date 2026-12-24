@@ -69,11 +69,17 @@ impl QxRasterImage {
         if max_value == 0 || max_value > 255 {
             return Err("PPM maximum sample must be between 1 and 255".into());
         }
-        let pixel_count = width.checked_mul(height)
+        let width_usize = usize::try_from(width)
+            .map_err(|_| "PPM width does not fit this platform".to_string())?;
+        let height_usize = usize::try_from(height)
+            .map_err(|_| "PPM height does not fit this platform".to_string())?;
+        let pixel_count = width_usize.checked_mul(height_usize)
             .ok_or_else(|| "PPM pixel count overflow".to_string())?;
         let rgb_len = pixel_count.checked_mul(3)
-            .ok_or_else(|| "PPM image size overflow".to_string())?;
-        let mut pixels = Vec::with_capacity(pixel_count * 4);
+            .ok_or_else(|| "PPM RGB buffer size overflow".to_string())?;
+        let rgba_len = pixel_count.checked_mul(4)
+            .ok_or_else(|| "PPM RGBA buffer size overflow".to_string())?;
+        let mut pixels = Vec::with_capacity(rgba_len);
         if magic == b"P3" {
             for index in 0..rgb_len {
                 let sample = ppm_number(bytes, &mut cursor, "color sample")?;
