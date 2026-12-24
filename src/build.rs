@@ -175,7 +175,7 @@ pub fn build_browser_application_with_runtime(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#090d18">
 <meta name="generator" content="Qorvexa compiler">
-<meta name="qorvexa-source-language" content="Qorvexa">
+        assert!(index.contains("name=\"qorvexa-source-language\" content=\"Qorvexa\""));
 <title>{title}</title>
 <link rel="stylesheet" href="/runtime/qorvexa-web.css">
 </head>
