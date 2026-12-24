@@ -1,0 +1,28 @@
+// API handler starter for JagX Social.
+// Run locally with: qorvexa project-serve qorvexa.project.json 127.0.0.1:3000
+struct QxHeader { name: string, value: string }
+struct QxResponse { status: integer, body: string, headers: list<QxHeader> }
+
+fn health(request) {
+    return QxResponse {
+        status: 200,
+        body: "{\"ok\":true,\"service\":\"jagx-social\",\"runtime\":\"qorvexa\"}",
+        headers: [QxHeader { name: "Content-Type", value: "application/json; charset=utf-8" }]
+    }
+}
+
+fn feed_data(request) {
+    return QxResponse {
+        status: 200,
+        body: "{\"items\":[],\"cursor\":null,\"note\":\"Connect authenticated persistent storage before returning user feed data.\"}",
+        headers: [QxHeader { name: "Content-Type", value: "application/json; charset=utf-8" }]
+    }
+}
+
+fn profile_data(request) {
+    return QxResponse {
+        status: 200,
+        body: "{\"profile\":null,\"note\":\"Connect an identity and data adapter before exposing profile data.\"}",
+        headers: [QxHeader { name: "Content-Type", value: "application/json; charset=utf-8" }]
+    }
+}
