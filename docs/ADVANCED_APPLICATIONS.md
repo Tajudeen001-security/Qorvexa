@@ -31,7 +31,7 @@ These definitions validate property names and types, apply defaults and validate
 
 ## 3. Social application example
 
-The repository includes [`examples/social_feed.qvx`](../examples/social_feed.qvx). It demonstrates a feed composition with search state, post cards, avatars, verification badges, like state, comments, responsive statistic cards and profile links.
+The repository includes [`examples/social_feed.qvx`](../examples/social_feed.qvx) and a [five-route social platform project](../examples/social-platform/README.md). The project declares Feed, Explore, Messages, Profile and Settings routes plus separate API handler declarations. The feed component demonstrates search state, post cards, avatars, verification badges, like state, comments, responsive statistic cards and profile links.
 
 The UI source is a starting point for a social product, not a working social network. A real social platform still needs authenticated users, authorization policies, durable post/comment/reaction storage, media upload, cursor pagination, abuse reporting, moderation, notification delivery, realtime transport and an API deployment adapter. The visual sample does not persist the like or comment to a server.
 
