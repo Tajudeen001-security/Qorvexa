@@ -298,6 +298,37 @@ impl QxRasterRenderer {
                 let text_bounds = QxRect { x: rect.x + side + 6.0, y: rect.y, width: (rect.width - side - 6.0).max(0.0), height: rect.height };
                 draw_text(image, text_bounds, label, self.theme.foreground);
             }
+            QxRenderPrimitive::Badge { label } => {
+                fill_rect(image, rect, self.theme.surface);
+                stroke_rect(image, rect, self.theme.accent);
+                draw_text(image, inset(rect, 4.0, 3.0), label, self.theme.accent);
+            }
+            QxRenderPrimitive::Avatar { source, label } => {
+                if let Some(source) = source {
+                    if let Some(asset) = self.assets.get(source) {
+                        draw_image_scaled(image, rect, asset);
+                    } else {
+                        fill_rect(image, rect, self.theme.surface);
+                        stroke_rect(image, rect, self.theme.border);
+                        draw_text(image, inset(rect, 3.0, 3.0), label, self.theme.muted);
+                    }
+                } else {
+                    fill_rect(image, rect, self.theme.accent);
+                    draw_text(image, inset(rect, 3.0, 3.0), label, self.theme.foreground);
+                }
+            }
+            QxRenderPrimitive::Divider => {
+                fill_rect(image, QxRect { x: rect.x, y: rect.y + (rect.height / 2.0), width: rect.width, height: 1.0 }, self.theme.border);
+            }
+            QxRenderPrimitive::Link { label, .. } => {
+                draw_text(image, rect, label, self.theme.accent);
+                fill_rect(image, QxRect { x: rect.x, y: rect.y + 9.0, width: (label.chars().count() as f32 * 6.0).min(rect.width), height: 1.0 }, self.theme.accent);
+            }
+            QxRenderPrimitive::Progress { value } => {
+                fill_rect(image, rect, self.theme.surface);
+                stroke_rect(image, rect, self.theme.border);
+                fill_rect(image, QxRect { x: rect.x, y: rect.y, width: rect.width * (*value as f32 / 100.0), height: rect.height }, self.theme.accent);
+            }
         }
     }
 }
