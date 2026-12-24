@@ -31,6 +31,12 @@
         "scopeName": "source.qorvexa",
         "path": "./syntaxes/qorvexa.tmLanguage.json"
       }
+    ],
+    "snippets": [
+      {
+        "language": "qorvexa",
+        "path": "./snippets/qorvexa.json"
+      }
     ]
   }
 }
