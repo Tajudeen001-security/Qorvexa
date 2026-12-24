@@ -602,9 +602,9 @@ integration step: native library compilation and emulator/physical-device
 rotation tests are still pending.
 
 
-## Shared application project manifest
+## Qorvexa-authored web applications\n\nWeb applications are authored in `.qvx` source and lowered by the Qorvexa compiler into typed UI manifests. The default browser adapter is bundled with the compiler, so application repositories do not need to copy or maintain the JavaScript runtime. A web build may contain generated JavaScript in its output because browsers execute JavaScript; generated target assets are not the source language. The build metadata identifies `sourceLanguage` as `Qorvexa`. The browser backend remains experimental; see [Project Manifest](docs/PROJECT_MANIFEST.md) for the exact workflow and maturity limits.\n\n## Shared application project manifest
 
-Qorvexa now has a versioned JSON project manifest so one project can declare its shared application source, optional backend handlers, runtime directory and intended targets.
+Qorvexa now has a versioned JSON project manifest so one project can declare its shared application source, optional backend handlers, an optional browser-runtime override and intended targets.
 
 Example:
 
@@ -615,7 +615,6 @@ Example:
   "version": "1.0.0",
   "appSource": "src/app.qvx",
   "handlersSource": "src/handlers.qvx",
-  "runtimeDir": "website/runtime",
   "targets": ["web", "server", "android", "ios", "desktop"]
 }
 ```
@@ -629,7 +628,7 @@ qorvexa project-serve qorvexa.project.json
 qorvexa dev qorvexa.project.json
 ```
 
-The validator checks manifest fields, target names, application declarations, optional handler bindings and project-contained paths (including symlink escape checks). It produces a target plan; it does not claim to build all selected targets. See [docs/PROJECT_MANIFEST.md](docs/PROJECT_MANIFEST.md) for the schema and current target maturity. The manifest-driven backend command runs the declared server handlers through the experimental HTTP host; it defaults to loopback and retains graceful shutdown. See the project manifest guide for its safety limits. The `dev` command builds the browser bundle and runs a local static frontend host alongside the backend, stopping both together on Ctrl-C. It watches app, route-component and browser-runtime files, rebuilds and refreshes the browser automatically without restarting the API. Backend handler and route declaration edits are validated and swapped into the running API for subsequent requests without rebinding the listener; invalid edits leave the last valid API version active. This remains a development host without production hardening.
+The validator checks manifest fields, target names, application declarations, optional handler bindings and project-contained paths (including symlink escape checks). The compiler bundles the default browser runtime; set `runtimeDir` only to override it. It produces a target plan; it does not claim to build all selected targets. See [docs/PROJECT_MANIFEST.md](docs/PROJECT_MANIFEST.md) for the schema and current target maturity. The manifest-driven backend command runs the declared server handlers through the experimental HTTP host; it defaults to loopback and retains graceful shutdown. See the project manifest guide for its safety limits. The `dev` command builds the browser bundle and runs a local static frontend host alongside the backend, stopping both together on Ctrl-C. It watches app and route-component files (plus browser-runtime files when a project override is configured), rebuilds and refreshes the browser automatically without restarting the API. Backend handler and route declaration edits are validated and swapped into the running API for subsequent requests without rebinding the listener; invalid edits leave the last valid API version active. This remains a development host without production hardening.
 
 ## Universal, single-source application direction
 
