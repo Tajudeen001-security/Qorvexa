@@ -1,0 +1,63 @@
+{
+  "Qorvexa function": {
+    "prefix": "qxf",
+    "body": [
+      "fn ${1:name}(${2:value}: ${3:integer}) -> ${4:integer} {",
+      "    ${0:return ${2:value}}",
+      "}"
+    ],
+    "description": "Declare a Qorvexa function"
+  },
+  "Qorvexa component": {
+    "prefix": "qxc",
+    "body": [
+      "component ${1:Name} {",
+      "    state ${2:count}: integer = 0",
+      "",
+      "    surface {",
+      "        column {",
+      "            text(\"${3:Hello from Qorvexa}\")",
+      "        }",
+      "    }",
+      "}"
+    ],
+    "description": "Create a Qorvexa UI component"
+  },
+  "Qorvexa application": {
+    "prefix": "qxa",
+    "body": [
+      "application ${1:AppName} {",
+      "    use qx.ui",
+      "    use qx.navigation",
+      "    use qx.server",
+      "",
+      "    route GET \"/\" => ${2:home}",
+      "}"
+    ],
+    "description": "Declare a Qorvexa application and routes"
+  },
+  "Qorvexa button event": {
+    "prefix": "qxb",
+    "body": [
+      "button(\"${1:Continue}\") {",
+      "    on click {",
+      "        ${0:count = count + 1}",
+      "    }",
+      "}"
+    ],
+    "description": "Add a Qorvexa button with a click handler"
+  },
+  "Qorvexa backend handler": {
+    "prefix": "qxh",
+    "body": [
+      "fn ${1:health}(request) {",
+      "    return QxResponse {",
+      "        status: 200,",
+      "        body: \"${2:ok}\",",
+      "        headers: []",
+      "    }",
+      "}"
+    ],
+    "description": "Create a Qorvexa backend handler"
+  }
+}
