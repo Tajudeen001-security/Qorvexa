@@ -1,0 +1,44 @@
+component SocialProfile {
+    state following: boolean = false
+
+    column {
+        card {
+            row {
+                avatar("Gbadamosi Tajudeen")
+                column {
+                    text("Gbadamosi Tajudeen")
+                    badge("Verified")
+                    text("@jagx_builder")
+                }
+            }
+            text("Building tools for developers, creators and communities.")
+            row {
+                button("Follow") {
+                    on click { following = true }
+                }
+                badge("Founder")
+            }
+            grid {
+                card {
+                    text("2.4K")
+                    text("Followers")
+                }
+                card {
+                    text("310")
+                    text("Following")
+                }
+                card {
+                    text("86")
+                    text("Posts")
+                }
+            }
+            progress(72)
+            text("Profile completion")
+        }
+        card {
+            text("About")
+            text("Developer, product builder and language ecosystem designer.")
+            link("Back to feed","/")
+        }
+    }
+}
