@@ -2413,7 +2413,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn ordinary_keyboard_and_pointer_interactions_emit_accessibility_events() {
         struct RecordingBackend;
         impl QxRenderBackend for RecordingBackend {
@@ -2466,7 +2465,6 @@ mod tests {
         assert_eq!(activated[1].label.as_deref(), Some("Continue"));
     }
 
-    #[test]
     #[test]
     fn accessibility_metadata_survives_semantic_frame_lowering() {
         let source = r#"
@@ -2570,7 +2568,6 @@ mod tests {
         assert_eq!(backend.frames.len(), 3);
     }
 
-    #[test]
     #[test]
     fn presented_frame_carries_focus_cursor_and_selection_metadata() {
         struct CaptureBackend { frame: Option<QxRenderFrame> }
@@ -2959,6 +2956,7 @@ mod tests {
         assert_eq!(session.text_selection(), Some(1..4));
     }
 
+    #[test]
     fn ui_session_rejects_invalid_resize_without_losing_previous_viewport() {
         let document = lower_component(&parse_component_source(
             r#"component Panel { text("Ready") }"#,
@@ -2971,6 +2969,7 @@ mod tests {
         assert_eq!(session.viewport().width, 100.0);
     }
 
+    #[test]
     fn logical_layout_rejects_invalid_viewports() {
         let document = lower_component(&parse_component_source("component Empty { text(\"Hi\") }").unwrap());
         assert!(layout_document(&document, QxRect {
