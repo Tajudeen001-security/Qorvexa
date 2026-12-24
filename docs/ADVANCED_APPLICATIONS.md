@@ -43,6 +43,7 @@ The new `src/ai.rs` module provides a provider-neutral AI boundary:
 - Provider adapter trait for hosted or local model runtimes.
 - Tool calls are returned as data. The client does **not** execute tools automatically.
 - Returned tool calls must belong to the requested tool list and configured policy.
+- Optional incremental streaming returns request-bound text chunks and enforces cumulative output-byte and token budgets; providers that do not implement streaming fail explicitly.
 
 A host implements `QxAiProvider` to connect an approved model endpoint. The provider implementation is responsible for HTTPS/TLS, API credentials from a secret store, request deadlines, cancellation, provider retries, streaming and model-specific wire formats. No hosted model provider or model weights are bundled with Qorvexa yet.
 
