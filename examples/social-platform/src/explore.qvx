@@ -1,0 +1,58 @@
+component SocialExplore {
+    state query: string = ""
+
+    column {
+        row {
+            text("Explore")
+            badge("DISCOVER")
+        }
+        text_input("Search topics","People, tags and communities",query) {
+            max_length(120);
+        }
+        text("Trending topics")
+        grid {
+            card {
+                badge("TECHNOLOGY")
+                text("Qorvexa")
+                text("Language engineering and cross-platform apps")
+                link("Explore Qorvexa","/explore?q=qorvexa")
+            }
+            card {
+                badge("COMMUNITY")
+                text("Creators")
+                text("People building and sharing their work")
+                link("Meet creators","/explore?q=creators")
+            }
+            card {
+                badge("AI")
+                text("Applied AI")
+                text("Useful assistants, tools and research")
+                link("Explore AI","/explore?q=ai")
+            }
+        }
+        scroll {
+            card {
+                row {
+                    avatar("Ada Okafor")
+                    column {
+                        text("Ada Okafor")
+                        badge("Creator")
+                    }
+                }
+                text("Three product design principles I use when building useful applications: clear hierarchy, accessible interactions and honest loading states.")
+                link("Open profile","/profile")
+            }
+            card {
+                row {
+                    avatar("JagX Labs")
+                    column {
+                        text("JagX Labs")
+                        badge("Official")
+                    }
+                }
+                text("A new developer preview is available. We are improving reusable components, AI contracts and realtime boundaries.")
+                link("Read update","/")
+            }
+        }
+    }
+}
