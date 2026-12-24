@@ -21,10 +21,10 @@ pub enum QxValue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WidgetKind { Surface, Button, Text, Image, TextInput, Checkbox }
+pub enum WidgetKind { Surface, Button, Text, Image, TextInput, Checkbox, Badge, Avatar, Divider, Link, Progress }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutMode { Flow, Row, Column, Overlay }
+pub enum LayoutMode { Flow, Row, Column, Overlay, Card, Grid, Scroll }
 
 /// A rectangle in logical, device-independent UI coordinates.
 /// A measured intrinsic size in logical UI units.
@@ -214,6 +214,30 @@ fn layout_widget(
         return Ok(());
     }
 
+    if widget.layout == LayoutMode::Grid {
+        let columns = 2usize.min(count);
+        let rows = (count + columns - 1) / columns;
+        let cell_width = (inner.width - config.gap * columns.saturating_sub(1) as f32) / columns as f32;
+        let cell_height = (inner.height - config.gap * rows.saturating_sub(1) as f32) / rows as f32;
+        if !cell_width.is_finite() || !cell_height.is_finite() || cell_width < 0.0 || cell_height < 0.0 {
+            return Err(QxUiError("grid geometry is invalid".into()));
+        }
+        for (index, child) in widget.children.iter().enumerate() {
+            let column = index % columns;
+            let row = index / columns;
+            let child_bounds = QxRect {
+                x: inner.x + column as f32 * (cell_width + config.gap),
+                y: inner.y + row as f32 * (cell_height + config.gap),
+                width: cell_width,
+                height: cell_height,
+            };
+            path.push(index);
+            layout_widget(child, child_bounds, config, path, output)?;
+            path.pop();
+        }
+        return Ok(());
+    }
+
     let horizontal = widget.layout == LayoutMode::Row;
     let extent = if horizontal { inner.width } else { inner.height };
     let cross_extent = if horizontal { inner.height } else { inner.width };
@@ -286,7 +310,7 @@ fn layout_widget(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccessibilityRole { Application, Group, Button, Text, TextInput, Checkbox, Image }
+pub enum AccessibilityRole { Application, Group, Button, Text, TextInput, Checkbox, Image, Link, ProgressBar, Separator }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QxAccessibility {
@@ -1759,6 +1783,31 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
             QxWidget { kind: WidgetKind::Text, layout: LayoutMode::Flow, role: "text", accessibility: QxAccessibility { role: AccessibilityRole::Text, label: match &value { QxValue::String(text) => Some(text.clone()), _ => None }, focusable: false, ..QxAccessibility::default() },
                 value: Some(value), children: Vec::new(), event_bindings: Vec::new() }
         }
+        UiElement::Badge { label } => QxWidget {
+            kind: WidgetKind::Badge, layout: LayoutMode::Flow, role: "badge",
+            accessibility: QxAccessibility { role: AccessibilityRole::Text, label: Some(label.clone()), focusable: false, ..QxAccessibility::default() },
+            value: Some(QxValue::String(label.clone())), children: Vec::new(), event_bindings: Vec::new(),
+        },
+        UiElement::Avatar { label, source } => QxWidget {
+            kind: WidgetKind::Avatar, layout: LayoutMode::Flow, role: "avatar",
+            accessibility: QxAccessibility { role: AccessibilityRole::Image, label: Some(label.clone()), focusable: false, ..QxAccessibility::default() },
+            value: source.clone().map(QxValue::String), children: Vec::new(), event_bindings: Vec::new(),
+        },
+        UiElement::Divider => QxWidget {
+            kind: WidgetKind::Divider, layout: LayoutMode::Flow, role: "divider",
+            accessibility: QxAccessibility { role: AccessibilityRole::Separator, label: Some("Section divider".into()), focusable: false, ..QxAccessibility::default() },
+            value: None, children: Vec::new(), event_bindings: Vec::new(),
+        },
+        UiElement::Link { label, href } => QxWidget {
+            kind: WidgetKind::Link, layout: LayoutMode::Flow, role: "link",
+            accessibility: QxAccessibility { role: AccessibilityRole::Link, label: Some(label.clone()), focusable: true, ..QxAccessibility::default() },
+            value: Some(QxValue::String(href.clone())), children: Vec::new(), event_bindings: Vec::new(),
+        },
+        UiElement::Progress { value } => QxWidget {
+            kind: WidgetKind::Progress, layout: LayoutMode::Flow, role: "progress",
+            accessibility: QxAccessibility { role: AccessibilityRole::ProgressBar, label: Some("Progress".into()), focusable: false, ..QxAccessibility::default() },
+            value: Some(QxValue::Integer(*value)), children: Vec::new(), event_bindings: Vec::new(),
+        },
         UiElement::Container { layout, children } => QxWidget {
             kind: WidgetKind::Surface,
             layout: match layout {
@@ -1766,8 +1815,12 @@ fn lower_elements(elements: &[UiElement]) -> Vec<QxWidget> {
                 UiLayoutKind::Row => LayoutMode::Row,
                 UiLayoutKind::Column => LayoutMode::Column,
                 UiLayoutKind::Overlay => LayoutMode::Overlay,
+                UiLayoutKind::Card => LayoutMode::Card,
+                UiLayoutKind::Grid => LayoutMode::Grid,
+                UiLayoutKind::Scroll => LayoutMode::Scroll,
             },
-            role: "layout-container", accessibility: QxAccessibility { role: AccessibilityRole::Group, label: None, focusable: false, ..QxAccessibility::default() }, value: None,
+            role: if *layout == UiLayoutKind::Card { "card" } else { "layout-container" },
+            accessibility: QxAccessibility { role: AccessibilityRole::Group, label: None, focusable: false, ..QxAccessibility::default() }, value: None,
             children: lower_elements(children), event_bindings: Vec::new(),
         },
     }).collect()
@@ -1791,6 +1844,11 @@ pub enum QxRenderPrimitive {
     Image { source: String, alt: String },
     TextInput { value: String, label: String, placeholder: Option<String> },
     Checkbox { checked: bool, label: String },
+    Badge { label: String },
+    Avatar { source: Option<String>, label: String },
+    Divider,
+    Link { label: String, href: String },
+    Progress { value: u8 },
 }
 
 /// One positioned, accessible node in a renderer-independent frame.
@@ -1921,6 +1979,26 @@ pub fn build_render_frame(
                 };
                 QxRenderPrimitive::Checkbox { checked, label }
             }
+            WidgetKind::Badge => QxRenderPrimitive::Badge {
+                label: widget.value.as_ref().and_then(|value| match value { QxValue::String(text) => Some(text.clone()), _ => None }).unwrap_or(label),
+            },
+            WidgetKind::Avatar => QxRenderPrimitive::Avatar {
+                source: widget.value.as_ref().and_then(|value| match value { QxValue::String(source) => Some(source.clone()), _ => None }),
+                label,
+            },
+            WidgetKind::Divider => QxRenderPrimitive::Divider,
+            WidgetKind::Link => {
+                let href = widget.value.as_ref().and_then(|value| match value { QxValue::String(href) => Some(href.clone()), _ => None })
+                    .ok_or_else(|| QxUiError("link widget is missing its destination".into()))?;
+                QxRenderPrimitive::Link { label, href }
+            }
+            WidgetKind::Progress => {
+                let value = match &widget.value {
+                    Some(QxValue::Integer(value)) if (0..=100).contains(value) => *value as u8,
+                    _ => return Err(QxUiError("progress widget value must be an integer from 0 to 100".into())),
+                };
+                QxRenderPrimitive::Progress { value }
+            }
         };
         commands.push(QxRenderCommand {
             path: path.clone(),
@@ -1945,7 +2023,9 @@ pub fn build_render_frame(
             QxRenderPrimitive::Button { label } => Some(label.clone()),
             QxRenderPrimitive::TextInput { value, .. } => Some(value.clone()),
             QxRenderPrimitive::Checkbox { checked, .. } => Some(if *checked { "checked" } else { "not checked" }.to_owned()),
-            QxRenderPrimitive::Image { .. } | QxRenderPrimitive::Surface => None,
+            QxRenderPrimitive::Badge { label } | QxRenderPrimitive::Avatar { label, .. } | QxRenderPrimitive::Link { label, .. } => Some(label.clone()),
+            QxRenderPrimitive::Progress { value } => Some(format!("{value}%")),
+            QxRenderPrimitive::Divider | QxRenderPrimitive::Image { .. } | QxRenderPrimitive::Surface => None,
         };
         QxAccessibilityNode {
             path: command.path.clone(),
@@ -2015,12 +2095,20 @@ pub fn document_to_json(document: &QxUiDocument) -> Result<String, QxUiError> {
             WidgetKind::Image => "image",
             WidgetKind::TextInput => "textInput",
             WidgetKind::Checkbox => "checkbox",
+            WidgetKind::Badge => "badge",
+            WidgetKind::Avatar => "avatar",
+            WidgetKind::Divider => "divider",
+            WidgetKind::Link => "link",
+            WidgetKind::Progress => "progress",
         };
         let layout = match node.layout {
             LayoutMode::Flow => "flow",
             LayoutMode::Row => "row",
             LayoutMode::Column => "column",
             LayoutMode::Overlay => "overlay",
+            LayoutMode::Card => "card",
+            LayoutMode::Grid => "grid",
+            LayoutMode::Scroll => "scroll",
         };
         let accessibility_role = match node.accessibility.role {
             AccessibilityRole::Application => "application",
@@ -2030,6 +2118,9 @@ pub fn document_to_json(document: &QxUiDocument) -> Result<String, QxUiError> {
             AccessibilityRole::TextInput => "textInput",
             AccessibilityRole::Checkbox => "checkbox",
             AccessibilityRole::Image => "image",
+            AccessibilityRole::Link => "link",
+            AccessibilityRole::ProgressBar => "progressbar",
+            AccessibilityRole::Separator => "separator",
         };
         let events = node.event_bindings.iter().map(|binding| {
             let operation = match &binding.operation {
@@ -2492,6 +2583,49 @@ mod tests {
         assert!(node.required);
         assert!(node.invalid);
         assert_eq!(node.live_region, QxLiveRegion::Assertive);
+    }
+
+    #[test]
+    fn rich_social_widgets_lower_to_accessible_semantic_render_primitives() {
+        let source = r#"
+            component FeedCard {
+                avatar("Jane Doe", "/avatars/jane.png")
+                badge("Verified")
+                link("Open profile", "/users/jane")
+                progress(75)
+                divider()
+            }
+        "#;
+        let component = crate::ui_dsl::parse_component_source(source).unwrap();
+        let document = lower_component(&component);
+        let runtime = QxUiRuntime::new(document).unwrap();
+        let resolved = runtime.resolved_document().unwrap();
+        let layout = layout_document(&resolved, QxRect { x: 0.0, y: 0.0, width: 360.0, height: 240.0 }).unwrap();
+        let frame = build_render_frame(&resolved, &layout).unwrap();
+        assert!(frame.commands.iter().any(|command| matches!(&command.primitive,
+            QxRenderPrimitive::Avatar { source: Some(source), label } if source == "/avatars/jane.png" && label == "Jane Doe")));
+        assert!(frame.commands.iter().any(|command| matches!(&command.primitive,
+            QxRenderPrimitive::Badge { label } if label == "Verified")));
+        assert!(frame.commands.iter().any(|command| matches!(&command.primitive,
+            QxRenderPrimitive::Link { label, href } if label == "Open profile" && href == "/users/jane")));
+        assert!(frame.commands.iter().any(|command| matches!(&command.primitive,
+            QxRenderPrimitive::Progress { value: 75 })));
+        assert!(frame.commands.iter().any(|command| matches!(&command.primitive, QxRenderPrimitive::Divider)));
+        assert!(frame.accessibility_nodes.iter().any(|node| node.role == AccessibilityRole::Link && node.focusable));
+    }
+
+    #[test]
+    fn grid_layout_places_items_in_two_columns() {
+        let component = crate::ui_dsl::parse_component_source(
+            "component Dashboard { grid { card { text(\"A\") } card { text(\"B\") } card { text(\"C\") } } }"
+        ).unwrap();
+        let document = lower_component(&component);
+        let layout = layout_document(&document, QxRect { x: 0.0, y: 0.0, width: 300.0, height: 300.0 }).unwrap();
+        let first = layout.boxes.iter().find(|item| item.path == vec![0, 0]).unwrap();
+        let second = layout.boxes.iter().find(|item| item.path == vec![0, 1]).unwrap();
+        let third = layout.boxes.iter().find(|item| item.path == vec![0, 2]).unwrap();
+        assert!(second.bounds.x > first.bounds.x);
+        assert!(third.bounds.y > first.bounds.y);
     }
 
     #[test]
