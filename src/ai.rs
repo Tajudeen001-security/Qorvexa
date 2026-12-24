@@ -66,6 +66,71 @@ pub struct QxAiResponse {
     pub usage: QxAiUsage,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxAiStreamChunk {
+    pub request_id: String,
+    pub text_delta: String,
+    /// Token usage delta for this chunk, not a cumulative counter.
+    pub output_tokens: usize,
+    pub finished: bool,
+}
+
+/// Incremental provider output. Adapters must honor cancellation and deadlines
+/// while awaiting the next chunk.
+pub trait QxAiTokenStream: Send {
+    fn next<'a>(&'a mut self) -> QxFuture<'a, Result<Option<QxAiStreamChunk>, QxAiError>>;
+}
+
+pub struct QxAiStreamSession<'a> {
+    pub request_id: String,
+    pub model: String,
+    pub chunks: Box<dyn QxAiTokenStream + 'a>,
+}
+
+/// Client-side stream guard. It checks request identity and cumulative resource
+/// budgets before a chunk is exposed to application code.
+pub struct QxAiStreamGuard<'a> {
+    request_id: String,
+    chunks: Box<dyn QxAiTokenStream + 'a>,
+    max_output_bytes: usize,
+    max_output_tokens: usize,
+    output_bytes: usize,
+    output_tokens: usize,
+    finished: bool,
+}
+
+impl QxAiStreamGuard<'_> {
+    pub async fn next(&mut self) -> Result<Option<QxAiStreamChunk>, QxAiError> {
+        if self.finished { return Ok(None); }
+        let Some(chunk) = self.chunks.next().await? else {
+            self.finished = true;
+            return Ok(None);
+        };
+        if chunk.request_id != self.request_id {
+            self.finished = true;
+            return Err(QxAiError("AI stream chunk belongs to a different request".into()));
+        }
+        self.output_bytes = self.output_bytes.checked_add(chunk.text_delta.len())
+            .ok_or_else(|| QxAiError("AI stream byte count overflow".into()))?;
+        self.output_tokens = self.output_tokens.checked_add(chunk.output_tokens)
+            .ok_or_else(|| QxAiError("AI stream token count overflow".into()))?;
+        if self.output_bytes > self.max_output_bytes {
+            self.finished = true;
+            return Err(QxAiError("AI stream exceeds the configured output byte limit".into()));
+        }
+        if self.output_tokens > self.max_output_tokens {
+            self.finished = true;
+            return Err(QxAiError("AI stream exceeds the configured output token limit".into()));
+        }
+        if chunk.finished { self.finished = true; }
+        Ok(Some(chunk))
+    }
+
+    pub fn output_bytes(&self) -> usize { self.output_bytes }
+    pub fn output_tokens(&self) -> usize { self.output_tokens }
+}
+
+
 /// Explicit resource and capability limits around a provider integration.
 /// Empty model/tool allowlists deny all models/tools until configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +161,14 @@ impl Default for QxAiPolicy {
 /// Adapter boundary for hosted or local model runtimes.
 pub trait QxAiProvider: Send + Sync {
     fn complete<'a>(&'a self, request: QxAiRequest) -> QxFuture<'a, Result<QxAiResponse, QxAiError>>;
+
+    /// Optional incremental output. Providers that do not implement streaming
+    /// fail closed instead of buffering a fake stream.
+    fn stream<'a>(&'a self, _request: QxAiRequest) -> QxFuture<'a, Result<QxAiStreamSession<'a>, QxAiError>> {
+        Box::pin(async {
+            Err(QxAiError("streaming is not supported by this AI provider adapter".into()))
+        })
+    }
 }
 
 /// Validated Qorvexa AI client. Tool calls are returned as data; they are never
@@ -168,6 +241,30 @@ impl<P: QxAiProvider> QxAiClient<P> {
             }
         }
         Ok(())
+    }
+
+    /// Start provider streaming after applying the same request/model/tool policy
+    /// used by complete(). Chunks are checked before being returned.
+    pub async fn stream<'a>(&'a self, request: QxAiRequest) -> Result<QxAiStreamGuard<'a>, QxAiError> {
+        self.validate_request(&request)?;
+        let requested_model = request.model.clone();
+        let max_output_tokens = request.max_output_tokens;
+        let session = self.provider.stream(request).await?;
+        if session.request_id.trim().is_empty() {
+            return Err(QxAiError("AI streaming provider returned an empty request ID".into()));
+        }
+        if session.model != requested_model || !self.policy.allowed_models.contains(&session.model) {
+            return Err(QxAiError("AI streaming provider returned a model outside the requested allowlist".into()));
+        }
+        Ok(QxAiStreamGuard {
+            request_id: session.request_id,
+            chunks: session.chunks,
+            max_output_bytes: self.policy.max_output_bytes,
+            max_output_tokens,
+            output_bytes: 0,
+            output_tokens: 0,
+            finished: false,
+        })
     }
 
     pub async fn complete(&self, request: QxAiRequest) -> Result<QxAiResponse, QxAiError> {
@@ -247,6 +344,55 @@ mod tests {
             }],
             response_schema: None,
         }
+    }
+
+    struct FakeStream {
+        chunks: std::collections::VecDeque<QxAiStreamChunk>,
+    }
+
+    impl QxAiTokenStream for FakeStream {
+        fn next<'a>(&'a mut self) -> QxFuture<'a, Result<Option<QxAiStreamChunk>, QxAiError>> {
+            let chunk = self.chunks.pop_front();
+            Box::pin(async move { Ok(chunk) })
+        }
+    }
+
+    struct StreamingProvider;
+
+    impl QxAiProvider for StreamingProvider {
+        fn complete<'a>(&'a self, _request: QxAiRequest) -> QxFuture<'a, Result<QxAiResponse, QxAiError>> {
+            Box::pin(async { Err(QxAiError("not used in this test".into())) })
+        }
+
+        fn stream<'a>(&'a self, _request: QxAiRequest) -> QxFuture<'a, Result<QxAiStreamSession<'a>, QxAiError>> {
+            let chunks = FakeStream {
+                chunks: vec![
+                    QxAiStreamChunk { request_id: "stream-1".into(), text_delta: "Hello ".into(), output_tokens: 2, finished: false },
+                    QxAiStreamChunk { request_id: "stream-1".into(), text_delta: "Qorvexa".into(), output_tokens: 3, finished: true },
+                ].into(),
+            };
+            Box::pin(async move {
+                Ok(QxAiStreamSession {
+                    request_id: "stream-1".into(),
+                    model: "jagx-test-model".into(),
+                    chunks: Box::new(chunks),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn ai_stream_delivers_incremental_chunks_with_bounded_usage() {
+        let client = QxAiClient::new(StreamingProvider, policy()).unwrap();
+        let mut stream = client.stream(request()).await.unwrap();
+        let first = stream.next().await.unwrap().unwrap();
+        assert_eq!(first.text_delta, "Hello ");
+        assert_eq!(stream.output_tokens(), 2);
+        let second = stream.next().await.unwrap().unwrap();
+        assert_eq!(second.text_delta, "Qorvexa");
+        assert_eq!(stream.output_tokens(), 5);
+        assert!(stream.next().await.unwrap().is_none());
+        assert!(stream.next().await.unwrap().is_none());
     }
 
     #[test]
