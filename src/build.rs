@@ -59,7 +59,16 @@ pub fn build_application(
     let mut routes = Vec::new();
     let mut files = Vec::new();
 
+    let mut api_routes = Vec::new();
     for route in &app.routes {
+        if is_api_route_path(&route.path) {
+            api_routes.push(serde_json::json!({
+                "method": route.method.as_str(),
+                "path": route.path,
+                "handler": route.handler,
+            }));
+            continue;
+        }
         routes.push(serde_json::json!({
             "method": route.method.as_str(),
             "path": route.path,
@@ -86,6 +95,7 @@ pub fn build_application(
         "schemaVersion": 1,
         "application": app.name,
         "routes": routes,
+        "apiRoutes": api_routes,
     });
     let routes_path = output_dir.join("routes.json");
     write_atomic(&routes_path, &serde_json::to_string_pretty(&routes_manifest).map_err(|error| error.to_string())?)?;
@@ -103,7 +113,8 @@ pub fn build_application(
         "source": app_source_path.to_string_lossy(),
         "artifacts": relative_files,
         "pageCount": seen_pages.len(),
-        "routeCount": app.routes.len(),
+        "routeCount": routes.len(),
+        "apiRouteCount": api_routes.len(),
     });
     let build_path = output_dir.join("build.json");
     write_atomic(&build_path, &serde_json::to_string_pretty(&build_manifest).map_err(|error| error.to_string())?)?;
@@ -113,9 +124,13 @@ pub fn build_application(
         application: app.name.clone(),
         output_dir: output_dir.to_path_buf(),
         page_count: seen_pages.len(),
-        route_count: app.routes.len(),
+        route_count: routes.len(),
         files,
     })
+}
+
+fn is_api_route_path(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
 }
 
 fn html_escape(value: &str) -> String {
@@ -240,6 +255,7 @@ mod tests {
         let routes: serde_json::Value = serde_json::from_str(&fs::read_to_string(output.join("routes.json")).unwrap()).unwrap();
         assert_eq!(routes["application"], "QorvexaAcademy");
         assert_eq!(routes["routes"].as_array().unwrap().len(), 3);
+        assert_eq!(routes["apiRoutes"].as_array().unwrap().len(), 0);
         let home: serde_json::Value = serde_json::from_str(&fs::read_to_string(output.join("pages/academy_home.manifest.json")).unwrap()).unwrap();
         assert_eq!(home["component"], "AcademyHome");
         let metadata: serde_json::Value = serde_json::from_str(&fs::read_to_string(output.join("build.json")).unwrap()).unwrap();
@@ -279,6 +295,7 @@ mod tests {
         let _ = fs::remove_dir_all(&output);
         let report = build_browser_application_with_runtime(&app, app_path, &output, None).unwrap();
         assert_eq!(report.page_count, 3);
+        assert_eq!(report.route_count, 3);
 
         let index = fs::read_to_string(output.join("index.html")).unwrap();
         assert!(index.contains("name=\"qorvexa-source-language\" content=\"Qorvexa\""));
@@ -292,6 +309,51 @@ mod tests {
         assert_eq!(metadata["sourceLanguage"], "Qorvexa");
         assert_eq!(metadata["runtimeSource"], "compiler-embedded");
         let _ = fs::remove_dir_all(output);
+    }
+
+    #[test]
+    fn web_build_separates_api_handlers_from_browser_page_components() {
+        let base = std::env::temp_dir().join(format!("qorvexa-api-page-separation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let source_dir = base.join("src");
+        fs::create_dir_all(&source_dir).unwrap();
+
+        let app_source = r#"application Mixed {
+    route GET "/" => home
+    route GET "/api/health" => health
+}"#;
+        let app_path = source_dir.join("app.qvx");
+        fs::write(&app_path, app_source).unwrap();
+        fs::write(
+            source_dir.join("home.qvx"),
+            "component Home { surface { text(\"Welcome\") } }",
+        ).unwrap();
+        fs::write(
+            source_dir.join("health.qvx"),
+            "fn health(request) { return \"ok\" }",
+        ).unwrap();
+
+        let app = framework::parse_application_source(app_source).unwrap();
+        let output = base.join("dist");
+        let report = build_application(&app, &app_path, &output).unwrap();
+        assert_eq!(report.page_count, 1);
+        assert_eq!(report.route_count, 1);
+        assert!(output.join("pages/home.manifest.json").is_file());
+        assert!(!output.join("pages/health.manifest.json").exists());
+
+        let routes: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(output.join("routes.json")).unwrap()
+        ).unwrap();
+        assert_eq!(routes["routes"].as_array().unwrap().len(), 1);
+        assert_eq!(routes["apiRoutes"].as_array().unwrap().len(), 1);
+        assert_eq!(routes["apiRoutes"][0]["path"], "/api/health");
+
+        let metadata: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(output.join("build.json")).unwrap()
+        ).unwrap();
+        assert_eq!(metadata["routeCount"], 1);
+        assert_eq!(metadata["apiRouteCount"], 1);
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]
