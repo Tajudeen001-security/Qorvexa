@@ -726,6 +726,7 @@ mod tests {
                     role: crate::qx_ui::AccessibilityRole::Image,
                     label: Some("logo".into()),
                     focusable: false,
+                    ..crate::qx_ui::QxAccessibility::default()
                 },
             }],
         };
@@ -816,13 +817,9 @@ mod tests {
                     role: crate::qx_ui::AccessibilityRole::TextInput,
                     label: Some("Value".into()),
                     focusable: true,
+                    ..crate::qx_ui::QxAccessibility::default()
                 },
             }],
-            focused_path: Some(vec![0]),
-            cursor_byte: Some(2),
-            selection: Some(1..3),
-            text_scroll_lines: 0,
-            accessibility_nodes: Vec::new(),
         };
         renderer.submit_frame(&frame).unwrap();
         let image = renderer.image().unwrap();
@@ -867,6 +864,7 @@ mod tests {
             component_name: "clip".into(),
             viewport: QxRect { x: 0.0, y: 0.0, width: 16.0, height: 16.0 },
             commands: Vec::new(),
+            accessibility_nodes: Vec::new(),
             focused_path: None,
             cursor_byte: None,
             selection: None,
