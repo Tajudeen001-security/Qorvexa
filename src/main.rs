@@ -945,7 +945,7 @@ fn run() -> Result<(), String> {
         let frame = qx_ui::build_render_frame(&resolved, &layout)
             .map_err(|error| format!("{source_path}: render frame error: {error}"))?;
         let mut renderer = qx_raster::QxRasterRenderer::default();
-        qx_raster::QxRenderBackend::submit_frame(&mut renderer, &frame)
+        qx_ui::QxRenderBackend::submit_frame(&mut renderer, &frame)
             .map_err(|error| format!("{source_path}: raster render error: {error}"))?;
         let image = renderer.image()
             .ok_or_else(|| "Qorvexa renderer did not produce an image".to_string())?;
