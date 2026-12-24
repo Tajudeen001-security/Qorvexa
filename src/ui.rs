@@ -79,7 +79,7 @@ impl std::error::Error for UiError {}
 
 const ALLOWED_ATTRIBUTES: &[&str] = &[
     "id", "class", "title", "role", "aria-label", "aria-labelledby",
-    "aria-describedby", "aria-hidden", "type", "name", "value",
+    "aria-describedby", "aria-hidden", "aria-valuemin", "aria-valuemax", "aria-valuenow", "type", "name", "value",
     "placeholder", "required", "disabled", "checked", "for",
     "href", "src", "alt", "width", "height", "loading",
     "target", "rel", "autocomplete", "data-qvx-component",
