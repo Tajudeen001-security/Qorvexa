@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "name": "jagx-social-starter",
+  "version": "0.1.0",
+  "appSource": "src/social_app.qvx",
+  "handlersSource": "src/social_handlers.qvx",
+  "targets": ["web"]
+}
