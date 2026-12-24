@@ -229,6 +229,9 @@ fn accessibility_snapshot_json(
             AccessibilityRole::TextInput => "TEXT_INPUT",
             AccessibilityRole::Checkbox => "CHECKBOX",
             AccessibilityRole::Image => "IMAGE",
+            AccessibilityRole::Link => "LINK",
+            AccessibilityRole::ProgressBar => "PROGRESS_BAR",
+            AccessibilityRole::Separator => "SEPARATOR",
         };
         let live_region = match node.live_region {
             QxLiveRegion::Off => "OFF",
@@ -239,6 +242,7 @@ fn accessibility_snapshot_json(
             QxRenderPrimitive::Button { .. } => (true, false, false, false),
             QxRenderPrimitive::Checkbox { checked, .. } => (true, true, *checked, false),
             QxRenderPrimitive::TextInput { .. } => (false, false, false, true),
+            QxRenderPrimitive::Link { .. } => (true, false, false, false),
             _ => (false, false, false, false),
         };
         let bounds = &command.bounds;
