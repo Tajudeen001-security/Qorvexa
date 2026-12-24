@@ -554,15 +554,17 @@ fn prepare_dev_reload(output_dir: &std::path::Path) -> Result<(), String> {
 async fn watch_project_dev(
     app_source_path: std::path::PathBuf,
     handlers_path: std::path::PathBuf,
-    runtime_dir: std::path::PathBuf,
+    runtime_dir: Option<std::path::PathBuf>,
     output_dir: std::path::PathBuf,
     backend_state: server::ReloadableApplication,
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     use std::collections::BTreeMap;
     let mut watched = vec![app_source_path.clone(), handlers_path.clone()];
-    for name in ["qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"] {
-        watched.push(runtime_dir.join(name));
+    if let Some(runtime_dir) = &runtime_dir {
+        for name in ["qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"] {
+            watched.push(runtime_dir.join(name));
+        }
     }
     if let Ok(source) = fs::read_to_string(&app_source_path) {
         if let Ok(app) = framework::parse_application_source(&source) {
@@ -629,8 +631,9 @@ async fn watch_project_dev(
                 continue;
             }
         }
-        match build::build_browser_application(&app, &app_source_path, &output_dir, &runtime_dir)
-            .and_then(|_| prepare_dev_reload(&output_dir)) {
+        match build::build_browser_application_with_runtime(
+            &app, &app_source_path, &output_dir, runtime_dir.as_deref()
+        ).and_then(|_| prepare_dev_reload(&output_dir)) {
             Ok(()) => {
                 println!("Qorvexa live reload: rebuilt browser application after {} file change(s).", changed_paths.len());
                 if let Some(parent) = app_source_path.parent() {
@@ -668,8 +671,7 @@ fn run_project_dev(
     }
     let handlers_path = project.manifest.handlers_source.as_ref()
         .ok_or_else(|| "qorvexa dev requires 'handlersSource' in the project manifest".to_string())?;
-    let runtime_dir = project.manifest.runtime_dir.as_ref()
-        .ok_or_else(|| "qorvexa dev requires a browser runtime directory".to_string())?;
+    let runtime_dir = project.manifest.runtime_dir.clone();
     let root = project.manifest_path.parent()
         .ok_or_else(|| "project manifest has no parent directory".to_string())?;
     let output_dir = root.join(".qorvexa/dev-web");
@@ -686,15 +688,19 @@ fn run_project_dev(
     let handlers_source = read_source(&handlers_path.to_string_lossy())?;
     let app = framework::parse_application_source(&app_source)
         .map_err(|error| format!("{}: framework application error: {error}", project.manifest.app_source.display()))?;
-    let report = build::build_browser_application(
-        &app, &project.manifest.app_source, &canonical_output, runtime_dir
+    let report = build::build_browser_application_with_runtime(
+        &app, &project.manifest.app_source, &canonical_output, runtime_dir.as_deref()
     )?;
     prepare_dev_reload(&canonical_output)?;
     println!("Qorvexa development build ready: {}", project.manifest.name);
     println!("Web assets: {}", report.output_dir.display());
     println!("Frontend: http://{web_address}");
     println!("Backend:  http://{api_address}");
-    println!("Live reload is active for app, page-component and browser-runtime changes.");
+    if runtime_dir.is_some() {
+        println!("Live reload is active for app, page-component and project browser-runtime changes.");
+    } else {
+        println!("Live reload is active for app and page components; the browser runtime is bundled with the compiler.");
+    }
     println!("Backend handler and application changes are validated and hot-reloaded.");
     println!("Press Ctrl-C to stop both servers.");
 
@@ -710,7 +716,7 @@ fn run_project_dev(
         let backend_shutdown = wait_for_dev_shutdown(shutdown_rx.clone());
         let frontend_root = report.output_dir.clone();
         let watcher = watch_project_dev(
-            project.manifest.app_source.clone(), handlers_path.to_path_buf(), runtime_dir.to_path_buf(),
+            project.manifest.app_source.clone(), handlers_path.to_path_buf(), runtime_dir.clone(),
             canonical_output.clone(), backend_state.clone(), shutdown_rx.clone()
         );
         let frontend_address = web_address.to_owned();
@@ -977,16 +983,14 @@ fn run() -> Result<(), String> {
         if !project.target_plan.targets.iter().any(|target| target.name == "web" || target.name == "browser") {
             return Err("project-build-web requires the 'web' target in the project manifest".into());
         }
-        let runtime_dir = project.manifest.runtime_dir.as_ref()
-            .ok_or_else(|| "web target has no configured browser runtime directory".to_string())?;
         let app_source = read_source(&project.manifest.app_source.to_string_lossy())?;
         let app = framework::parse_application_source(&app_source)
             .map_err(|error| format!("{}: application declaration: {error}", project.manifest.app_source.display()))?;
-        let report = build::build_browser_application(
+        let report = build::build_browser_application_with_runtime(
             &app,
             &project.manifest.app_source,
             output_dir,
-            runtime_dir,
+            project.manifest.runtime_dir.as_deref(),
         )?;
         println!("Qorvexa manifest-driven web build complete: {}", project.manifest.name);
         println!("Application: {}", report.application);
@@ -1015,7 +1019,7 @@ fn run() -> Result<(), String> {
         if let Some(runtime_dir) = &project.manifest.runtime_dir {
             println!("Runtime directory: {}", runtime_dir.display());
         } else {
-            println!("Runtime directory: not required for selected targets");
+            println!("Runtime directory: compiler-bundled browser runtime (default)");
         }
         println!("Targets:");
         for target in &project.target_plan.targets {
