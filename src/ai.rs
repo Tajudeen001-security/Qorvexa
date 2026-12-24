@@ -173,16 +173,27 @@ impl<P: QxAiProvider> QxAiClient<P> {
     pub async fn complete(&self, request: QxAiRequest) -> Result<QxAiResponse, QxAiError> {
         self.validate_request(&request)?;
         let allowed_tools = request.tools.iter().map(|tool| tool.name.clone()).collect::<BTreeSet<_>>();
+        let requested_model = request.model.clone();
+        let requested_output_tokens = request.max_output_tokens;
         let mut response = self.provider.complete(request).await?;
         if response.request_id.trim().is_empty() || response.model.trim().is_empty() {
             return Err(QxAiError("AI provider returned an incomplete response identity".into()));
         }
+        if !self.policy.allowed_models.contains(&response.model) {
+            return Err(QxAiError("AI provider returned a model outside the configured allowlist".into()));
+        }
+        if response.model != requested_model {
+            return Err(QxAiError("AI provider response model does not match the requested model".into()));
+        }
         if response.output_text.len() > self.policy.max_output_bytes {
             return Err(QxAiError("AI output exceeds the configured byte limit".into()));
         }
+        if response.usage.output_tokens > requested_output_tokens {
+            return Err(QxAiError("AI provider reported output usage above the requested token limit".into()));
+        }
         let mut call_ids = BTreeSet::new();
         for call in &response.tool_calls {
-            if call.id.trim().is_empty() || !call_ids.insert(call.id.as_str()) {
+            if call.id.trim().is_empty() || call.id.len() > 128 || !call_ids.insert(call.id.as_str()) {
                 return Err(QxAiError("AI tool call IDs must be unique and non-empty".into()));
             }
             if !allowed_tools.contains(&call.name) || !self.policy.allowed_tools.contains(&call.name) {
@@ -273,6 +284,23 @@ mod tests {
         let result = client.complete(request()).await.unwrap();
         assert_eq!(result.tool_calls.len(), 1);
         assert_eq!(result.tool_calls[0].name, "search_posts");
+    }
+
+    #[tokio::test]
+    async fn provider_output_must_respect_requested_model_and_token_limit() {
+        let response = QxAiResponse {
+            request_id: "req-3".into(), model: "jagx-test-model".into(), output_text: "ok".into(),
+            tool_calls: Vec::new(), usage: QxAiUsage { input_tokens: 10, output_tokens: 129 },
+        };
+        let client = QxAiClient::new(FakeProvider { response }, policy()).unwrap();
+        assert!(client.complete(request()).await.is_err());
+
+        let wrong_model = QxAiResponse {
+            request_id: "req-4".into(), model: "unapproved-model".into(), output_text: "ok".into(),
+            tool_calls: Vec::new(), usage: QxAiUsage::default(),
+        };
+        let client = QxAiClient::new(FakeProvider { response: wrong_model }, policy()).unwrap();
+        assert!(client.complete(request()).await.is_err());
     }
 
     #[tokio::test]
