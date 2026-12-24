@@ -1,6 +1,6 @@
 # Qorvexa project manifest (schema version 1)
 
-A `qorvexa.project.json` file is the entry point for a shared-source Qorvexa application. It names the app declaration, optional backend handlers, browser runtime directory and requested targets.
+A `qorvexa.project.json` file is the entry point for a shared-source Qorvexa application. It names the app declaration, optional backend handlers, optional browser-runtime override and requested targets.
 
 ## Example
 
@@ -11,12 +11,11 @@ A `qorvexa.project.json` file is the entry point for a shared-source Qorvexa app
   "version": "1.0.0",
   "appSource": "src/app.qvx",
   "handlersSource": "src/handlers.qvx",
-  "runtimeDir": "website/runtime",
   "targets": ["web", "server", "android", "ios", "desktop"]
 }
 ```
 
-`handlersSource` and `runtimeDir` are optional. If `web` is selected and `runtimeDir` is omitted, it defaults to `website/runtime`; non-web projects do not need a browser runtime directory. If `runtimeDir` is explicitly supplied, it must exist inside the project. At least one target must be selected. Target names currently include `web`, `wasm`, `wasm-component`, `android`, `ios`, `desktop`, `server` and `embedded`.
+`handlersSource` and `runtimeDir` are optional. The Qorvexa compiler bundles the default browser runtime, so a normal web project should omit `runtimeDir`. Set `runtimeDir` only to override the compiler-bundled runtime; an explicit directory must exist inside the project. At least one target must be selected. Target names currently include `web`, `wasm`, `wasm-component`, `android`, `ios`, `desktop`, `server` and `embedded`.
 
 ## Validate
 
@@ -40,7 +39,7 @@ If `web` is selected, build the browser application using the project configurat
 qorvexa project-build-web qorvexa.project.json dist
 ```
 
-This command re-validates the manifest, requires the `web` target, uses the manifest's app source and runtime directory, and writes the existing experimental static browser bundle to `dist`. It does not build the other targets in the manifest. The build still uses the existing Qorvexa page-component manifests and browser runtime.
+This command re-validates the manifest, requires the `web` target, uses the manifest's Qorvexa app source and writes the experimental browser bundle to `dist`. Unless `runtimeDir` is explicitly set, browser runtime assets are supplied by the compiler; application repositories do not need to copy or maintain JavaScript runtime files. The compiler-generated browser bundle contains JavaScript because browsers execute JavaScript, but that is target output—not the language developers author. It does not build the other targets in the manifest.
 
 
 ## Run the backend from the manifest
@@ -74,4 +73,4 @@ By default, the command builds the browser bundle into `.qorvexa/dev-web`, serve
 qorvexa dev qorvexa.project.json 127.0.0.1:4173 127.0.0.1:3000
 ```
 
-Both local servers stop together on Ctrl-C (and the backend also handles SIGTERM). Qorvexa watches the application declaration, route component files and browser runtime assets; changes trigger a browser rebuild and the page reloads automatically without restarting the API server. File checks run every 500 ms with a short debounce. If a source edit has a compile error, the last successful browser build remains available and the error is printed in the terminal. Changes to `handlersSource` and the application route declarations are validated and swapped into the running API server for subsequent requests; the listening socket stays open and in-flight requests finish with the version they started with. Invalid handler edits are rejected and the last valid API version remains active. The static host supports bounded GET/HEAD requests, common web asset MIME types, single-page route fallback, and a 16 MiB per-asset limit. This is a local development host, not a production web server: it has no TLS, compression, caching strategy, authentication layer or production hardening. Keep the default loopback addresses and do not expose it directly to the public internet.
+Both local servers stop together on Ctrl-C (and the backend also handles SIGTERM). Qorvexa watches the application declaration and route component files (and project runtime assets when an override is configured); changes trigger a browser rebuild and the page reloads automatically without restarting the API server. File checks run every 500 ms with a short debounce. If a source edit has a compile error, the last successful browser build remains available and the error is printed in the terminal. Changes to `handlersSource` and the application route declarations are validated and swapped into the running API server for subsequent requests; the listening socket stays open and in-flight requests finish with the version they started with. Invalid handler edits are rejected and the last valid API version remains active. The static host supports bounded GET/HEAD requests, common web asset MIME types, single-page route fallback, and a 16 MiB per-asset limit. This is a local development host, not a production web server: it has no TLS, compression, caching strategy, authentication layer or production hardening. Keep the default loopback addresses and do not expose it directly to the public internet.
