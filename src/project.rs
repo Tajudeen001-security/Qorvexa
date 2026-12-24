@@ -164,6 +164,27 @@ mod tests {
     }
 
     #[test]
+    fn web_project_uses_compiler_bundled_runtime_when_runtime_dir_is_omitted() {
+        let base = std::env::temp_dir().join(format!("qorvexa-project-runtime-default-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("src")).unwrap();
+        fs::write(
+            base.join("qorvexa.project.json"),
+            r#"{"schemaVersion":1,"name":"demo","version":"1.0.0","appSource":"src/app.qvx","targets":["web"]}"#,
+        ).unwrap();
+        fs::write(
+            base.join("src/app.qvx"),
+            "application Demo {\n route GET \"/\" => home\n}",
+        ).unwrap();
+
+        let project = load_and_validate(&base.join("qorvexa.project.json")).unwrap();
+        assert!(project.manifest.runtime_dir.is_none());
+        assert_eq!(project.application_name, "Demo");
+        assert_eq!(project.route_count, 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn required_fields_must_be_non_empty_strings() {
         let value = serde_json::json!({"name": "  ", "version": 3});
         assert!(required_string(&value, "name").is_err());
