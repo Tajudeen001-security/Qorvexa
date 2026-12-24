@@ -1,0 +1,36 @@
+{
+  "name": "qorvexa-language-support",
+  "displayName": "Qorvexa Language Support",
+  "description": "Syntax highlighting and editor configuration for Qorvexa .qvx source files.",
+  "version": "0.1.0",
+  "publisher": "jagx",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "qorvexa",
+        "aliases": [
+          "Qorvexa",
+          "qorvexa"
+        ],
+        "extensions": [
+          ".qvx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "qorvexa",
+        "scopeName": "source.qorvexa",
+        "path": "./syntaxes/qorvexa.tmLanguage.json"
+      }
+    ]
+  }
+}
