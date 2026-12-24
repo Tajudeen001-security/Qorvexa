@@ -1,6 +1,6 @@
 # Qorvexa language support for Visual Studio Code
 
-This source extension associates `.qvx` files with the Qorvexa language ID and provides TextMate syntax highlighting, comment toggling, bracket matching and indentation.
+This source extension associates `.qvx` files with the Qorvexa language ID and provides TextMate syntax highlighting, comment toggling, bracket matching, indentation and starter snippets for functions, UI components, applications, events and backend handlers.
 
 ## Install from this repository
 
