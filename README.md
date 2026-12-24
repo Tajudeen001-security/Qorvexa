@@ -102,7 +102,7 @@ Validated UI forms can await a host action through \`QxUiRuntime::submit_form_wi
 Qorvexa is being designed as a full-stack language and ecosystem: world-class frontend websites and web apps; native Android and iOS apps; extensible targets for future operating systems and devices; backend services and cloud systems; and AI, data, and scientific workloads. Frontend quality is a core requirement, including responsive layouts, reusable design systems, accessibility, polished interactions, and performance—not merely the ability to render a page. Native mobile support requires real platform toolchains and APIs, not a WebView-only wrapper. These are roadmap goals, not current support claims. See [Platform Ecosystem](docs/PLATFORM_ECOSYSTEM.md) for the architecture principles, staged plan, and definition of done.
 
 ## Editor support
-
+GitHub's repository language statistics are maintained separately by Linguist; see [GitHub language detection](docs/GITHUB_LANGUAGE_SUPPORT.md) for the current Qorvexa status and adoption requirements.\n\n
 A first-party Visual Studio Code language extension is provided in [`editors/vscode`](editors/vscode/README.md). It registers `.qvx` files as Qorvexa and supplies syntax highlighting, bracket matching and comment toggling. Semantic language-server features are not included yet.
 
 ## Frontend and web target (experimental)
