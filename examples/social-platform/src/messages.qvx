@@ -1,0 +1,44 @@
+component SocialMessages {
+    state message: string = ""
+
+    column {
+        row {
+            text("Messages")
+            badge("INBOX")
+        }
+        text_input("Find a conversation","Search conversations",message) {
+            max_length(120);
+        }
+        scroll {
+            card {
+                row {
+                    avatar("Mariam Bello")
+                    column {
+                        text("Mariam Bello")
+                        text("Can you review the latest build?")
+                        badge("Unread")
+                    }
+                    text("09:42")
+                }
+                link("Open conversation","/messages/mariam")
+            }
+            card {
+                row {
+                    avatar("Qorvexa Team")
+                    column {
+                        text("Qorvexa Team")
+                        text("The UI renderer changes are ready for testing.")
+                        badge("Group")
+                    }
+                    text("Yesterday")
+                }
+                link("Open conversation","/messages/qorvexa")
+            }
+        }
+        card {
+            text("Messaging preview")
+            text("Conversation storage, identity checks and live transport need backend adapters before this becomes a live chat service.")
+            badge("Adapter required")
+        }
+    }
+}
