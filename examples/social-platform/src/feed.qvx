@@ -1,0 +1,71 @@
+component SocialFeed {
+    state search: string = ""
+    state liked: boolean = false
+    state likes: integer = 128
+    state comment: string = ""
+
+    column {
+        row {
+            text("JAGX SOCIAL")
+            badge("LIVE")
+            badge("VERIFIED")
+        }
+        text_input("Search","Search people, posts and topics",search) {
+            max_length(120);
+        }
+        scroll {
+            card {
+                row {
+                    avatar("Jane Doe","/avatars/jane.png")
+                    column {
+                        text("Jane Doe")
+                        badge("Verified")
+                        text("12 minutes ago")
+                    }
+                }
+                text("Building with Qorvexa: one source for rich interfaces, shared state and reusable application logic.")
+                image("/assets/qorvexa-demo.png","Developers collaborating around a laptop")
+                row {
+                    button("Like") {
+                        on click { liked = true }
+                        on click { likes = likes + 1 }
+                    }
+                    text(likes)
+                    text("Likes")
+                    link("View profile","/profile")
+                }
+                divider()
+                text_input("Write a comment","Add to the conversation",comment) {
+                    max_length(500);
+                }
+                button("Post comment") {
+                    on click { comment = "" }
+                }
+            }
+            card {
+                row {
+                    avatar("Qorvexa Team")
+                    column {
+                        text("Qorvexa Team")
+                        badge("Official")
+                    }
+                }
+                text("New UI primitives: cards, grids, scroll regions, avatars, badges, links and progress.")
+                row {
+                    link("Explore the community","/explore")
+                    badge("Product update")
+                }
+            }
+        }
+        grid {
+            card {
+                text("128K")
+                text("Community members")
+            }
+            card {
+                text("4.8K")
+                text("Active today")
+            }
+        }
+    }
+}
