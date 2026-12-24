@@ -101,6 +101,14 @@ Validated UI forms can await a host action through \`QxUiRuntime::submit_form_wi
 
 Qorvexa is being designed as a full-stack language and ecosystem: world-class frontend websites and web apps; native Android and iOS apps; extensible targets for future operating systems and devices; backend services and cloud systems; and AI, data, and scientific workloads. Frontend quality is a core requirement, including responsive layouts, reusable design systems, accessibility, polished interactions, and performance—not merely the ability to render a page. Native mobile support requires real platform toolchains and APIs, not a WebView-only wrapper. These are roadmap goals, not current support claims. See [Platform Ecosystem](docs/PLATFORM_ECOSYSTEM.md) for the architecture principles, staged plan, and definition of done.
 
+## Advanced application framework
+
+The experimental UI compiler now includes cards, responsive grids, scroll regions, avatars, badges, dividers, links and progress indicators, alongside typed component state, events, forms and accessibility metadata. See [the social feed example](examples/social_feed.qvx) and [AI workspace example](examples/ai_workspace.qvx).
+
+Provider-neutral contracts have also been added for AI requests/tool calls (`src/ai.rs`) and allowlisted realtime events (`src/realtime.rs`). They define validation and host-adapter boundaries; they do not include a hosted model provider, automatic tool execution, WebSocket/SSE service or production identity system.
+
+See [Advanced Applications](docs/ADVANCED_APPLICATIONS.md) for runnable checks, example architecture, and the exact implemented-versus-planned capability matrix. The rich UI and service contracts remain experimental and should not be treated as a production-ready social/AI platform stack.
+
 ## Editor support
 GitHub's repository language statistics are maintained separately by Linguist; see [GitHub language detection](docs/GITHUB_LANGUAGE_SUPPORT.md) for the current Qorvexa status and adoption requirements.\n\n
 A first-party Visual Studio Code language extension is provided in [`editors/vscode`](editors/vscode/README.md). It registers `.qvx` files as Qorvexa and supplies syntax highlighting, bracket matching and comment toggling. Semantic language-server features are not included yet.
