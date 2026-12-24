@@ -4,7 +4,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const EVENT_NAMES = new Set(["activate", "input", "change", "submit"]);
   const URL_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
 
@@ -43,12 +43,24 @@
   }
 
   function validateWidget(widget, state) {
-    const kinds = new Set(["surface", "button", "text", "image", "textInput", "checkbox"]);
-    const layouts = new Set(["flow", "row", "column", "overlay"]);
+    const kinds = new Set(["surface", "button", "text", "image", "textInput", "checkbox", "badge", "avatar", "divider", "link", "progress"]);
+    const layouts = new Set(["flow", "row", "column", "overlay", "card", "grid", "scroll"]);
     if (!widget || !kinds.has(widget.kind) || !layouts.has(widget.layout)) fail("invalid widget node");
     if (!Array.isArray(widget.children) || !Array.isArray(widget.events)) fail("invalid widget children or events");
     if (widget.value && widget.value.type === "binding" && !Object.hasOwn(state, widget.value.name)) {
       fail("widget references unknown state " + widget.value.name);
+    }
+    if (widget.kind === "progress") {
+      const progress = readValue(widget.value);
+      if (!Number.isInteger(progress) || progress < 0 || progress > 100) fail("progress value must be an integer from 0 to 100");
+    }
+    if (widget.kind === "link") {
+      const href = resolve(widget.value, state);
+      if (!safeUrl(href)) fail("link destination URL is not allowed");
+    }
+    if (widget.kind === "avatar" && widget.value) {
+      const source = resolve(widget.value, state);
+      if (!safeUrl(source)) fail("avatar image URL is not allowed");
     }
     for (const binding of widget.events) {
       if (!binding || !EVENT_NAMES.has(binding.event) || !Object.hasOwn(state, binding.state)) fail("invalid event binding");
@@ -110,6 +122,11 @@
       case "surface":
         element = document.createElement("div");
         element.className = "qvx-surface qvx-layout-" + widget.layout;
+        if (widget.role === "card" || widget.layout === "card") element.classList.add("qvx-card");
+        if (widget.layout === "scroll") {
+          element.classList.add("qvx-scroll");
+          element.setAttribute("tabindex", "0");
+        }
         break;
       case "button":
         element = document.createElement("button");
@@ -154,6 +171,51 @@
           if (dispatch(state, widget, "change", event.target.checked)) rerender();
         });
         break;
+      case "badge":
+        element = document.createElement("span");
+        element.className = "qvx-badge";
+        element.textContent = String(resolve(widget.value, state) ?? "");
+        break;
+      case "avatar": {
+        const source = resolve(widget.value, state);
+        const label = widget.accessibility && widget.accessibility.label || "User";
+        if (source) {
+          if (!safeUrl(source)) fail("avatar image URL is not allowed");
+          element = document.createElement("img");
+          element.src = source;
+          element.alt = label;
+          element.loading = "lazy";
+          element.className = "qvx-avatar";
+        } else {
+          element = document.createElement("span");
+          element.className = "qvx-avatar qvx-avatar-initials";
+          const words = label.trim().split(/\\s+/).filter(Boolean);
+          element.textContent = words.slice(0, 2).map((part) => Array.from(part)[0] || "").join("").toUpperCase();
+          element.setAttribute("aria-label", label);
+        }
+        break;
+      }
+      case "divider":
+        element = document.createElement("hr");
+        element.className = "qvx-divider";
+        break;
+      case "link": {
+        const href = resolve(widget.value, state);
+        if (!safeUrl(href)) fail("link destination URL is not allowed");
+        element = document.createElement("a");
+        element.className = "qvx-link";
+        element.href = href;
+        element.textContent = widget.accessibility && widget.accessibility.label || href;
+        break;
+      }
+      case "progress":
+        element = document.createElement("progress");
+        element.className = "qvx-progress";
+        element.max = 100;
+        element.value = Number(resolve(widget.value, state));
+        element.setAttribute("aria-label", widget.accessibility && widget.accessibility.label || "Progress");
+        break;
+
       default:
         fail("unsupported widget kind");
     }
@@ -162,7 +224,8 @@
       element.setAttribute("role", widget.accessibility.role);
     }
     if (widget.accessibility && widget.accessibility.label && widget.kind !== "button" &&
-        widget.kind !== "textInput" && widget.kind !== "checkbox" && widget.kind !== "image") {
+        widget.kind !== "textInput" && widget.kind !== "checkbox" && widget.kind !== "image" &&
+        widget.kind !== "link" && widget.kind !== "avatar") {
       element.setAttribute("aria-label", widget.accessibility.label);
     }
     for (let index = 0; index < widget.children.length; index += 1) {
