@@ -266,8 +266,7 @@ mod tests {
     fn component_compiles_renders_and_updates_reactive_state() {
         let mut component = compile_component_source(COUNTER).unwrap();
         assert_eq!(component.name(), "Counter");
-        assert_eq!(component.render_html().unwrap(), "<div class=\"qorvexa-component\" data-qvx-component=\"Gallery\"><img src=\"/hero.png\" alt=\"Mountain\"></div>");
-            "<div class=\"qorvexa-component\" data-qvx-component=\"Counter\"><button type=\"button\">Increase</button><span>0</span></div>");
+        assert_eq!(component.render_html().unwrap(), "<div class=\"qorvexa-component\" data-qvx-component=\"Counter\"><button type=\"button\">Increase</button><span>0</span></div>");
         assert_eq!(component.dispatch(0, UiEvent::new(EventKind::Click)).unwrap(), 1);
         assert!(component.render_html().unwrap().ends_with("<span>1</span></div>"));
     }
