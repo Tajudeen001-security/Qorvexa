@@ -286,7 +286,7 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
             let mut functions = Vec::new();
             let mut structures = Vec::new();
             let mut function_arities = BTreeMap::new();
-            let mut structure_fields = BTreeMap::new();
+            let mut structure_fields: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for statement in &statements {
                 match statement {
                     Stmt::Function { name, parameters, .. } => {
@@ -294,7 +294,7 @@ pub fn load_modules(manifest: &Path) -> Result<(PackageGraph, Vec<ResolvedModule
                         functions.push(name.clone());
                     }
                     Stmt::Struct { name, fields } => {
-                        structure_fields.insert(name.clone(), fields.iter().map(|(field, _)| field.clone()).collect());
+                        structure_fields.insert(name.clone(), fields.iter().map(|(field, _)| field.clone()).collect::<Vec<String>>());
                         structures.push(name.clone());
                     }
                     _ => return Err(format!("package module '{}' may export only top-level functions and structures", source_path.display())),
@@ -597,7 +597,7 @@ pub fn lower_linked_program(
     let mut next_label = 0usize;
 
     fn offset_labels(code: &mut [Instruction], next_label: &mut usize) -> Result<(), String> {
-        let max_label = code.iter().filter_map(|instruction| match instruction {
+        let max_label: Option<usize> = code.iter().filter_map(|instruction| match instruction {
             Instruction::Label(label) | Instruction::Jump(label) | Instruction::JumpIfFalse(label) => Some(*label),
             _ => None,
         }).max();
@@ -794,7 +794,7 @@ pub fn validate_package_imports(
                             return Err(format!("'{}' is a function, not a structure", name)),
                         None => return Err(format!("package does not export structure '{name}'")),
                     };
-                    let mut provided = HashSet::new();
+                    let mut provided: HashSet<&str> = HashSet::new();
                     for (field, value) in fields {
                         if !provided.insert(field.as_str()) {
                             return Err(format!("field '{field}' is provided more than once to '{name}'"));
