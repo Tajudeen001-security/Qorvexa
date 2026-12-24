@@ -79,6 +79,79 @@ pub fn standard_components() -> Vec<ComponentDefinition> {
             prop("maximum", ValueType::Integer, Some(UiValue::Integer(100)), false),
             prop("label", ValueType::String, None, false),
         ], &[]),
+        component("QxAvatar", vec![
+            prop("name", ValueType::String, None, true),
+            prop("source", ValueType::String, Some(UiValue::String(String::new())), false),
+            prop("size", ValueType::Integer, Some(UiValue::Integer(40)), false),
+            prop("verified", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+            prop("status", ValueType::String, Some(UiValue::String("offline".into())), false),
+        ], &[]),
+        component("QxBadge", vec![
+            prop("label", ValueType::String, None, true),
+            prop("tone", ValueType::String, Some(UiValue::String("neutral".into())), false),
+        ], &[]),
+        component("QxTabs", vec![
+            prop("active_tab", ValueType::String, None, true),
+            prop("orientation", ValueType::String, Some(UiValue::String("horizontal".into())), false),
+        ], &["tabs", "panels"]),
+        component("QxFeedCard", vec![
+            prop("author", ValueType::String, None, true),
+            prop("timestamp", ValueType::String, None, false),
+            prop("liked", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+            prop("like_count", ValueType::Integer, Some(UiValue::Integer(0)), false),
+            prop("comment_count", ValueType::Integer, Some(UiValue::Integer(0)), false),
+        ], &["header", "content", "media", "actions", "replies"]),
+        component("QxChatMessage", vec![
+            prop("author", ValueType::String, None, true),
+            prop("message", ValueType::String, None, true),
+            prop("timestamp", ValueType::String, None, false),
+            prop("own_message", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+            prop("delivery_state", ValueType::String, Some(UiValue::String("sent".into())), false),
+        ], &["attachments", "reactions"]),
+        component("QxMessageComposer", vec![
+            prop("value", ValueType::String, Some(UiValue::String(String::new())), false),
+            prop("placeholder", ValueType::String, Some(UiValue::String("Write a message".into())), false),
+            prop("sending", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+        ], &["leading_tools", "attachments", "send_action"]),
+        component("QxSidebar", vec![
+            prop("collapsed", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+            prop("label", ValueType::String, None, false),
+        ], &["brand", "navigation", "footer"]),
+        component("QxTopBar", vec![
+            prop("title", ValueType::String, None, false),
+            prop("sticky", ValueType::Boolean, Some(UiValue::Boolean(true)), false),
+        ], &["leading", "actions"]),
+        component("QxStatCard", vec![
+            prop("label", ValueType::String, None, true),
+            prop("value", ValueType::String, None, true),
+            prop("trend", ValueType::String, None, false),
+            prop("positive", ValueType::Boolean, Some(UiValue::Boolean(true)), false),
+        ], &["details"]),
+        component("QxDataTable", vec![
+            prop("empty_label", ValueType::String, Some(UiValue::String("No records found".into())), false),
+            prop("loading", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+            prop("selectable", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+        ], &["toolbar", "columns", "rows", "empty_state", "footer"]),
+        component("QxModelSelector", vec![
+            prop("model", ValueType::String, None, true),
+            prop("provider", ValueType::String, None, false),
+            prop("availability", ValueType::String, Some(UiValue::String("unknown".into())), false),
+        ], &["model_details"]),
+        component("QxPromptComposer", vec![
+            prop("value", ValueType::String, Some(UiValue::String(String::new())), false),
+            prop("placeholder", ValueType::String, Some(UiValue::String("Ask the assistant".into())), false),
+            prop("max_length", ValueType::Integer, Some(UiValue::Integer(12000)), false),
+            prop("generating", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+        ], &["context", "attachments", "tools", "submit"]),
+        component("QxToolCallCard", vec![
+            prop("tool_name", ValueType::String, None, true),
+            prop("status", ValueType::String, Some(UiValue::String("pending_approval".into())), false),
+        ], &["arguments", "approval_actions", "result"]),
+        component("QxCodeBlock", vec![
+            prop("language", ValueType::String, Some(UiValue::String("text".into())), false),
+            prop("copyable", ValueType::Boolean, Some(UiValue::Boolean(true)), false),
+            prop("wrap", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
+        ], &["code"]),
     ]
 }
 
@@ -94,7 +167,7 @@ mod tests {
     #[test]
     fn standard_library_exposes_reusable_platform_neutral_components() {
         let library = standard_components();
-        for name in ["QxButton", "QxCard", "QxNavigationBar", "QxTextInput", "QxForm", "QxStack", "QxScreen", "QxImage", "QxCheckbox", "QxSelect", "QxDialog", "QxProgress"] {
+        for name in ["QxButton", "QxCard", "QxNavigationBar", "QxTextInput", "QxForm", "QxStack", "QxScreen", "QxImage", "QxCheckbox", "QxSelect", "QxDialog", "QxProgress", "QxAvatar", "QxBadge", "QxTabs", "QxFeedCard", "QxChatMessage", "QxMessageComposer", "QxSidebar", "QxTopBar", "QxStatCard", "QxDataTable", "QxModelSelector", "QxPromptComposer", "QxToolCallCard", "QxCodeBlock"] {
             assert!(library.iter().any(|item| item.name == name), "missing {name}");
         }
     }
@@ -138,6 +211,47 @@ mod tests {
         let dialog_instance = dialog.instantiate(dialog_props, BTreeMap::new()).unwrap();
         assert_eq!(dialog_instance.props.get("open"), Some(&UiValue::Boolean(false)));
         assert_eq!(dialog_instance.props.get("modal"), Some(&UiValue::Boolean(true)));
+    }
+
+    #[test]
+    fn social_components_expose_typed_defaults_and_named_slots() {
+        let feed = find_component("QxFeedCard").unwrap();
+        let mut props = BTreeMap::new();
+        props.insert("author".into(), UiValue::String("Jane".into()));
+        let mut slots = BTreeMap::new();
+        slots.insert("media".into(), vec!["photo".into()]);
+        slots.insert("actions".into(), vec!["like".into()]);
+        let instance = feed.instantiate(props, slots).unwrap();
+        assert_eq!(instance.props.get("liked"), Some(&UiValue::Boolean(false)));
+        assert_eq!(instance.props.get("like_count"), Some(&UiValue::Integer(0)));
+        assert!(instance.slots.contains_key("media"));
+        assert!(instance.slots.contains_key("actions"));
+
+        let message = find_component("QxChatMessage").unwrap();
+        let mut props = BTreeMap::new();
+        props.insert("author".into(), UiValue::String("Jane".into()));
+        props.insert("message".into(), UiValue::String("Hello".into()));
+        let instance = message.instantiate(props, BTreeMap::new()).unwrap();
+        assert_eq!(instance.props.get("own_message"), Some(&UiValue::Boolean(false)));
+        assert_eq!(instance.props.get("delivery_state"), Some(&UiValue::String("sent".into())));
+    }
+
+    #[test]
+    fn ai_workspace_components_expose_approval_and_prompt_slots() {
+        let prompt = find_component("QxPromptComposer").unwrap();
+        let prompt_instance = prompt.instantiate(BTreeMap::new(), BTreeMap::new()).unwrap();
+        assert_eq!(prompt_instance.props.get("max_length"), Some(&UiValue::Integer(12000)));
+        assert_eq!(prompt_instance.props.get("generating"), Some(&UiValue::Boolean(false)));
+        for slot in ["context", "attachments", "tools", "submit"] {
+            assert!(prompt.slots.contains_key(slot));
+        }
+
+        let tool = find_component("QxToolCallCard").unwrap();
+        let mut props = BTreeMap::new();
+        props.insert("tool_name".into(), UiValue::String("search_posts".into()));
+        let tool_instance = tool.instantiate(props, BTreeMap::new()).unwrap();
+        assert_eq!(tool_instance.props.get("status"), Some(&UiValue::String("pending_approval".into())));
+        assert!(tool.slots.contains_key("approval_actions"));
     }
 
     #[test]
