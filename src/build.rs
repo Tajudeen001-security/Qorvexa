@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(report.page_count, 3);
 
         let index = fs::read_to_string(output.join("index.html")).unwrap();
-        assert!(index.contains("name=\\"qorvexa-source-language\\" content=\\"Qorvexa\\""));
+        assert!(index.contains("name=\"qorvexa-source-language\" content=\"Qorvexa\""));
         for name in ["qorvexa-web.js", "qorvexa-web.css", "qorvexa-navigation.js", "qorvexa-pages.js"] {
             assert!(output.join("runtime").join(name).is_file(), "missing bundled runtime asset {name}");
         }
