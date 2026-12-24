@@ -101,13 +101,11 @@ Validated UI forms can await a host action through \`QxUiRuntime::submit_form_wi
 
 Qorvexa is being designed as a full-stack language and ecosystem: world-class frontend websites and web apps; native Android and iOS apps; extensible targets for future operating systems and devices; backend services and cloud systems; and AI, data, and scientific workloads. Frontend quality is a core requirement, including responsive layouts, reusable design systems, accessibility, polished interactions, and performance—not merely the ability to render a page. Native mobile support requires real platform toolchains and APIs, not a WebView-only wrapper. These are roadmap goals, not current support claims. See [Platform Ecosystem](docs/PLATFORM_ECOSYSTEM.md) for the architecture principles, staged plan, and definition of done.
 
-## Frontend foundation (early internal module)
+## Frontend and web target (experimental)
 
-`src/ui.rs` introduces a typed semantic UI tree and a small HTML serializer foundation. It includes a controlled set of semantic elements, escaped text/attribute output, an attribute allowlist, URL-scheme checks, and baseline accessibility validation for images, buttons, and links. This is not yet a Qorvexa source-language UI DSL, CSS/layout engine, responsive design system, browser runtime, or native mobile renderer. Those remain separate implementation milestones; the goal is to grow this into reusable design systems, responsive layouts, state/events, animation, accessibility tooling, and platform-native UI adapters.
+Qorvexa now includes a declarative component syntax in `src/ui_dsl.rs`, a platform-neutral widget/state/event model in `src/qx_ui.rs`, and compiler integration in `src/build.rs`. The web build lowers `.qvx` page components into typed manifests, packages a compiler-bundled browser adapter, and records `sourceLanguage: "Qorvexa"` in its build metadata. Application repositories do not need to copy or maintain JavaScript runtime files. The generated browser output contains JavaScript because that is the browser execution target; it is generated target output, not the source language developers author.
 
-## Responsive styling foundation (early internal module)
-
-`src/style.rs` adds reusable design-token defaults, a small allowlisted CSS declaration model, and mobile-first breakpoints (base, 640px, 768px, 1024px, and 1280px). It validates selectors, property names, token bounds and CSS values before generating a stylesheet. This is an early CSS foundation—not a complete CSS implementation, visual design system, layout engine, or native mobile styling backend.
+The browser target is experimental. The UI DSL currently covers a deliberately small component set and state/event model; it is not yet a complete general-purpose UI language, production-grade browser framework, or full native mobile renderer. Accessibility checks, safe rendering, form validation, layout primitives and design-token foundations are present, but animations, richer component composition, SSR, hydration, WebAssembly execution, full native platform adapters and production browser testing remain future milestones.
 
 ## Planned development areas
 
