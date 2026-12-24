@@ -22,6 +22,8 @@ mod ui_library;
 mod form_validation;
 mod framework;
 mod network;
+mod ai;
+mod realtime;
 mod json;
 mod data_model;
 mod persistence;
