@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(prompt_instance.props.get("max_length"), Some(&UiValue::Integer(12000)));
         assert_eq!(prompt_instance.props.get("generating"), Some(&UiValue::Boolean(false)));
         for slot in ["context", "attachments", "tools", "submit"] {
-            assert!(prompt.slots.contains_key(slot));
+            assert!(prompt.slots.contains(&slot.to_string()));
         }
 
         let tool = find_component("QxToolCallCard").unwrap();
@@ -251,7 +251,7 @@ mod tests {
         props.insert("tool_name".into(), UiValue::String("search_posts".into()));
         let tool_instance = tool.instantiate(props, BTreeMap::new()).unwrap();
         assert_eq!(tool_instance.props.get("status"), Some(&UiValue::String("pending_approval".into())));
-        assert!(tool.slots.contains_key("approval_actions"));
+        assert!(tool.slots.contains(&"approval_actions".to_string()));
     }
 
     #[test]
