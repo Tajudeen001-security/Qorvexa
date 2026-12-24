@@ -54,11 +54,16 @@ pub enum UiElement {
     Image { source: String, alt: String },
     TextInput { label: String, placeholder: String, state: String, rules: FieldRules },
     Checkbox { label: String, state: String },
+    Badge { label: String },
+    Avatar { label: String, source: Option<String> },
+    Divider,
+    Link { label: String, href: String },
+    Progress { value: i64 },
     Container { layout: UiLayoutKind, children: Vec<UiElement> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UiLayoutKind { Surface, Row, Column, Overlay }
+pub enum UiLayoutKind { Surface, Row, Column, Overlay, Card, Grid, Scroll }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiLiteralOrBinding {
@@ -78,6 +83,15 @@ pub struct UiDslError {
     pub message: String,
     pub line: usize,
     pub column: usize,
+}
+
+fn safe_ui_url(value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() || value.starts_with("//") || value.chars().any(char::is_control) { return false; }
+    if let Some((scheme, _)) = value.split_once(':') {
+        return matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "mailto");
+    }
+    value.starts_with('/') || value.starts_with('#') || !value.contains(':')
 }
 
 pub fn parse_component_source(source: &str) -> Result<Component, UiDslError> {
@@ -118,8 +132,12 @@ impl Parser {
                 elements.push(self.checkbox_element()?);
             } else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
                 elements.push(self.container()?);
+            } else if self.is_layout_component() {
+                elements.push(self.container()?);
+            } else if self.is_rich_component() {
+                elements.push(self.rich_element()?);
             } else {
-                return Err(self.error("expected state, button, text, or layout component"));
+                return Err(self.error("expected state, widget, or layout component"));
             }
             self.matches(&TokenKind::Semicolon);
         }
@@ -177,6 +195,22 @@ impl Parser {
                 if source.trim().is_empty() { return Err(self.error("image source cannot be empty")); }
                 if alt.trim().is_empty() { return Err(self.error("image requires non-empty alternative text")); }
             }
+            UiElement::Badge { label } if label.trim().is_empty() =>
+                return Err(self.error("badge label cannot be empty")),
+            UiElement::Avatar { label, source } => {
+                if label.trim().is_empty() { return Err(self.error("avatar requires an accessible label")); }
+                if source.as_ref().is_some_and(|value| !safe_ui_url(value)) {
+                    return Err(self.error("avatar source URL is not allowed"));
+                }
+            }
+            UiElement::Divider => {}
+            UiElement::Link { label, href } => {
+                if label.trim().is_empty() { return Err(self.error("link label cannot be empty")); }
+                if !safe_ui_url(href) { return Err(self.error("link URL scheme is not allowed")); }
+            }
+            UiElement::Progress { value } if !(0..=100).contains(value) =>
+                return Err(self.error("progress value must be between 0 and 100")),
+            UiElement::Badge { .. } | UiElement::Progress { .. } => {}
         }
         Ok(())
     }
@@ -189,6 +223,9 @@ impl Parser {
             "row" => UiLayoutKind::Row,
             "column" => UiLayoutKind::Column,
             "overlay" => UiLayoutKind::Overlay,
+            "card" => UiLayoutKind::Card,
+            "grid" => UiLayoutKind::Grid,
+            "scroll" => UiLayoutKind::Scroll,
             _ => return Err(self.error("unknown layout component")),
         };
         self.consume(&TokenKind::LeftBrace, "expected '{' after layout component")?;
@@ -199,13 +236,72 @@ impl Parser {
             else if self.matches(&TokenKind::Image) { children.push(self.image_element()?); }
             else if self.matches(&TokenKind::TextInput) { children.push(self.text_input_element()?); }
             else if self.matches(&TokenKind::Checkbox) { children.push(self.checkbox_element()?); }
-            else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
-                children.push(self.container()?);
-            } else { return Err(self.error("expected button, text, or nested layout component")); }
+            else if self.is_layout_component() { children.push(self.container()?); }
+            else if self.is_rich_component() { children.push(self.rich_element()?); }
+            else { return Err(self.error("expected a Qorvexa widget or nested layout component")); }
             self.matches(&TokenKind::Semicolon);
         }
         self.consume(&TokenKind::RightBrace, "expected '}' after layout children")?;
         Ok(UiElement::Container { layout, children })
+    }
+
+    fn is_layout_component(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Identifier(name) if
+            ["surface", "row", "column", "overlay", "card", "grid", "scroll"].contains(&name.as_str()))
+    }
+
+    fn is_rich_component(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Identifier(name) if
+            ["badge", "avatar", "divider", "link", "progress"].contains(&name.as_str()))
+    }
+
+    fn rich_element(&mut self) -> Result<UiElement, UiDslError> {
+        let token = self.advance().clone();
+        let TokenKind::Identifier(name) = token.kind else { return Err(self.error("expected Qorvexa widget name")); };
+        match name.as_str() {
+            "badge" => {
+                self.consume(&TokenKind::LeftParen, "expected '(' after badge")?;
+                let UiLiteral::String(label) = self.literal()? else { return Err(self.error("badge label must be a string")); };
+                self.consume(&TokenKind::RightParen, "expected ')' after badge label")?;
+                if label.trim().is_empty() { return Err(self.error("badge label cannot be empty")); }
+                Ok(UiElement::Badge { label })
+            }
+            "avatar" => {
+                self.consume(&TokenKind::LeftParen, "expected '(' after avatar")?;
+                let UiLiteral::String(label) = self.literal()? else { return Err(self.error("avatar label must be a string")); };
+                let source = if self.matches(&TokenKind::Comma) {
+                    let UiLiteral::String(source) = self.literal()? else { return Err(self.error("avatar image source must be a string")); };
+                    if !safe_ui_url(&source) { return Err(self.error("avatar source URL is not allowed")); }
+                    Some(source)
+                } else { None };
+                self.consume(&TokenKind::RightParen, "expected ')' after avatar arguments")?;
+                if label.trim().is_empty() { return Err(self.error("avatar requires an accessible label")); }
+                Ok(UiElement::Avatar { label, source })
+            }
+            "divider" => {
+                self.consume(&TokenKind::LeftParen, "expected '(' after divider")?;
+                self.consume(&TokenKind::RightParen, "expected ')' after divider")?;
+                Ok(UiElement::Divider)
+            }
+            "link" => {
+                self.consume(&TokenKind::LeftParen, "expected '(' after link")?;
+                let UiLiteral::String(label) = self.literal()? else { return Err(self.error("link label must be a string")); };
+                self.consume(&TokenKind::Comma, "expected URL after link label")?;
+                let UiLiteral::String(href) = self.literal()? else { return Err(self.error("link URL must be a string")); };
+                self.consume(&TokenKind::RightParen, "expected ')' after link arguments")?;
+                if label.trim().is_empty() { return Err(self.error("link label cannot be empty")); }
+                if !safe_ui_url(&href) { return Err(self.error("link URL scheme is not allowed")); }
+                Ok(UiElement::Link { label, href })
+            }
+            "progress" => {
+                self.consume(&TokenKind::LeftParen, "expected '(' after progress")?;
+                let value = self.integer("progress value must be an integer from 0 to 100")?;
+                self.consume(&TokenKind::RightParen, "expected ')' after progress value")?;
+                if !(0..=100).contains(&value) { return Err(self.error("progress value must be between 0 and 100")); }
+                Ok(UiElement::Progress { value })
+            }
+            _ => Err(self.error("unknown Qorvexa widget")),
+        }
     }
 
     fn state_declaration(&mut self) -> Result<StateDeclaration, UiDslError> {
@@ -520,6 +616,51 @@ mod tests {
         assert!(matches!(&component.elements[1], UiElement::Checkbox { state, .. } if state == "accepted"));
         assert!(parse_component_source(r#"component Bad { state email: integer = 0 text_input("Email", "", email) }"#).unwrap_err().message.contains("string state"));
         assert!(parse_component_source(r#"component Bad { state ok: string = "" checkbox("Agree", ok) }"#).unwrap_err().message.contains("boolean state"));
+    }
+
+    #[test]
+    fn parses_rich_product_ui_and_complex_layout_primitives() {
+        let source = r#"
+            component SocialFeed {
+                card {
+                    row {
+                        avatar("Jane Doe", "/avatars/jane.png")
+                        column {
+                            text("Jane Doe")
+                            badge("Verified")
+                        }
+                    }
+                    text("A post with a rich layout")
+                    divider()
+                    link("View profile", "/users/jane")
+                    progress(75)
+                }
+                grid {
+                    card { text("Followers") }
+                    card { text("Following") }
+                }
+                scroll {
+                    text("Scrollable feed")
+                }
+            }
+        "#;
+        let component = parse_component_source(source).unwrap();
+        assert_eq!(component.elements.len(), 3);
+        let UiElement::Container { layout: UiLayoutKind::Card, children } = &component.elements[0] else { panic!("expected card"); };
+        assert!(matches!(children[0], UiElement::Container { layout: UiLayoutKind::Row, .. }));
+        assert!(matches!(children[1], UiElement::Text(_)));
+        assert!(matches!(children[2], UiElement::Divider));
+        assert!(matches!(children[3], UiElement::Link { .. }));
+        assert!(matches!(children[4], UiElement::Progress { value: 75 }));
+        assert!(matches!(component.elements[1], UiElement::Container { layout: UiLayoutKind::Grid, .. }));
+        assert!(matches!(component.elements[2], UiElement::Container { layout: UiLayoutKind::Scroll, .. }));
+    }
+
+    #[test]
+    fn rich_widgets_reject_unsafe_urls_and_invalid_progress() {
+        assert!(parse_component_source(r#"component Bad { link("Open", "javascript:alert(1)") }"#).is_err());
+        assert!(parse_component_source(r#"component Bad { avatar("User", "//tracker.invalid/a.png") }"#).is_err());
+        assert!(parse_component_source(r#"component Bad { progress(101) }"#).is_err());
     }
 
     #[test]
