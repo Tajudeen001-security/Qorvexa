@@ -558,7 +558,7 @@ async fn watch_project_dev(
     output_dir: std::path::PathBuf,
     backend_state: server::ReloadableApplication,
     shutdown: tokio::sync::watch::Receiver<bool>,
-) {
+) -> Result<(), String> {
     use std::collections::BTreeMap;
     let mut watched = vec![app_source_path.clone(), handlers_path.clone()];
     if let Some(runtime_dir) = &runtime_dir {
@@ -649,6 +649,7 @@ async fn watch_project_dev(
             Err(error) => eprintln!("Qorvexa live reload build error: {error}; keeping last successful build."),
         }
     }
+    Ok(())
 }
 
 async fn wait_for_dev_shutdown(mut receiver: tokio::sync::watch::Receiver<bool>) {
@@ -962,7 +963,7 @@ fn run() -> Result<(), String> {
         println!("Qorvexa universal build plan");
         println!("Shared Qorvexa source: {}", if plan.shared_qorvexa_source { "yes" } else { "no" });
         println!("Platform SDK adapters required: {}", if plan.platform_adapters_required { "yes" } else { "no" });
-        for descriptor in plan.targets {
+        for descriptor in &plan.targets {
             println!("  {} — {:?}: {}", descriptor.name, descriptor.support, descriptor.backend_note);
             println!("    outputs: {}", descriptor.intended_outputs.join(", "));
         }
@@ -1043,7 +1044,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    if (args.len() >= 3 && args.len() <= 5 && args[1] == "dev") {
+    if args.len() >= 3 && args.len() <= 5 && args[1] == "dev" {
         let project_path = std::path::Path::new(&args[2]);
         let web_address = args.get(3).map(String::as_str).unwrap_or("127.0.0.1:4173");
         let api_address = args.get(4).map(String::as_str).unwrap_or("127.0.0.1:3000");
