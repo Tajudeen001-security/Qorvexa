@@ -798,7 +798,7 @@ mod tests {
     fn infers_types_for_standard_library_functions() {
         assert!(check_source("let result: integer = std.math.factorial(5)").is_ok());
         assert!(check_source("let result: string = std.strings.reverse(\"abc\")").is_ok());
-        assert!(check_source("let result: list<string> = std.strings.split(\"a,b\", \",")").is_ok());
+        assert!(check_source("let result: list<string> = std.strings.split(\"a,b\", \",\")").is_ok());
         assert!(check_source("let result: integer = std.math.not_a_function(1)").unwrap_err().contains("unknown Qorvexa standard-library function"));
         assert!(check_source("let result: integer = std.math.factorial(\"five\")").unwrap_err().contains("must be integer"));
         assert!(check_source("let result: string = std.strings.replace(\"a\", \"a\")").unwrap_err().contains("expects 3 arguments"));
