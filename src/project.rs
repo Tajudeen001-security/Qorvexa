@@ -190,4 +190,37 @@ mod tests {
         assert!(required_string(&value, "name").is_err());
         assert!(required_string(&value, "version").is_err());
     }
+
+    #[test]
+    fn social_platform_routes_execute_and_return_valid_json() {
+        let manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/social-platform/qorvexa.project.json");
+        let project = load_and_validate(&manifest_path).unwrap();
+        assert_eq!(project.application_name, "JagXSocial");
+        assert_eq!(project.route_count, 8);
+
+        let app_source = fs::read_to_string(&project.manifest.app_source).unwrap();
+        let handlers_path = project.manifest.handlers_source.as_ref().unwrap();
+        let handlers_source = fs::read_to_string(handlers_path).unwrap();
+        let application = framework::parse_application_source(&app_source).unwrap();
+
+        for route in &application.routes {
+            let request = framework::HttpRequest::new(route.method, route.path.clone());
+            let response = framework::execute_application_request(
+                &application, &handlers_source, &request
+            ).unwrap_or_else(|error| panic!("{} {} failed: {error}", route.method.as_str(), route.path));
+            assert_eq!(response.status, 200, "{} {}", route.method.as_str(), route.path);
+            assert!(
+                response.headers.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("content-type")
+                        && value.starts_with("application/json")
+                }),
+                "{} {} must return JSON",
+                route.method.as_str(),
+                route.path
+            );
+            serde_json::from_str::<serde_json::Value>(&response.body)
+                .unwrap_or_else(|error| panic!("{} {} returned invalid JSON: {error}", route.method.as_str(), route.path));
+        }
+    }
 }
