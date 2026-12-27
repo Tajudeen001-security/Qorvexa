@@ -52,6 +52,13 @@ pub struct QxVirtualListWindow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QxVirtualListItemGeometry {
+    pub index: usize,
+    pub y: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QxVirtualList {
     config: QxVirtualListConfig,
 }
@@ -116,15 +123,14 @@ impl QxVirtualList {
         QxVirtualListWindow { start: start.min(self.config.total_count), end, total_count: self.config.total_count }
     }
 
-    /// Return the row's viewport-relative bounds. The index must be in range.
-    pub fn item_bounds(&self, index: usize) -> Result<QxRect, QxUiError> {
+    /// Return viewport-relative row geometry. The index must be in range.
+    pub fn item_geometry(&self, index: usize) -> Result<QxVirtualListItemGeometry, QxUiError> {
         if index >= self.config.total_count {
             return Err(QxUiError("virtual list item index is out of range".into()));
         }
-        Ok(QxRect {
-            x: 0.0,
+        Ok(QxVirtualListItemGeometry {
+            index,
             y: index as f32 * self.config.row_height - self.config.scroll_offset,
-            width: 0.0,
             height: self.config.row_height,
         })
     }
@@ -3579,5 +3585,45 @@ mod tests {
         let mut runtime = QxUiRuntime::new(lower_component(&parse_component_source(source).unwrap())).unwrap();
         runtime.dispatch(0, QxEventKind::Activate).unwrap();
         assert_eq!(runtime.resolved_document().unwrap().root.children[1].value, Some(QxValue::Boolean(true)));
+    }
+}
+
+#[cfg(test)]
+mod virtual_list_tests {
+    use super::*;
+
+    #[test]
+    fn virtual_list_only_exposes_visible_rows_and_overscan() {
+        let mut list = QxVirtualList::new(10_000, 50.0, 300.0, 2).unwrap();
+        assert_eq!(list.window(), QxVirtualListWindow { start: 0, end: 8, total_count: 10_000 });
+
+        list.set_scroll_offset(5_025.0).unwrap();
+        assert_eq!(list.window(), QxVirtualListWindow { start: 98, end: 110, total_count: 10_000 });
+        let row = list.item_geometry(101).unwrap();
+        assert_eq!(row, QxVirtualListItemGeometry { index: 101, y: 25.0, height: 50.0 });
+        assert!(list.item_geometry(10_000).is_err());
+    }
+
+    #[test]
+    fn virtual_list_clamps_scroll_when_collection_or_viewport_changes() {
+        let mut list = QxVirtualList::new(100, 20.0, 100.0, 1).unwrap();
+        list.set_scroll_offset(10_000.0).unwrap();
+        assert_eq!(list.config().scroll_offset, 1_900.0);
+        list.set_total_count(5).unwrap();
+        assert_eq!(list.config().scroll_offset, 0.0);
+        list.set_total_count(100).unwrap();
+        list.set_scroll_offset(1_000.0).unwrap();
+        list.set_viewport_height(1_500.0).unwrap();
+        assert_eq!(list.config().scroll_offset, 500.0);
+    }
+
+    #[test]
+    fn virtual_list_rejects_non_finite_geometry_and_unbounded_counts() {
+        assert!(QxVirtualList::new(1, 0.0, 100.0, 0).is_err());
+        assert!(QxVirtualList::new(1, f32::NAN, 100.0, 0).is_err());
+        assert!(QxVirtualList::new(1, 20.0, f32::INFINITY, 0).is_err());
+        assert!(QxVirtualList::new(QxVirtualList::MAX_ITEMS + 1, 20.0, 100.0, 0).is_err());
+        let mut list = QxVirtualList::new(1, 20.0, 100.0, 0).unwrap();
+        assert!(list.set_scroll_offset(f32::NAN).is_err());
     }
 }
