@@ -267,6 +267,260 @@
     });
   }
 
+
+  const MAX_VIRTUAL_ITEMS = 1000000;
+
+  function canonicalItemKey(value) {
+    if (typeof value === "string" && value.length > 0 && value.length <= 256) return "s:" + value;
+    if (typeof value === "number" && Number.isFinite(value)) return "n:" + String(value);
+    fail("virtual-list item keys must be non-empty strings or finite numbers");
+  }
+
+  function itemKey(item, keyName) {
+    if (!item || typeof item !== "object" || Array.isArray(item) || !Object.hasOwn(item, keyName)) {
+      fail("each virtual-list item must be an object with its configured key");
+    }
+    return canonicalItemKey(item[keyName]);
+  }
+
+  function validateVirtualItems(items, keyName) {
+    if (!Array.isArray(items)) fail("virtual-list items must be an array");
+    if (items.length > MAX_VIRTUAL_ITEMS) fail("virtual list exceeds the maximum item count");
+    const keys = new Set();
+    for (const item of items) {
+      const key = itemKey(item, keyName);
+      if (keys.has(key)) fail("virtual-list item keys must be unique");
+      keys.add(key);
+    }
+    return items.slice();
+  }
+
+  function virtualWindow(totalCount, rowHeight, viewportHeight, scrollOffset, overscan) {
+    if (!Number.isSafeInteger(totalCount) || totalCount < 0 || totalCount > MAX_VIRTUAL_ITEMS) {
+      fail("virtual-list item count is outside the supported range");
+    }
+    if (!Number.isFinite(rowHeight) || rowHeight <= 0) fail("virtual-list row height must be finite and greater than zero");
+    if (!Number.isFinite(viewportHeight) || viewportHeight < 0) fail("virtual-list viewport height must be finite and non-negative");
+    if (!Number.isFinite(scrollOffset)) fail("virtual-list scroll offset must be finite");
+    if (!Number.isSafeInteger(overscan) || overscan < 0 || overscan > 100) fail("virtual-list overscan must be an integer from 0 to 100");
+    const maxScroll = Math.max(0, totalCount * rowHeight - viewportHeight);
+    const offset = Math.min(Math.max(0, scrollOffset), maxScroll);
+    const firstVisible = Math.min(totalCount, Math.floor(offset / rowHeight));
+    const visibleCount = Math.min(totalCount, Math.ceil(viewportHeight / rowHeight));
+    return {
+      start: Math.max(0, firstVisible - overscan),
+      end: Math.min(totalCount, firstVisible + visibleCount + overscan),
+      totalCount: totalCount
+    };
+  }
+
+  /*
+   * Mount a fixed-height, keyed virtual list into a dedicated element.
+   * renderItem must return a DOM node (or a scalar rendered as text), never HTML.
+   */
+  function mountVirtualList(root, options) {
+    if (!root || root.nodeType !== 1) fail("virtual-list target must be an element");
+    const config = options || {};
+    if (typeof config.renderItem !== "function") fail("virtual-list renderItem callback is required");
+    const keyName = config.key || "id";
+    if (typeof keyName !== "string" || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(keyName)) fail("virtual-list key must be a property name");
+    const rowHeight = config.rowHeight === undefined ? 56 : config.rowHeight;
+    const overscan = config.overscan === undefined ? 4 : config.overscan;
+    const fixedHeight = config.viewportHeight;
+    if (!Number.isFinite(rowHeight) || rowHeight <= 0) fail("virtual-list row height must be finite and greater than zero");
+    if (!Number.isSafeInteger(overscan) || overscan < 0 || overscan > 100) fail("virtual-list overscan must be an integer from 0 to 100");
+    if (fixedHeight !== undefined && (!Number.isFinite(fixedHeight) || fixedHeight < 0)) {
+      fail("virtual-list viewport height must be finite and non-negative");
+    }
+
+    let items = validateVirtualItems(config.items || [], keyName);
+    let rows = new Map();
+    let lastRange = null;
+    let destroyed = false;
+    let renderPending = false;
+    let frameHandle = null;
+    const originalRole = root.getAttribute("role");
+    const originalHeight = root.style.height;
+    const originalOverflow = root.style.overflowY;
+    const originalPosition = root.style.position;
+    const spacer = document.createElement("div");
+    spacer.className = "qvx-virtual-spacer";
+    spacer.setAttribute("role", "presentation");
+    root.classList.add("qvx-virtual-list");
+    root.style.overflowY = "auto";
+    if (!root.style.position || root.style.position === "static") root.style.position = "relative";
+    if (fixedHeight !== undefined) root.style.height = fixedHeight + "px";
+    if (!originalRole) root.setAttribute("role", "list");
+    if (config.label) root.setAttribute("aria-label", String(config.label));
+    root.setAttribute("data-qvx-virtual-list", "1");
+    root.replaceChildren(spacer);
+
+    function currentViewportHeight() {
+      const measured = Number(root.clientHeight);
+      return measured > 0 ? measured : (fixedHeight === undefined ? 0 : fixedHeight);
+    }
+
+    function render() {
+      if (destroyed) return;
+      const viewportHeight = currentViewportHeight();
+      const range = virtualWindow(items.length, rowHeight, viewportHeight, Number(root.scrollTop) || 0, overscan);
+      spacer.style.height = (items.length * rowHeight) + "px";
+      spacer.setAttribute("aria-hidden", "false");
+      root.setAttribute("aria-setsize", String(items.length));
+      const nextRows = new Map();
+      const visibleRows = [];
+
+      for (let index = range.start; index < range.end; index += 1) {
+        const item = items[index];
+        const key = itemKey(item, keyName);
+        const cached = rows.get(key);
+        let row;
+        if (cached && cached.item === item) {
+          row = cached.row;
+        } else {
+          row = document.createElement("div");
+          row.className = "qvx-virtual-row";
+          const rendered = config.renderItem(item, index);
+          if (rendered && typeof rendered === "object" && rendered.nodeType) {
+            row.appendChild(rendered);
+          } else if (rendered === null || rendered === undefined) {
+            // Empty row is permitted for intentionally filtered content.
+          } else if (["string", "number", "boolean"].includes(typeof rendered)) {
+            row.textContent = String(rendered);
+          } else {
+            fail("renderItem must return a DOM node or a scalar text value");
+          }
+        }
+        row.style.position = "absolute";
+        row.style.insetInline = "0";
+        row.style.top = "0";
+        row.style.height = rowHeight + "px";
+        row.style.transform = "translateY(" + (index * rowHeight) + "px)";
+        row.setAttribute("role", "listitem");
+        row.setAttribute("aria-posinset", String(index + 1));
+        row.setAttribute("data-qvx-key", key);
+        row.setAttribute("data-qvx-index", String(index));
+        nextRows.set(key, { item: item, row: row });
+        visibleRows.push(row);
+      }
+
+      spacer.replaceChildren.apply(spacer, visibleRows);
+      rows = nextRows;
+      if (!lastRange || lastRange.start !== range.start || lastRange.end !== range.end ||
+          lastRange.totalCount !== range.totalCount) {
+        lastRange = range;
+        if (typeof config.onRangeChange === "function") config.onRangeChange(Object.assign({}, range));
+      }
+    }
+
+    function scheduleRender() {
+      if (destroyed || renderPending) return;
+      renderPending = true;
+      if (typeof global.requestAnimationFrame === "function") {
+        frameHandle = global.requestAnimationFrame(function () {
+          renderPending = false;
+          frameHandle = null;
+          render();
+        });
+      } else {
+        renderPending = false;
+        render();
+      }
+    }
+
+    function onScroll() { scheduleRender(); }
+    root.addEventListener("scroll", onScroll, { passive: true });
+    let resizeObserver = null;
+    if (typeof global.ResizeObserver === "function") {
+      resizeObserver = new global.ResizeObserver(scheduleRender);
+      resizeObserver.observe(root);
+    } else if (typeof global.addEventListener === "function") {
+      global.addEventListener("resize", scheduleRender);
+    }
+
+    function setItems(nextItems) {
+      items = validateVirtualItems(nextItems, keyName);
+      render();
+      return api;
+    }
+
+    const api = {
+      setItems: setItems,
+      appendItem: function (item) { return setItems(items.concat([item])); },
+      prependItem: function (item) { return setItems([item].concat(items)); },
+      insertItem: function (index, item) {
+        if (!Number.isSafeInteger(index) || index < 0 || index > items.length) fail("virtual-list insertion index is invalid");
+        const next = items.slice();
+        next.splice(index, 0, item);
+        return setItems(next);
+      },
+      updateItem: function (key, patch) {
+        const sought = canonicalItemKey(key);
+        const index = items.findIndex(function (item) { return itemKey(item, keyName) === sought; });
+        if (index < 0) return false;
+        if (!patch || typeof patch !== "object" || Array.isArray(patch)) fail("virtual-list item updates require an object patch");
+        const nextItem = Object.assign({}, items[index], patch);
+        if (itemKey(nextItem, keyName) !== sought) fail("virtual-list item updates cannot change the item key");
+        const next = items.slice();
+        next[index] = nextItem;
+        setItems(next);
+        return true;
+      },
+      removeItem: function (key) {
+        const sought = canonicalItemKey(key);
+        const index = items.findIndex(function (item) { return itemKey(item, keyName) === sought; });
+        if (index < 0) return false;
+        const next = items.slice();
+        next.splice(index, 1);
+        setItems(next);
+        return true;
+      },
+      scrollToIndex: function (index, align) {
+        if (!Number.isSafeInteger(index) || index < 0 || index >= items.length) fail("virtual-list scroll index is outside the collection");
+        const height = currentViewportHeight();
+        const top = index * rowHeight;
+        const bottom = top + rowHeight;
+        const currentTop = Number(root.scrollTop) || 0;
+        const currentBottom = currentTop + height;
+        let target = currentTop;
+        if (align === "start") target = top;
+        else if (align === "center") target = top - (height - rowHeight) / 2;
+        else if (align === "end") target = bottom - height;
+        else if (top < currentTop) target = top;
+        else if (bottom > currentBottom) target = bottom - height;
+        root.scrollTop = Math.max(0, Math.min(target, Math.max(0, items.length * rowHeight - height)));
+        render();
+        return api;
+      },
+      getItems: function () { return items.slice(); },
+      getRenderedRange: function () { return lastRange ? Object.assign({}, lastRange) : { start: 0, end: 0, totalCount: items.length }; },
+      render: render,
+      destroy: function () {
+        if (destroyed) return;
+        destroyed = true;
+        root.removeEventListener("scroll", onScroll);
+        if (resizeObserver) resizeObserver.disconnect();
+        else if (typeof global.removeEventListener === "function") global.removeEventListener("resize", scheduleRender);
+        if (frameHandle !== null && typeof global.cancelAnimationFrame === "function") {
+          global.cancelAnimationFrame(frameHandle);
+        }
+        root.replaceChildren();
+        root.classList.remove("qvx-virtual-list");
+        root.style.height = originalHeight;
+        root.style.overflowY = originalOverflow;
+        root.style.position = originalPosition;
+        if (originalRole === null) root.removeAttribute("role");
+        else root.setAttribute("role", originalRole);
+        root.removeAttribute("data-qvx-virtual-list");
+        root.removeAttribute("aria-setsize");
+        if (config.label) root.removeAttribute("aria-label");
+      }
+    };
+
+    render();
+    return Object.freeze(api);
+  }
+
   async function mountAll(scope) {
     const context = scope || document;
     const scripts = context.querySelectorAll('script[type="application/json"][data-qvx-manifest]');
@@ -296,7 +550,7 @@
     return mounted;
   }
 
-  global.QorvexaWeb = Object.freeze({ version: VERSION, mount, mountAll });
+  global.QorvexaWeb = Object.freeze({ version: VERSION, mount, mountAll, mountVirtualList, virtualWindow });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => mountAll(document), { once: true });
   } else {
