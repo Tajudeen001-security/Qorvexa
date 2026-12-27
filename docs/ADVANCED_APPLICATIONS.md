@@ -129,3 +129,8 @@ For production, the project still needs a deployed server/worker adapter, authen
 A feature is not supported just because the syntax parses or its UI appears in a screenshot. Each capability must pass compiler tests, adapter contract tests, integration tests against the real provider/database/transport, security review, representative load tests and deploy-and-rollback checks. Until then, label it experimental or a contract.
 
 The aim is to make Qorvexa capable of building complex products through a consistent language and extensible framework. The next engineering priorities are reusable component composition, stateful data-driven/virtualized lists, route-aware UI navigation, streaming AI output, concrete realtime transport adapters, production identity, a deployable backend target, and native platform backends.
+
+
+### Collection composition
+
+The declarative UI DSL also supports bounded compile-time collection expansion with `repeat(["First post", "Second post"]) as post { card { text(post) } }`. The compiler expands each item into a normal typed UI subtree, so repeated cards participate in the same HTML and semantic UI pipelines. This first version accepts up to 100 string items and expands them at compile time; runtime API-backed collections, keyed reconciliation, pagination and virtualization are still future work.
