@@ -16,7 +16,7 @@ The declarative component parser, platform-neutral UI tree, semantic render fram
 | Forms | required, length and other field validation metadata |
 | Accessibility | semantic roles, labels, focusable controls and render-frame accessibility nodes |
 
-The grid currently uses a deterministic two-column layout in the platform-neutral layout engine; the browser adapter uses responsive CSS auto-fit columns. Card and scroll have first-party browser styles. These are useful primitives for dashboards, admin tools, chat panes, profile pages and feed cards, but this is not yet a complete component system: slots, reusable component properties, virtualized lists, rich text editing, animation timelines and production-grade browser integration tests remain to be implemented.
+The grid currently uses a deterministic two-column layout in the platform-neutral layout engine; the browser adapter uses responsive CSS auto-fit columns. Card and scroll have first-party browser styles. These are useful primitives for dashboards, admin tools, chat panes, profile pages and feed cards. The browser adapter now also exposes a keyed, fixed-height virtual-list controller for large collections. This is still not a complete component system: slots, reusable component properties, variable-height/native virtual-list integration, runtime collection bindings in `.qvx` source, rich text editing, animation timelines and production-grade browser integration tests remain to be implemented.
 
 ## 2. Reusable component contracts
 
@@ -118,6 +118,7 @@ For production, the project still needs a deployed server/worker adapter, authen
 | PostgreSQL adapters and model/migration contracts | Implemented foundations; validate for each workload |
 | AI request/policy/provider interface | Contract and tests added; provider not bundled |
 | Realtime event/policy/transport interface | Contract and tests added; concrete transport not bundled |
+| Browser keyed virtual lists | Fixed-height, keyed DOM windowing and collection update API; experimental |
 | OAuth, passkeys, full identity/session runtime | Not complete |
 | Production WebSocket/SSE adapter | Not complete |
 | Serverless/edge deployment of `.qvx` handlers | Not complete |
@@ -128,9 +129,44 @@ For production, the project still needs a deployed server/worker adapter, authen
 
 A feature is not supported just because the syntax parses or its UI appears in a screenshot. Each capability must pass compiler tests, adapter contract tests, integration tests against the real provider/database/transport, security review, representative load tests and deploy-and-rollback checks. Until then, label it experimental or a contract.
 
-The aim is to make Qorvexa capable of building complex products through a consistent language and extensible framework. The next engineering priorities are reusable component composition, stateful data-driven/virtualized lists, route-aware UI navigation, streaming AI output, concrete realtime transport adapters, production identity, a deployable backend target, and native platform backends.
+The aim is to make Qorvexa capable of building complex products through a consistent language and extensible framework. The next engineering priorities are reusable component composition, compiler-level data-driven collection bindings, route-aware UI navigation, streaming AI output, concrete realtime transport adapters, production identity, a deployable backend target, and native platform backends.
 
 
 ### Collection composition
 
 The declarative UI DSL also supports bounded compile-time collection expansion with `repeat(["First post", "Second post"]) as post { card { text(post) } }`. The compiler expands each item into a normal typed UI subtree, so repeated cards participate in the same HTML and semantic UI pipelines. This first version accepts up to 100 string items and expands them at compile time; runtime API-backed collection bindings and keyed reconciliation are still future work. The platform-neutral UI runtime now also exposes `QxVirtualList`, which computes a bounded visible row window with configurable overscan, clamped scrolling, and finite geometry checks for large feeds, inboxes and tables.
+
+### Browser keyed virtual lists
+
+The browser runtime exports `QorvexaWeb.mountVirtualList(root, options)`. It creates a scroll viewport and inserts only the visible fixed-height rows plus configurable overscan. Items must be records with unique string or finite-number keys. The `renderItem` callback must return a DOM node or scalar text; the runtime never interprets returned strings as HTML.
+
+```javascript
+const feed = QorvexaWeb.mountVirtualList(
+  document.querySelector("#feed"),
+  {
+    items: initialPosts,
+    key: "id",
+    rowHeight: 112,
+    overscan: 5,
+    label: "Home feed",
+    renderItem(post) {
+      const card = document.createElement("article");
+      const author = document.createElement("strong");
+      author.textContent = post.author;
+      const body = document.createElement("p");
+      body.textContent = post.body;
+      card.append(author, body);
+      return card;
+    }
+  }
+);
+
+feed.appendItem({ id: "post-501", author: "Ava", body: "A new post" });
+feed.updateItem("post-501", { body: "Edited post" });
+feed.removeItem("post-12");
+feed.scrollToIndex(250, "center");
+```
+
+The controller also provides `setItems`, `prependItem`, `insertItem`, `getItems`, `getRenderedRange`, `render` and `destroy`. It preserves the existing row element when the key and item object are unchanged, and re-renders a row when its item object is replaced. The collection is host-fed: applications still fetch or subscribe to backend data themselves and pass updates into this API. The item limit is one million; row height is fixed per list and overscan is capped at 100. It is an experimental browser adapter, not a `.qvx` collection-binding syntax or a native virtual-list implementation.
+
+The runtime behavior is covered by `website/runtime/qorvexa-web.test.cjs`, which is run by the hosted build script.
