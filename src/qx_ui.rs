@@ -33,6 +33,103 @@ pub struct QxSize {
     pub width: f32,
     pub height: f32,
 }
+/// A bounded virtual-list model for large feeds, inboxes and data tables.
+/// It computes the small visible row window without allocating one widget per item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QxVirtualListConfig {
+    pub total_count: usize,
+    pub row_height: f32,
+    pub viewport_height: f32,
+    pub scroll_offset: f32,
+    pub overscan: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QxVirtualListWindow {
+    pub start: usize,
+    pub end: usize,
+    pub total_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QxVirtualList {
+    config: QxVirtualListConfig,
+}
+
+impl QxVirtualList {
+    pub const MAX_ITEMS: usize = 1_000_000;
+
+    pub fn new(total_count: usize, row_height: f32, viewport_height: f32, overscan: usize) -> Result<Self, QxUiError> {
+        if total_count > Self::MAX_ITEMS {
+            return Err(QxUiError("virtual list exceeds the maximum item count".into()));
+        }
+        if !row_height.is_finite() || row_height <= 0.0 {
+            return Err(QxUiError("virtual list row height must be finite and greater than zero".into()));
+        }
+        if !viewport_height.is_finite() || viewport_height < 0.0 {
+            return Err(QxUiError("virtual list viewport height must be finite and non-negative".into()));
+        }
+        let mut value = Self {
+            config: QxVirtualListConfig {
+                total_count, row_height, viewport_height, scroll_offset: 0.0, overscan: overscan.min(100),
+            },
+        };
+        value.set_scroll_offset(0.0)?;
+        Ok(value)
+    }
+
+    pub fn config(&self) -> QxVirtualListConfig { self.config }
+
+    pub fn set_total_count(&mut self, total_count: usize) -> Result<(), QxUiError> {
+        if total_count > Self::MAX_ITEMS {
+            return Err(QxUiError("virtual list exceeds the maximum item count".into()));
+        }
+        self.config.total_count = total_count;
+        self.set_scroll_offset(self.config.scroll_offset)
+    }
+
+    pub fn set_viewport_height(&mut self, viewport_height: f32) -> Result<(), QxUiError> {
+        if !viewport_height.is_finite() || viewport_height < 0.0 {
+            return Err(QxUiError("virtual list viewport height must be finite and non-negative".into()));
+        }
+        self.config.viewport_height = viewport_height;
+        self.set_scroll_offset(self.config.scroll_offset)
+    }
+
+    pub fn set_scroll_offset(&mut self, scroll_offset: f32) -> Result<(), QxUiError> {
+        if !scroll_offset.is_finite() {
+            return Err(QxUiError("virtual list scroll offset must be finite".into()));
+        }
+        let content_height = self.config.total_count as f64 * self.config.row_height as f64;
+        let max_offset = (content_height - self.config.viewport_height as f64).max(0.0);
+        self.config.scroll_offset = (scroll_offset.max(0.0) as f64).min(max_offset) as f32;
+        Ok(())
+    }
+
+    pub fn window(&self) -> QxVirtualListWindow {
+        let first_visible = (self.config.scroll_offset / self.config.row_height).floor() as usize;
+        let visible_count = (self.config.viewport_height / self.config.row_height).ceil() as usize;
+        let start = first_visible.saturating_sub(self.config.overscan);
+        let end = first_visible.saturating_add(visible_count)
+            .saturating_add(self.config.overscan)
+            .min(self.config.total_count);
+        QxVirtualListWindow { start: start.min(self.config.total_count), end, total_count: self.config.total_count }
+    }
+
+    /// Return the row's viewport-relative bounds. The index must be in range.
+    pub fn item_bounds(&self, index: usize) -> Result<QxRect, QxUiError> {
+        if index >= self.config.total_count {
+            return Err(QxUiError("virtual list item index is out of range".into()));
+        }
+        Ok(QxRect {
+            x: 0.0,
+            y: index as f32 * self.config.row_height - self.config.scroll_offset,
+            width: 0.0,
+            height: self.config.row_height,
+        })
+    }
+}
+
 
 /// Deterministic fallback text metrics. Native renderers can supply measured
 /// sizes from their actual font engine through the intrinsic_sizes layout map.
