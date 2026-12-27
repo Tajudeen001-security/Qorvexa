@@ -132,6 +132,13 @@ pub fn standard_components() -> Vec<ComponentDefinition> {
             prop("loading", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
             prop("selectable", ValueType::Boolean, Some(UiValue::Boolean(false)), false),
         ], &["toolbar", "columns", "rows", "empty_state", "footer"]),
+        component("QxVirtualList", vec![
+            prop("total_count", ValueType::Integer, Some(UiValue::Integer(0)), false),
+            prop("row_height", ValueType::Integer, Some(UiValue::Integer(56)), false),
+            prop("viewport_height", ValueType::Integer, Some(UiValue::Integer(600)), false),
+            prop("overscan", ValueType::Integer, Some(UiValue::Integer(4)), false),
+            prop("item_key", ValueType::String, Some(UiValue::String("id".into())), false),
+        ], &["row"]),
         component("QxModelSelector", vec![
             prop("model", ValueType::String, None, true),
             prop("provider", ValueType::String, None, false),
@@ -167,7 +174,7 @@ mod tests {
     #[test]
     fn standard_library_exposes_reusable_platform_neutral_components() {
         let library = standard_components();
-        for name in ["QxButton", "QxCard", "QxNavigationBar", "QxTextInput", "QxForm", "QxStack", "QxScreen", "QxImage", "QxCheckbox", "QxSelect", "QxDialog", "QxProgress", "QxAvatar", "QxBadge", "QxTabs", "QxFeedCard", "QxChatMessage", "QxMessageComposer", "QxSidebar", "QxTopBar", "QxStatCard", "QxDataTable", "QxModelSelector", "QxPromptComposer", "QxToolCallCard", "QxCodeBlock"] {
+        for name in ["QxButton", "QxCard", "QxNavigationBar", "QxTextInput", "QxForm", "QxStack", "QxScreen", "QxImage", "QxCheckbox", "QxSelect", "QxDialog", "QxProgress", "QxAvatar", "QxBadge", "QxTabs", "QxFeedCard", "QxChatMessage", "QxMessageComposer", "QxSidebar", "QxTopBar", "QxStatCard", "QxDataTable", "QxVirtualList", "QxModelSelector", "QxPromptComposer", "QxToolCallCard", "QxCodeBlock"] {
             assert!(library.iter().any(|item| item.name == name), "missing {name}");
         }
     }
@@ -252,6 +259,16 @@ mod tests {
         let tool_instance = tool.instantiate(props, BTreeMap::new()).unwrap();
         assert_eq!(tool_instance.props.get("status"), Some(&UiValue::String("pending_approval".into())));
         assert!(tool.slots.contains(&"approval_actions".to_string()));
+    }
+
+    #[test]
+    fn virtual_list_component_exposes_typed_windowing_contract() {
+        let list = find_component("QxVirtualList").unwrap();
+        let instance = list.instantiate(BTreeMap::new(), BTreeMap::new()).unwrap();
+        assert_eq!(instance.props.get("row_height"), Some(&UiValue::Integer(56)));
+        assert_eq!(instance.props.get("viewport_height"), Some(&UiValue::Integer(600)));
+        assert_eq!(instance.props.get("overscan"), Some(&UiValue::Integer(4)));
+        assert!(list.slots.contains(&"row".to_string()));
     }
 
     #[test]
