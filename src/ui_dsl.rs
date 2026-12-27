@@ -85,6 +85,19 @@ pub struct UiDslError {
     pub column: usize,
 }
 
+
+/// Replace references to a repeat template's local item with a string literal.
+/// Only text bindings are expression-capable in this first repeater milestone.
+fn bind_repeat_item(element: UiElement, item_name: &str, item: &str) -> UiElement {
+    match element {
+        UiElement::Text(UiLiteralOrBinding::Binding(name)) if name == item_name =>
+            UiElement::Text(UiLiteralOrBinding::Literal(UiLiteral::String(item.to_owned()))),
+        UiElement::Container { layout, children } =>
+            UiElement::Container { layout, children: children.into_iter().map(|child| bind_repeat_item(child, item_name, item)).collect() },
+        other => other,
+    }
+}
+
 fn safe_ui_url(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() || value.starts_with("//") || value.chars().any(char::is_control) { return false; }
@@ -132,6 +145,8 @@ impl Parser {
                 elements.push(self.checkbox_element()?);
             } else if matches!(&self.peek().kind, TokenKind::Identifier(name) if ["surface", "row", "column", "overlay"].contains(&name.as_str())) {
                 elements.push(self.container()?);
+            } else if self.is_repeat_component() {
+                elements.push(self.repeat_element()?);
             } else if self.is_layout_component() {
                 elements.push(self.container()?);
             } else if self.is_rich_component() {
@@ -236,6 +251,7 @@ impl Parser {
             else if self.matches(&TokenKind::Image) { children.push(self.image_element()?); }
             else if self.matches(&TokenKind::TextInput) { children.push(self.text_input_element()?); }
             else if self.matches(&TokenKind::Checkbox) { children.push(self.checkbox_element()?); }
+            else if self.is_repeat_component() { children.push(self.repeat_element()?); }
             else if self.is_layout_component() { children.push(self.container()?); }
             else if self.is_rich_component() { children.push(self.rich_element()?); }
             else { return Err(self.error("expected a Qorvexa widget or nested layout component")); }
@@ -243,6 +259,60 @@ impl Parser {
         }
         self.consume(&TokenKind::RightBrace, "expected '}' after layout children")?;
         Ok(UiElement::Container { layout, children })
+    }
+
+    fn is_repeat_component(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Identifier(name) if name == "repeat")
+    }
+
+    /// Expand a bounded list of string values into a real child subtree.
+    /// This is a compile-time repeater: application data can be supplied by
+    /// generated source today; runtime collection bindings are a later adapter.
+    fn repeat_element(&mut self) -> Result<UiElement, UiDslError> {
+        self.consume(&TokenKind::Identifier("repeat".into()), "expected repeat")?;
+        self.consume(&TokenKind::LeftParen, "expected '(' after repeat")?;
+        self.consume(&TokenKind::LeftBracket, "expected '[' before repeat items")?;
+        let mut items = Vec::new();
+        if !self.check(&TokenKind::RightBracket) {
+            loop {
+                match self.literal()? {
+                    UiLiteral::String(value) => items.push(value),
+                    _ => return Err(self.error("repeat currently accepts string items only")),
+                }
+                if !self.matches(&TokenKind::Comma) { break; }
+                if self.check(&TokenKind::RightBracket) { break; }
+                if items.len() >= 100 { return Err(self.error("repeat is limited to 100 items")); }
+            }
+        }
+        self.consume(&TokenKind::RightBracket, "expected ']' after repeat items")?;
+        self.consume(&TokenKind::RightParen, "expected ')' after repeat items")?;
+        let as_name = self.identifier("expected 'as' after repeat collection")?;
+        if as_name != "as" { return Err(self.error("expected 'as' before repeat item name")); }
+        let item_name = self.identifier("expected repeat item name")?;
+        self.consume(&TokenKind::LeftBrace, "expected '{' before repeat template")?;
+
+        let mut template = Vec::new();
+        while !self.check(&TokenKind::RightBrace) && !self.check(&TokenKind::Eof) {
+            if self.matches(&TokenKind::Button) { template.push(self.button()?); }
+            else if self.matches(&TokenKind::Text) { template.push(self.text_element()?); }
+            else if self.matches(&TokenKind::Image) { template.push(self.image_element()?); }
+            else if self.matches(&TokenKind::TextInput) { template.push(self.text_input_element()?); }
+            else if self.matches(&TokenKind::Checkbox) { template.push(self.checkbox_element()?); }
+            else if self.is_repeat_component() { template.push(self.repeat_element()?); }
+            else if self.is_layout_component() { template.push(self.container()?); }
+            else if self.is_rich_component() { template.push(self.rich_element()?); }
+            else { return Err(self.error("expected a widget or layout in repeat template")); }
+            self.matches(&TokenKind::Semicolon);
+        }
+        self.consume(&TokenKind::RightBrace, "expected '}' after repeat template")?;
+
+        let mut expanded = Vec::with_capacity(items.len().saturating_mul(template.len()));
+        for item in items {
+            for element in &template {
+                expanded.push(bind_repeat_item(element.clone(), &item_name, &item));
+            }
+        }
+        Ok(UiElement::Container { layout: UiLayoutKind::Column, children: expanded })
     }
 
     fn is_layout_component(&self) -> bool {
@@ -512,6 +582,37 @@ mod tests {
             text(count)
         }
     "#;
+ 
+    #[test]
+    fn repeat_expands_bounded_string_collections_into_renderable_children() {
+        let source = r#"
+            component Feed {
+                repeat(["First post", "Second post", "Third post"]) as post {
+                    card {
+                        text(post)
+                    }
+                }
+            }
+        "#;
+        let component = parse_component_source(source).unwrap();
+        let UiElement::Container { layout: UiLayoutKind::Column, children } = &component.elements[0] else {
+            panic!("repeat must lower to a column container");
+        };
+        assert_eq!(children.len(), 3);
+        for (index, expected) in ["First post", "Second post", "Third post"].iter().enumerate() {
+            let UiElement::Container { children: card_children, .. } = &children[index] else { panic!("expected card"); };
+            assert_eq!(card_children[0], UiElement::Text(UiLiteralOrBinding::Literal(UiLiteral::String((*expected).into()))));
+        }
+    }
+
+    #[test]
+    fn repeat_rejects_non_string_and_excessive_collections() {
+        assert!(parse_component_source(r#"component A { repeat([1, 2]) as item { text(item) } }"#)
+            .unwrap_err().message.contains("string items only"));
+        let many = (0..101).map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(",");
+        let source = format!("component A {{ repeat([{many}]) as item {{ text(item) }} }}");
+        assert!(parse_component_source(&source).unwrap_err().message.contains("100 items"));
+    }
 
     #[test]
     fn parses_state_event_and_text_binding() {
