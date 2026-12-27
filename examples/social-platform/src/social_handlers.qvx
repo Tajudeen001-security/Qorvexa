@@ -16,33 +16,33 @@ fn json_response(body: string) {
 }
 
 fn feed(request) {
-    return json_response("{\\"page\\":\\"feed\\",\\"items\\":[],\\"note\\":\\"The web UI is compiled from the Qorvexa application source. Connect authenticated persistent storage before returning live feed data.\\"}")
+    return json_response("{\"page\":\"feed\",\"items\":[],\"note\":\"The web UI is compiled from the Qorvexa application source. Connect authenticated persistent storage before returning live feed data.\"}")
 }
 
 fn explore(request) {
-    return json_response("{\\"page\\":\\"explore\\",\\"topics\\":[],\\"people\\":[],\\"note\\":\\"Connect discovery and search adapters before returning live results.\\"}")
+    return json_response("{\"page\":\"explore\",\"topics\":[],\"people\":[],\"note\":\"Connect discovery and search adapters before returning live results.\"}")
 }
 
 fn messages(request) {
-    return json_response("{\\"page\\":\\"messages\\",\\"conversations\\":[],\\"note\\":\\"Connect authenticated messaging storage and realtime transport before returning conversations.\\"}")
+    return json_response("{\"page\":\"messages\",\"conversations\":[],\"note\":\"Connect authenticated messaging storage and realtime transport before returning conversations.\"}")
 }
 
 fn profile(request) {
-    return json_response("{\\"page\\":\\"profile\\",\\"profile\\":null,\\"note\\":\\"Connect an identity and data adapter before exposing profile data.\\"}")
+    return json_response("{\"page\":\"profile\",\"profile\":null,\"note\":\"Connect an identity and data adapter before exposing profile data.\"}")
 }
 
 fn settings(request) {
-    return json_response("{\\"page\\":\\"settings\\",\\"sections\\":[],\\"note\\":\\"Load settings from the authenticated user's server-side preferences.\\"}")
+    return json_response("{\"page\":\"settings\",\"sections\":[],\"note\":\"Load settings from the authenticated user's server-side preferences.\"}")
 }
 
 fn health(request) {
-    return json_response("{\\"ok\\":true,\\"service\\":\\"jagx-social\\",\\"runtime\\":\\"qorvexa\\"}")
+    return json_response("{\"ok\":true,\"service\":\"jagx-social\",\"runtime\":\"qorvexa\"}")
 }
 
 fn feed_data(request) {
-    return json_response("{\\"items\\":[],\\"cursor\\":null,\\"note\\":\\"Connect authenticated persistent storage before returning user feed data.\\"}")
+    return json_response("{\"items\":[],\"cursor\":null,\"note\":\"Connect authenticated persistent storage before returning user feed data.\"}")
 }
 
 fn profile_data(request) {
-    return json_response("{\\"profile\\":null,\\"note\\":\\"Connect an identity and data adapter before exposing profile data.\\"}")
+    return json_response("{\"profile\":null,\"note\":\"Connect an identity and data adapter before exposing profile data.\"}")
 }
