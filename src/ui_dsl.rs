@@ -286,8 +286,7 @@ impl Parser {
         }
         self.consume(&TokenKind::RightBracket, "expected ']' after repeat items")?;
         self.consume(&TokenKind::RightParen, "expected ')' after repeat items")?;
-        let as_name = self.identifier("expected 'as' after repeat collection")?;
-        if as_name != "as" { return Err(self.error("expected 'as' before repeat item name")); }
+        self.consume(&TokenKind::As, "expected 'as' after repeat collection")?;
         let item_name = self.identifier("expected repeat item name")?;
         self.consume(&TokenKind::LeftBrace, "expected '{' before repeat template")?;
 
