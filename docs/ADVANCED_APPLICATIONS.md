@@ -31,7 +31,7 @@ These definitions validate property names and types, apply defaults and validate
 
 ## 3. Social application example
 
-The repository includes [`examples/social_feed.qvx`](../examples/social_feed.qvx) and a [five-route social platform project](../examples/social-platform/README.md). The project declares Feed, Explore, Messages, Profile and Settings routes plus separate API handler declarations. The feed component demonstrates search state, post cards, avatars, verification badges, like state, comments, responsive statistic cards and profile links.
+The repository includes [`examples/social_feed.qvx`](../examples/social_feed.qvx) and a [multi-route social platform project](../examples/social-platform/README.md). The project declares five page routes (Feed, Explore, Messages, Profile and Settings) plus separate API handler declarations. The feed component demonstrates search state, post cards, avatars, verification badges, like state, comments, responsive statistic cards and profile links.
 
 The UI source is a starting point for a social product, not a working social network. A real social platform still needs authenticated users, authorization policies, durable post/comment/reaction storage, media upload, cursor pagination, abuse reporting, moderation, notification delivery, realtime transport and an API deployment adapter. The visual sample does not persist the like or comment to a server.
 
@@ -101,7 +101,7 @@ A concrete WebSocket, server-sent-events or broker adapter is **not** included y
 
 ## 6. Data, backend and deployment boundaries
 
-Qorvexa already contains storage-neutral data model and migration APIs, PostgreSQL sync/async adapter foundations, HTTP request/response and server contracts, and a local project server. Those foundations are not equivalent to a complete social-platform backend.
+Qorvexa already contains storage-neutral data model and migration APIs, PostgreSQL sync/async adapter foundations, HTTP request/response and server contracts, named route parameters, and a local project server. For example, a route declared as `GET /users/:user_id` exposes the captured segment through `request.params.user_id`. Exact static routes take precedence, parameter names are validated, and ambiguous parameterized patterns are rejected. Captured path values remain percent-encoded. Those foundations are not equivalent to a complete social-platform backend.
 
 For production, the project still needs a deployed server/worker adapter, authentication and authorization, tenant isolation, rate limits, abuse controls, durable schema migrations, file storage, database pooling/observability, secrets, backups and integration tests. Cloudflare Pages currently publishes static files; it does not automatically run `.qvx` backend handlers as serverless functions. The local `qorvexa project-serve` workflow is a development server, not a production serverless adapter.
 
@@ -113,7 +113,7 @@ For production, the project still needs a deployed server/worker adapter, authen
 | Declarative UI and typed component state | Implemented subset; experimental |
 | Rich UI primitives and raster/browser render output | Added; experimental |
 | Static web project build | Working experimental target |
-| Shared application route and handler declarations | Implemented vertical slice |
+| Shared application routes, named path parameters and handler declarations | Implemented vertical slice; path-parameter tests added |
 | Local HTTP project server | Experimental |
 | PostgreSQL adapters and model/migration contracts | Implemented foundations; validate for each workload |
 | AI request/policy/provider interface | Contract and tests added; provider not bundled |
