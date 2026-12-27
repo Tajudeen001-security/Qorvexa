@@ -42,18 +42,13 @@ component SocialFeed {
                     on click { comment = "" }
                 }
             }
-            card {
-                row {
-                    avatar("Qorvexa Team")
-                    column {
-                        text("Qorvexa Team")
-                        badge("Official")
-                    }
-                }
-                text("New UI primitives: cards, grids, scroll regions, avatars, badges, links and progress.")
-                row {
-                    link("Explore the community","/explore")
-                    badge("Product update")
+            repeat([
+                "Qorvexa Team: New UI primitives for richer social applications.",
+                "Community update: Dynamic feed cards can be generated from bounded collections."
+            ]) as post {
+                card {
+                    text(post)
+                    badge("Community update")
                 }
             }
         }
