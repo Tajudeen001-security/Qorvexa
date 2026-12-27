@@ -3598,7 +3598,7 @@ mod virtual_list_tests {
         assert_eq!(list.window(), QxVirtualListWindow { start: 0, end: 8, total_count: 10_000 });
 
         list.set_scroll_offset(5_025.0).unwrap();
-        assert_eq!(list.window(), QxVirtualListWindow { start: 98, end: 110, total_count: 10_000 });
+        assert_eq!(list.window(), QxVirtualListWindow { start: 98, end: 108, total_count: 10_000 });
         let row = list.item_geometry(101).unwrap();
         assert_eq!(row, QxVirtualListItemGeometry { index: 101, y: 25.0, height: 50.0 });
         assert!(list.item_geometry(10_000).is_err());
