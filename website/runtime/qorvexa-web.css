@@ -44,3 +44,10 @@
 .qvx-page-shell .qvx-layout-column>.qvx-surface{padding:1.1rem 0;border-top:1px solid #26364d}
 .qvx-page-shell .qvx-layout-column>.qvx-surface .qvx-text:first-child{font-size:1.05rem;letter-spacing:0;color:#dce6f5}
 .qvx-page-shell .qvx-layout-column>.qvx-surface .qvx-text:nth-child(2){font-size:.92rem;line-height:1.8;color:#aab8cc}
+
+
+/* Fixed-height browser virtual list. Only the visible window is inserted into the DOM. */
+.qvx-virtual-list{display:block;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.qvx-virtual-spacer{position:relative;width:100%;min-width:0}
+.qvx-virtual-row{left:0;right:0;box-sizing:border-box;min-width:0;overflow:hidden;will-change:transform}
+.qvx-virtual-list:focus-visible{outline:3px solid var(--qvx-color-brand,#9b8cff);outline-offset:3px}
