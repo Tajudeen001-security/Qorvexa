@@ -546,8 +546,15 @@ pub fn execute_application_request_with_services(
 ) -> Result<HttpResponse, FrameworkError> {
     app.validate_services(services)?;
     request.validate()?;
-    let route = app.resolve_route(request.method, &request.path)
+    let route_match = app.resolve_route_with_params(request.method, &request.path)
         .map_err(|error| FrameworkError(error.to_string()))?;
+    let route = route_match.route;
+    let params_value = Value::Struct {
+        name: "QxRouteParams".into(),
+        fields: Arc::new(route_match.params.into_iter()
+            .map(|(name, value)| (name, Value::String(value)))
+            .collect()),
+    };
 
     let mut interpreter = Interpreter::new();
     interpreter.load_function_module(handler_source)
@@ -584,6 +591,7 @@ pub fn execute_application_request_with_services(
             ("path".into(), Value::String(request.path.clone())),
             ("headers".into(), Value::List(Arc::new(header_values))),
             ("body".into(), Value::String(request.body.clone())),
+            ("params".into(), params_value),
             ("context".into(), context_value),
         ]),
     };
@@ -689,6 +697,14 @@ pub struct RouteDefinition {
     pub handler: String,
 }
 
+/// A matched application route and its captured path-segment parameters.
+/// Parameter values remain percent-encoded exactly as received from the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteMatch<'a> {
+    pub route: &'a RouteDefinition,
+    pub params: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceDefinition {
     pub name: String,
@@ -767,16 +783,35 @@ impl ApplicationDefinition {
         Ok(report)
     }
 
-    /// Resolve an exact method/path pair without performing network I/O.
+    /// Resolve an exact or parameterized route without performing network I/O.
+    /// Exact static paths win over parameterized paths; more-specific parameterized
+    /// paths win over less-specific ones.
     pub fn resolve_route(&self, method: HttpMethod, path: &str) -> Result<&RouteDefinition, RouteError> {
+        self.resolve_route_with_params(method, path).map(|matched| matched.route)
+    }
+
+    /// Resolve a route and return captured named path-segment parameters.
+    pub fn resolve_route_with_params(&self, method: HttpMethod, path: &str) -> Result<RouteMatch<'_>, RouteError> {
         if let Some(route) = self.routes.iter().find(|route| route.path == path && route.method == method) {
-            return Ok(route);
+            return Ok(RouteMatch { route, params: Vec::new() });
         }
-        if self.routes.iter().any(|route| route.path == path) {
-            Err(RouteError::MethodNotAllowed)
-        } else {
-            Err(RouteError::NotFound)
+
+        let mut best: Option<RouteMatch<'_>> = None;
+        let mut best_specificity = 0usize;
+        let mut path_exists = false;
+        for route in &self.routes {
+            let Some(params) = capture_route_params(&route.path, path) else { continue; };
+            path_exists = true;
+            if route.method != method { continue; }
+            let specificity = route.path.split('/').filter(|segment| !segment.is_empty() && !segment.starts_with(':')).count();
+            if best.is_none() || specificity > best_specificity {
+                best_specificity = specificity;
+                best = Some(RouteMatch { route, params });
+            }
         }
+
+        if let Some(matched) = best { return Ok(matched); }
+        if path_exists { Err(RouteError::MethodNotAllowed) } else { Err(RouteError::NotFound) }
     }
 
     /// Return services in stable dependency-first startup order.
@@ -863,9 +898,24 @@ impl ApplicationDefinition {
         for route in &self.routes {
             validate_http_path(&route.path)
                 .map_err(|_| FrameworkError(format!("route path '{}' must be an absolute clean path", route.path)))?;
+            validate_route_parameters(&route.path)?;
             if !valid_identifier(&route.handler) { return Err(FrameworkError(format!("route handler '{}' must be a function identifier", route.handler))); }
             if !routes.insert((route.method, route.path.as_str())) {
                 return Err(FrameworkError(format!("duplicate route {} {}", route.method.as_str(), route.path)));
+            }
+        }
+        for (index, left) in self.routes.iter().enumerate() {
+            for right in self.routes.iter().skip(index + 1) {
+                if left.method == right.method
+                    && route_has_parameters(&left.path)
+                    && route_has_parameters(&right.path)
+                    && route_patterns_overlap(&left.path, &right.path)
+                {
+                    return Err(FrameworkError(format!(
+                        "ambiguous parameterized routes {} {} and {} {}",
+                        left.method.as_str(), left.path, right.method.as_str(), right.path
+                    )));
+                }
             }
         }
         Ok(())
@@ -876,6 +926,56 @@ fn valid_identifier(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(chars.next(), Some(ch) if ch == '_' || ch.is_ascii_alphabetic())
         && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
+fn route_has_parameters(path: &str) -> bool {
+    path.split('/').any(|segment| segment.starts_with(':'))
+}
+
+fn validate_route_parameters(path: &str) -> Result<(), FrameworkError> {
+    let mut names = HashSet::new();
+    for segment in path.split('/').skip(1) {
+        if let Some(name) = segment.strip_prefix(':') {
+            if !valid_identifier(name) {
+                return Err(FrameworkError(format!(
+                    "route path parameter '{segment}' must use a valid identifier after ':'"
+                )));
+            }
+            if !names.insert(name) {
+                return Err(FrameworkError(format!(
+                    "route path parameter '{name}' is declared more than once in '{path}'"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn route_patterns_overlap(left: &str, right: &str) -> bool {
+    let left_segments = left.split('/').collect::<Vec<_>>();
+    let right_segments = right.split('/').collect::<Vec<_>>();
+    left_segments.len() == right_segments.len()
+        && left_segments.iter().zip(right_segments.iter()).all(|(a, b)| {
+            a == b || a.starts_with(':') || b.starts_with(':')
+        })
+}
+
+fn capture_route_params(pattern: &str, path: &str) -> Option<Vec<(String, String)>> {
+    if pattern == path { return Some(Vec::new()); }
+    let pattern_segments = pattern.strip_prefix('/')?.split('/').collect::<Vec<_>>();
+    let path_segments = path.strip_prefix('/')?.split('/').collect::<Vec<_>>();
+    if pattern_segments.len() != path_segments.len() { return None; }
+
+    let mut params = Vec::new();
+    for (pattern_segment, path_segment) in pattern_segments.iter().zip(path_segments.iter()) {
+        if let Some(name) = pattern_segment.strip_prefix(':') {
+            if path_segment.is_empty() { return None; }
+            params.push((name.to_string(), (*path_segment).to_string()));
+        } else if pattern_segment != path_segment {
+            return None;
+        }
+    }
+    Some(params)
 }
 
 #[cfg(test)]
