@@ -2031,3 +2031,99 @@ mod runtime_health_tests {
         runtime.shutdown(&mut lifecycle).unwrap();
     }
 }
+
+
+#[cfg(test)]
+mod route_parameter_tests {
+    use super::*;
+
+    fn parameterized_app() -> ApplicationDefinition {
+        ApplicationDefinition {
+            name: "RouteParamsApp".into(),
+            modules: vec!["qx.server".into()],
+            services: Vec::new(),
+            middleware: Vec::new(),
+            routes: vec![
+                RouteDefinition {
+                    method: HttpMethod::Get,
+                    path: "/users/:user_id".into(),
+                    handler: "get_user".into(),
+                },
+                RouteDefinition {
+                    method: HttpMethod::Get,
+                    path: "/users/new".into(),
+                    handler: "new_user".into(),
+                },
+            ],
+            config_schema: ConfigSchema::new(),
+            profile_defaults: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn named_path_parameters_are_captured_and_static_routes_win() {
+        let app = parameterized_app();
+        let matched = app.resolve_route_with_params(HttpMethod::Get, "/users/42").unwrap();
+        assert_eq!(matched.route.handler, "get_user");
+        assert_eq!(matched.params, vec![("user_id".into(), "42".into())]);
+
+        let static_match = app.resolve_route_with_params(HttpMethod::Get, "/users/new").unwrap();
+        assert_eq!(static_match.route.handler, "new_user");
+        assert!(static_match.params.is_empty());
+    }
+
+    #[test]
+    fn path_parameters_are_available_to_qorvexa_handlers() {
+        let mut app = parameterized_app();
+        app.routes.retain(|route| route.path == "/users/:user_id");
+        let handlers = r#"
+            fn get_user(request) {
+                return request.params.user_id
+            }
+        "#;
+        let response = execute_application_request(
+            &app,
+            handlers,
+            &HttpRequest::new(HttpMethod::Get, "/users/user-123"),
+        ).unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "user-123");
+    }
+
+    #[test]
+    fn parameterized_routes_validate_names_and_reject_ambiguous_patterns() {
+        let mut app = parameterized_app();
+        app.routes[0].path = "/users/:user-id".into();
+        assert!(app.validate().unwrap_err().0.contains("valid identifier"));
+
+        app.routes = vec![
+            RouteDefinition {
+                method: HttpMethod::Get,
+                path: "/users/:user_id/posts/:post_id".into(),
+                handler: "first".into(),
+            },
+            RouteDefinition {
+                method: HttpMethod::Get,
+                path: "/users/new/posts/:post_id".into(),
+                handler: "second".into(),
+            },
+        ];
+        assert!(app.validate().unwrap_err().0.contains("ambiguous parameterized routes"));
+
+        app.routes = vec![RouteDefinition {
+            method: HttpMethod::Get,
+            path: "/users/:user_id/posts/:user_id".into(),
+            handler: "duplicate_param".into(),
+        }];
+        assert!(app.validate().unwrap_err().0.contains("declared more than once"));
+    }
+
+    #[test]
+    fn parameterized_path_with_wrong_method_returns_method_not_allowed() {
+        let app = parameterized_app();
+        assert_eq!(
+            app.resolve_route(HttpMethod::Post, "/users/42"),
+            Err(RouteError::MethodNotAllowed)
+        );
+    }
+}
