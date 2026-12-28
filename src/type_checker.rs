@@ -508,7 +508,11 @@ impl TypeChecker {
                 match operator {
                     TokenKind::Minus if ty == Type::Unknown || ty.numeric() => Ok(ty),
                     TokenKind::Minus => Err(TypeError { message: format!("unary '-' requires a number, got {}", ty.name()) }),
-                    TokenKind::Bang => Ok(Type::Boolean),
+                    TokenKind::Bang if ty == Type::Unknown || ty == Type::Boolean => Ok(Type::Boolean),
+                    TokenKind::Bang => Err(TypeError { message: format!(
+                        "unary '!' requires a boolean, got {}",
+                        ty.name()
+                    ) }),
                     _ => Ok(Type::Unknown),
                 }
             }
@@ -835,6 +839,14 @@ mod tests {
         assert!(check_source("while (\"yes\") { print(1) }").unwrap_err().contains("while condition must be boolean"));
         // Untyped parameters remain deferred until a call site provides a type.
         assert!(check_source("fn gate(value) { if (value) { print(1) } }").is_ok());
+    }
+
+    #[test]
+    fn requires_boolean_operands_for_logical_negation() {
+        assert!(check_source("let enabled = !false; print(enabled)").is_ok());
+        assert!(check_source("let enabled = !1").unwrap_err().contains("unary '!' requires a boolean"));
+        assert!(check_source("let enabled = !\"true\"").unwrap_err().contains("unary '!' requires a boolean"));
+        assert!(check_source("fn negate(value) { return !value }").is_ok());
     }
 
     #[test]
