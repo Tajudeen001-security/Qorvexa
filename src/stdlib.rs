@@ -1,5 +1,5 @@
 //! Qorvexa first-party standard-library primitives.
-//! These APIs are host-language foundations; compiler-level imports and namespacing are future work.
+//! APIs shared by Qorvexa host integrations and the source-language standard-library dispatcher.
 
 pub mod strings {
     pub fn byte_length(value: &str) -> usize { value.len() }
