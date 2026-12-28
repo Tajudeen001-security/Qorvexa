@@ -286,6 +286,8 @@ mod tests {
     fn accepts_known_standard_library_calls_and_rejects_unknown_ones() {
         assert!(check_source("print(std.math.factorial(5)); print(std.strings.reverse(\"abc\"))").is_ok());
         assert!(check_source("print(std.math.not_a_function(1))").unwrap_err().contains("unknown Qorvexa standard-library function"));
+        assert!(check_source("use std.collections; use std.time; print(collections.length([1])); print(time.is_leap_year(2000))").is_ok());
+        assert!(check_source("print(std.collections.unknown([1]))").unwrap_err().contains("unknown Qorvexa standard-library function"));
     }
 
     #[test]
