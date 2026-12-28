@@ -15,6 +15,24 @@ pub mod strings {
     pub fn split(value: &str, delimiter: &str) -> Vec<String> { if delimiter.is_empty() { return value.chars().map(|c| c.to_string()).collect(); } value.split(delimiter).map(str::to_owned).collect() }
     pub fn split_whitespace(value: &str) -> Vec<String> { value.split_whitespace().map(str::to_owned).collect() }
     pub fn repeat(value: &str, count: usize) -> Result<String, String> { value.len().checked_mul(count).filter(|size| *size <= 16 * 1024 * 1024).ok_or_else(|| "repeated string exceeds 16 MiB limit".to_string()).map(|_| value.repeat(count)) }
+    pub fn to_upper(value: &str) -> String { value.to_uppercase() }
+    pub fn to_lower(value: &str) -> String { value.to_lowercase() }
+    /// Returns a Unicode-scalar index, or -1 when the substring is absent.
+    pub fn index_of(value: &str, needle: &str) -> i64 {
+        value.find(needle).map(|byte_index| value[..byte_index].chars().count() as i64).unwrap_or(-1)
+    }
+    pub fn char_at(value: &str, index: usize) -> Result<String, String> {
+        value.chars().nth(index).map(|character| character.to_string())
+            .ok_or_else(|| format!("character index {index} is out of bounds"))
+    }
+    /// Extracts Unicode scalar values in the half-open range [start, end).
+    pub fn substring(value: &str, start: usize, end: usize) -> Result<String, String> {
+        let length = value.chars().count();
+        if start > end || end > length {
+            return Err(format!("substring range {start}..{end} is out of bounds for length {length}"));
+        }
+        Ok(value.chars().skip(start).take(end - start).collect())
+    }
 }
 
 pub mod math {
@@ -22,6 +40,11 @@ pub mod math {
     pub fn checked_sub(a: i64, b: i64) -> Result<i64, String> { a.checked_sub(b).ok_or_else(|| "integer subtraction overflow".into()) }
     pub fn checked_mul(a: i64, b: i64) -> Result<i64, String> { a.checked_mul(b).ok_or_else(|| "integer multiplication overflow".into()) }
     pub fn checked_div(a: i64, b: i64) -> Result<i64, String> { a.checked_div(b).ok_or_else(|| "integer division by zero or overflow".into()) }
+    pub fn abs(value: i64) -> Result<i64, String> { value.checked_abs().ok_or_else(|| "absolute value overflow".into()) }
+    pub fn min(a: i64, b: i64) -> i64 { a.min(b) }
+    pub fn max(a: i64, b: i64) -> i64 { a.max(b) }
+    pub fn is_even(value: i64) -> bool { value % 2 == 0 }
+    pub fn is_odd(value: i64) -> bool { value % 2 != 0 }
     pub fn gcd(a: i64, b: i64) -> u64 { let (mut x, mut y) = (a.unsigned_abs(), b.unsigned_abs()); while y != 0 { let r = x % y; x = y; y = r; } x }
     pub fn lcm(a: i64, b: i64) -> Result<u64, String> { if a == 0 || b == 0 { return Ok(0); } (a.unsigned_abs() / gcd(a,b)).checked_mul(b.unsigned_abs()).ok_or_else(|| "least common multiple overflow".into()) }
     pub fn factorial(value: u32) -> Result<u128, String> { if value > 34 { return Err("factorial input exceeds supported maximum 34".into()); } (2..=value as u128).try_fold(1u128, |acc,n| acc.checked_mul(n).ok_or_else(|| "factorial overflow".to_string())) }
@@ -38,7 +61,10 @@ pub mod collections {
         pub fn from_vec(values: Vec<T>) -> Self { Self(values) }
         pub fn len(&self) -> usize { self.0.len() }
         pub fn is_empty(&self) -> bool { self.0.is_empty() }
+        pub fn clear(&mut self) { self.0.clear(); }
         pub fn push(&mut self, value: T) { self.0.push(value); }
+        pub fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) { self.0.extend(values); }
+        pub fn reverse(&mut self) { self.0.reverse(); }
         pub fn pop(&mut self) -> Option<T> { self.0.pop() }
         pub fn get(&self, index: usize) -> Option<&T> { self.0.get(index) }
         pub fn get_mut(&mut self, index: usize) -> Option<&mut T> { self.0.get_mut(index) }
@@ -71,6 +97,9 @@ pub mod collections {
 pub mod time {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct UtcDateTime { pub year:i32, pub month:u8, pub day:u8, pub hour:u8, pub minute:u8, pub second:u8 }
     pub fn is_leap_year(year: i32) -> bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }
+    pub fn is_valid_date(year: i32, month: u8, day: u8) -> bool {
+        (1..=9999).contains(&year) && days_in_month(year, month).is_some_and(|maximum| day >= 1 && day <= maximum)
+    }
     pub fn days_in_month(year: i32, month: u8) -> Option<u8> { Some(match month { 1|3|5|7|8|10|12=>31, 4|6|9|11=>30, 2 if is_leap_year(year)=>29, 2=>28, _=>return None }) }
     fn days_from_civil(year:i32, month:u8, day:u8)->i64 { let y=year as i64 - if month<=2 {1} else {0}; let era=y.div_euclid(400); let yoe=y-era*400; let mp=month as i64 + if month>2 {-3} else {9}; let doy=(153*mp+2)/5+day as i64-1; let doe=yoe*365+yoe/4-yoe/100+doy; era*146097+doe-719468 }
     fn civil_from_days(days:i64)->(i32,u8,u8) { let z=days+719468; let era=z.div_euclid(146097); let doe=z-era*146097; let yoe=(doe-doe/1460+doe/36524-doe/146096)/365; let mut y=yoe+era*400; let doy=doe-(365*yoe+yoe/4-yoe/100); let mp=(5*doy+2)/153; let d=doy-(153*mp+2)/5+1; let m=mp+if mp<10 {3} else {-9}; y+=if m<=2 {1} else {0}; (y as i32,m as u8,d as u8) }
@@ -88,6 +117,22 @@ pub mod encoding {
     use super::*;
     #[test] fn unicode_string_length_counts_scalars_and_reverse_preserves_utf8() { assert_eq!(strings::length("café"),4); assert_eq!(strings::reverse("abc"),"cba"); assert_eq!(strings::split("a,b",","),vec!["a","b"]); }
     #[test] fn checked_math_rejects_overflow_and_division_by_zero() { assert!(math::checked_add(i64::MAX,1).is_err()); assert!(math::checked_div(4,0).is_err()); assert_eq!(math::gcd(-24,18),6); assert_eq!(math::lcm(12,18).unwrap(),36); assert_eq!(math::factorial(5).unwrap(),120); }
+    #[test] fn unicode_string_helpers_use_scalar_indices_and_validate_ranges() {
+        assert_eq!(strings::to_upper("Qorvexa"), "QORVEXA");
+        assert_eq!(strings::to_lower("QORVEXA"), "qorvexa");
+        assert_eq!(strings::index_of("a🙂b", "b"), 2);
+        assert_eq!(strings::char_at("a🙂b", 1).unwrap(), "🙂");
+        assert_eq!(strings::substring("a🙂bc", 1, 3).unwrap(), "🙂b");
+        assert!(strings::substring("abc", 2, 4).is_err());
+    }
+    #[test] fn new_math_helpers_handle_signed_boundaries() {
+        assert_eq!(math::abs(-12).unwrap(), 12);
+        assert!(math::abs(i64::MIN).is_err());
+        assert!(math::is_even(-4));
+        assert!(math::is_odd(5));
+        assert_eq!(math::min(7, 2), 2);
+        assert_eq!(math::max(7, 2), 7);
+    }
     #[test] fn collections_provide_deterministic_ordered_containers() { let mut map=collections::QxMap::new(); map.insert("b",2); map.insert("a",1); assert_eq!(map.iter().map(|(k,_)|*k).collect::<Vec<_>>(),vec!["a","b"]); let mut set=collections::QxSet::new(); assert!(set.insert(2)); assert!(!set.insert(2)); }
     #[test] fn utc_dates_round_trip_and_validate_leap_days() { let date=time::UtcDateTime{year:2000,month:2,day:29,hour:12,minute:34,second:56}; let seconds=time::to_unix_seconds(date).unwrap(); assert_eq!(time::from_unix_seconds(seconds).unwrap(),date); assert!(time::to_unix_seconds(time::UtcDateTime{year:1900,month:2,day:29,hour:0,minute:0,second:0}).is_err()); }
     #[test] fn hex_encoding_round_trips_and_rejects_invalid_input() { let bytes=[0,15,128,255]; assert_eq!(encoding::hex_decode(&encoding::hex_encode(&bytes)).unwrap(),bytes); assert!(encoding::hex_decode("xyz").is_err()); }
