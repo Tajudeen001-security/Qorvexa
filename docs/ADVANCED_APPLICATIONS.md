@@ -170,3 +170,27 @@ feed.scrollToIndex(250, "center");
 The controller also provides `setItems`, `prependItem`, `insertItem`, `getItems`, `getRenderedRange`, `render` and `destroy`. It preserves the existing row element when the key and item object are unchanged, and re-renders a row when its item object is replaced. The collection is host-fed: applications still fetch or subscribe to backend data themselves and pass updates into this API. The item limit is one million; row height is fixed per list and overscan is capped at 100. It is an experimental browser adapter, not a `.qvx` collection-binding syntax or a native virtual-list implementation.
 
 The runtime behavior is covered by `website/runtime/qorvexa-web.test.cjs`, which is run by the hosted build script.
+
+### Typed reactive collections
+
+The public Rust library now exports `qorvexa::collection::QxCollection<T>`, an ordered, keyed collection for typed application records. It is deliberately storage- and UI-host-neutral: it does not make network requests or persist data by itself.
+
+```rust
+use qorvexa::collection::QxCollection;
+
+#[derive(Clone, PartialEq)]
+struct Post { title: String, likes: u32 }
+
+let mut posts = QxCollection::<Post>::new();
+let changes = posts.subscribe();
+posts.push("post-1", Post { title: "Hello".into(), likes: 0 })?;
+posts.update("post-1", Post { title: "Hello".into(), likes: 1 })?;
+let visible = posts.window(0, 20)?;
+let change = changes.try_recv()?;
+```
+
+Collections expose stable string keys, ordered snapshots, bounded range reads and a monotonic revision. They support insert, push, typed update, remove, move and clear operations. `apply` executes a bounded batch transactionally: if any operation is invalid, no data or revision is committed and no subscriber is notified. A successful batch increments the revision once and sends one change event containing the operations that actually changed data. No-op updates and moves do not increment the revision.
+
+The default limits are one million records, 256 UTF-8 bytes per key and 10,000 operations per batch. The store is in-memory and uses Rust's standard-channel notifications; applications still need to connect it to an authenticated backend/data source and marshal notifications to their UI thread. It is not a database, a durable event log, or automatic `.qvx` source-level collection binding. A browser host can use the emitted changes to update `QorvexaWeb.mountVirtualList` and call `window(start, end)` for the active viewport.
+
+The transactional collection behavior, subscriber notifications, no-op handling, range reads and validation limits are covered by focused Rust tests in `src/collection.rs`.
