@@ -40,7 +40,7 @@ The current Rust prototype is experimental. Its implemented subset includes:
 
 - `let name = expression` for immutable bindings and `mut name = expression` for mutable bindings; typed bindings may use primitive or list annotations.
 - Assignment to mutable bindings, with semantic checks for undeclared names and immutable reassignment.
-- Integer and decimal literals, strings, booleans, null, variables, unary/binary operators, grouping, named function calls, list literals, zero-based list indexing, and parsed dot-field access.
+- Integer and decimal literals, strings, booleans, null, variables, unary/binary operators, grouping, named function calls, list literals, zero-based list indexing, and parsed dot-field access. Boolean `&&` and `||` operators use short-circuit evaluation (`&&` binds more tightly than `||`) and require boolean operands.
 - `print`, blocks, `if`/`else`, `while`, named functions, typed parameters, optional return-type annotations, and `return`.
 - A semantic checker and an initial static type-checking pass, including list types and function signatures.
 - Structure declarations using `struct Name { field: type }`, including fields typed as primitives, lists, or other declared structures. Constructors use `Name { field: value, ... }`; every declared field must be supplied exactly once with a compatible type. Dot access reads a declared field, including nested structure fields. The interpreter and experimental bytecode VM both execute structure construction and field access. Mutable structure bindings support direct and nested field assignment (`student.age = 21`, `student.address.city = "Abuja"`); the root binding must be declared with `mut`, and field values are checked against their declared types.
