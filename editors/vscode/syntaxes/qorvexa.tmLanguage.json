@@ -77,7 +77,7 @@
     },
     "operators": {
       "name": "keyword.operator.logical.qorvexa",
-      "match": "&&|\\\\|\\\\|"
+      "match": "&&|\\|\\|"
     },
     "function-declarations": {
       "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
