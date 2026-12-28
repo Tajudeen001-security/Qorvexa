@@ -88,6 +88,7 @@ pub struct TypeChecker {
     return_types: HashMap<String, Type>,
     structures: HashMap<String, HashMap<String, Type>>,
     current_return_type: Option<Type>,
+    function_depth: usize,
 }
 
 impl TypeChecker {
@@ -98,6 +99,7 @@ impl TypeChecker {
             return_types: HashMap::new(),
             structures: HashMap::new(),
             current_return_type: None,
+            function_depth: 0,
         }
     }
 
@@ -277,27 +279,37 @@ impl TypeChecker {
                 self.scopes.pop();
             }
             Stmt::If { condition, then_branch, else_branch } => {
-                self.infer(condition)?;
+                self.check_boolean_condition(condition, "if")?;
                 self.check_statement(then_branch)?;
                 if let Some(branch) = else_branch { self.check_statement(branch)?; }
             }
             Stmt::While { condition, body } => {
-                self.infer(condition)?;
+                self.check_boolean_condition(condition, "while")?;
                 self.check_statement(body)?;
             }
             Stmt::Function { name, parameters, parameter_types, return_type, body } => {
-                let previous_return_type = self.current_return_type.clone();
-                self.current_return_type = match return_type.as_deref() {
+                // Resolve all annotations before entering the function scope so a
+                // malformed signature cannot leave this checker in a nested state.
+                let function_return_type = match return_type.as_deref() {
                     Some(annotation) => Some(self.parse_type(annotation, &format!("as return type of function '{name}'"))?),
                     None => None,
                 };
-                self.scopes.push(HashMap::new());
+                let mut resolved_parameters = Vec::with_capacity(parameters.len());
                 for (index, parameter) in parameters.iter().enumerate() {
                     let ty = match parameter_types.get(index).and_then(|value| value.as_deref()) {
                         None => Type::Unknown,
                         Some(annotation) => self.parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
                     };
-                    self.scopes.last_mut().unwrap().insert(parameter.clone(), BindingType {
+                    resolved_parameters.push((parameter.clone(), ty));
+                }
+
+                let previous_return_type = self.current_return_type.clone();
+                let previous_function_depth = self.function_depth;
+                self.current_return_type = function_return_type;
+                self.function_depth = previous_function_depth + 1;
+                self.scopes.push(HashMap::new());
+                for (parameter, ty) in resolved_parameters {
+                    self.scopes.last_mut().unwrap().insert(parameter, BindingType {
                         ty,
                         mutable: false,
                     });
@@ -306,6 +318,7 @@ impl TypeChecker {
                     if let Err(error) = self.check_statement(statement) {
                         self.scopes.pop();
                         self.current_return_type = previous_return_type;
+                        self.function_depth = previous_function_depth;
                         return Err(error);
                     }
                 }
@@ -313,6 +326,7 @@ impl TypeChecker {
                     if expected != Type::Null && expected != Type::Unknown && !statements_guarantee_return(body) {
                         self.scopes.pop();
                         self.current_return_type = previous_return_type;
+                        self.function_depth = previous_function_depth;
                         return Err(TypeError { message: format!(
                             "function '{name}' must return {} on every path",
                             expected.name()
@@ -321,8 +335,12 @@ impl TypeChecker {
                 }
                 self.scopes.pop();
                 self.current_return_type = previous_return_type;
+                self.function_depth = previous_function_depth;
             }
             Stmt::Return(value) => {
+                if self.function_depth == 0 {
+                    return Err(TypeError { message: "'return' can only be used inside a function".into() });
+                }
                 let actual = if let Some(expr) = value { self.infer(expr)? } else { Type::Null };
                 if let Some(expected) = &self.current_return_type {
                     if !expected.compatible(&actual) {
@@ -333,6 +351,17 @@ impl TypeChecker {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn check_boolean_condition(&mut self, condition: &Expr, construct: &str) -> Result<(), TypeError> {
+        let actual = self.infer(condition)?;
+        if actual != Type::Boolean && actual != Type::Unknown {
+            return Err(TypeError { message: format!(
+                "{construct} condition must be boolean, got {}",
+                actual.name()
+            ) });
         }
         Ok(())
     }
@@ -504,7 +533,16 @@ impl TypeChecker {
                             Err(TypeError { message: format!("comparison requires two numbers or two strings, got {} and {}", lhs.name(), rhs.name()) })
                         }
                     }
-                    EqualEqual | BangEqual => Ok(Type::Boolean),
+                    EqualEqual | BangEqual => {
+                        if lhs.compatible(&rhs) || rhs.compatible(&lhs) {
+                            Ok(Type::Boolean)
+                        } else {
+                            Err(TypeError { message: format!(
+                                "equality comparison requires compatible types, got {} and {}",
+                                lhs.name(), rhs.name()
+                            ) })
+                        }
+                    },
                     _ => Ok(Type::Unknown),
                 }
             }
@@ -787,6 +825,34 @@ mod tests {
         assert!(check_source("fn total(values: list<integer>) -> integer { return len(values) } let answer = total([1, 2, 3])").is_ok());
         assert!(check_source("fn total(values: list<integer>) -> integer { return len(values) } total([\"bad\"])").unwrap_err().contains("expects list<integer>"));
         assert!(check_source("let values: list<unknown> = []").unwrap_err().contains("unknown type"));
+    }
+
+    #[test]
+    fn requires_boolean_if_and_while_conditions() {
+        assert!(check_source("if (true) { print(1) }").is_ok());
+        assert!(check_source("let enabled = false; if (enabled) { print(1) }").is_ok());
+        assert!(check_source("if (1) { print(1) }").unwrap_err().contains("if condition must be boolean"));
+        assert!(check_source("while (\"yes\") { print(1) }").unwrap_err().contains("while condition must be boolean"));
+        // Untyped parameters remain deferred until a call site provides a type.
+        assert!(check_source("fn gate(value) { if (value) { print(1) } }").is_ok());
+    }
+
+    #[test]
+    fn rejects_incompatible_equality_operands() {
+        assert!(check_source("let same = 1 == 2; print(same)").is_ok());
+        assert!(check_source("let same = 1 == 2.0; print(same)").is_ok());
+        assert!(check_source("let same = true != false; print(same)").is_ok());
+        assert!(check_source("let same = 1 == \"one\"").unwrap_err().contains("equality comparison requires compatible types"));
+        assert!(check_source("let same = \"one\" != false").unwrap_err().contains("equality comparison requires compatible types"));
+    }
+
+    #[test]
+    fn rejects_return_outside_a_function_in_the_type_checker() {
+        let tokens = Lexer::new("return 42").scan_tokens().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        let error = TypeChecker::new().check(&statements).unwrap_err();
+        assert!(error.message.contains("return"));
+        assert!(error.message.contains("inside a function"));
     }
 
     #[test]
