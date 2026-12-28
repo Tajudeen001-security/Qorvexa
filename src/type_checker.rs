@@ -295,7 +295,11 @@ impl TypeChecker {
                     None => None,
                 };
                 let mut resolved_parameters = Vec::with_capacity(parameters.len());
+                let mut parameter_names = std::collections::HashSet::new();
                 for (index, parameter) in parameters.iter().enumerate() {
+                    if !parameter_names.insert(parameter) {
+                        return Err(TypeError { message: format!("function '{name}' declares parameter '{parameter}' more than once") });
+                    }
                     let ty = match parameter_types.get(index).and_then(|value| value.as_deref()) {
                         None => Type::Unknown,
                         Some(annotation) => self.parse_type(annotation, &format!("as parameter type of function '{name}'"))?,
@@ -525,11 +529,11 @@ impl TypeChecker {
                     Plus if lhs == Type::String || rhs == Type::String => Ok(Type::String),
                     Plus if lhs.numeric() && rhs.numeric() => Ok(if lhs == Type::Decimal || rhs == Type::Decimal { Type::Decimal } else { Type::Integer }),
                     Plus => Err(TypeError { message: format!("'+' requires numbers or a string operand, got {} and {}", lhs.name(), rhs.name()) }),
-                    Minus | Star | Slash if lhs == Type::Unknown || rhs == Type::Unknown => Ok(Type::Unknown),
-                    Minus | Star | Slash if lhs.numeric() && rhs.numeric() => Ok(if lhs == Type::Decimal || rhs == Type::Decimal || (*operator == Slash) {
+                    Minus | Star | Slash | Percent if lhs == Type::Unknown || rhs == Type::Unknown => Ok(Type::Unknown),
+                    Minus | Star | Slash | Percent if lhs.numeric() && rhs.numeric() => Ok(if lhs == Type::Decimal || rhs == Type::Decimal || (*operator == Slash) {
                         if *operator == Slash && lhs == Type::Integer && rhs == Type::Integer { Type::Integer } else { Type::Decimal }
                     } else { Type::Integer }),
-                    Minus | Star | Slash => Err(TypeError { message: "arithmetic operators require numeric operands".into() }),
+                    Minus | Star | Slash | Percent => Err(TypeError { message: "arithmetic operators require numeric operands".into() }),
                     Greater | GreaterEqual | Less | LessEqual => {
                         if lhs == Type::Unknown || rhs == Type::Unknown || (lhs.numeric() && rhs.numeric()) || (lhs == Type::String && rhs == Type::String) {
                             Ok(Type::Boolean)
