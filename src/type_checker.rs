@@ -525,6 +525,17 @@ impl TypeChecker {
                 let rhs = self.infer(right)?;
                 use TokenKind::*;
                 match operator {
+                    AndAnd | OrOr => {
+                        for (side, ty) in [("left", &lhs), ("right", &rhs)] {
+                            if *ty != Type::Boolean && *ty != Type::Unknown {
+                                return Err(TypeError { message: format!(
+                                    "logical operator '{}' requires boolean operands; {side} operand has type {}",
+                                    if *operator == AndAnd { "&&" } else { "||" }, ty.name()
+                                ) });
+                            }
+                        }
+                        Ok(Type::Boolean)
+                    }
                     Plus if lhs == Type::Unknown || rhs == Type::Unknown => Ok(Type::Unknown),
                     Plus if lhs == Type::String || rhs == Type::String => Ok(Type::String),
                     Plus if lhs.numeric() && rhs.numeric() => Ok(if lhs == Type::Decimal || rhs == Type::Decimal { Type::Decimal } else { Type::Integer }),
@@ -1099,4 +1110,12 @@ mod tests {
         let source = "enum State { Offline, Online } enum Mode { Safe, Fast } let current: State = Mode.Safe";
         assert!(check_source(source).unwrap_err().contains("initializer has type Mode"));
     }
+    #[test]
+    fn typechecks_short_circuit_logical_operators() {
+        assert!(check_source("let enabled = true && !false; let visible = enabled || false").is_ok());
+        assert!(check_source("print(false && (1 / 0 == 0))").is_ok());
+        assert!(check_source("print(1 && true)").unwrap_err().contains("logical operator '&&' requires boolean operands"));
+        assert!(check_source("print(false || \"yes\")").unwrap_err().contains("logical operator '||' requires boolean operands"));
+    }
+
 }
