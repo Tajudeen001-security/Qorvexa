@@ -817,6 +817,8 @@ mod tests {
     fn vm_rejects_non_boolean_logical_operands() {
         assert!(run_source("print(1 && true)").unwrap_err().contains("require boolean operands"));
         assert!(run_source("print(true && 1)").unwrap_err().contains("require boolean operands"));
+        assert!(run_source("print(1 || true)").unwrap_err().contains("require boolean operands"));
+        assert!(run_source("print(false || 1)").unwrap_err().contains("require boolean operands"));
     }
 
 }
