@@ -4,6 +4,7 @@
 //! revision and subscribers untouched. Subscribers receive one batch event per
 //! committed transaction, allowing UI hosts to synchronize keyed virtual lists.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -49,13 +50,14 @@ impl std::error::Error for QxCollectionError {}
 /// and apply insert/update/remove/move operations to a browser or native list.
 pub struct QxCollection<T> {
     entries: Vec<QxCollectionEntry<T>>,
+    positions: HashMap<String, usize>,
     revision: u64,
     subscribers: Vec<Sender<QxCollectionChange<T>>>,
 }
 
 impl<T> Default for QxCollection<T> {
     fn default() -> Self {
-        Self { entries: Vec::new(), revision: 0, subscribers: Vec::new() }
+        Self { entries: Vec::new(), positions: HashMap::new(), revision: 0, subscribers: Vec::new() }
     }
 }
 
@@ -69,7 +71,7 @@ impl<T: Clone + PartialEq> QxCollection<T> {
     pub fn revision(&self) -> u64 { self.revision }
 
     pub fn get(&self, key: &str) -> Option<&T> {
-        self.entries.iter().find(|entry| entry.key == key).map(|entry| &entry.value)
+        self.positions.get(key).and_then(|index| self.entries.get(*index)).map(|entry| &entry.value)
     }
 
     pub fn get_index(&self, index: usize) -> Option<&QxCollectionEntry<T>> {
@@ -77,7 +79,7 @@ impl<T: Clone + PartialEq> QxCollection<T> {
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {
-        self.entries.iter().position(|entry| entry.key == key)
+        self.positions.get(key).copied()
     }
 
     pub fn snapshot(&self) -> Vec<QxCollectionEntry<T>> {
@@ -109,6 +111,7 @@ impl<T: Clone + PartialEq> QxCollection<T> {
         }
 
         let mut staged = self.entries.clone();
+        let mut staged_positions = self.positions.clone();
         let mut applied = Vec::with_capacity(operations.len());
         for operation in operations {
             match operation {
@@ -117,20 +120,25 @@ impl<T: Clone + PartialEq> QxCollection<T> {
                     if staged.len() >= MAX_COLLECTION_ITEMS {
                         return Err(QxCollectionError("collection exceeds the maximum item count".into()));
                     }
-                    if staged.iter().any(|entry| entry.key == key) {
+                    if staged_positions.contains_key(&key) {
                         return Err(QxCollectionError(format!("collection key '{key}' already exists")));
                     }
                     if index > staged.len() {
                         return Err(QxCollectionError("collection insertion index is out of range".into()));
                     }
                     staged.insert(index, QxCollectionEntry { key: key.clone(), value: value.clone() });
+                    for position in staged_positions.values_mut() {
+                        if *position >= index { *position += 1; }
+                    }
+                    staged_positions.insert(key.clone(), index);
                     applied.push(QxCollectionOperation::Insert { index, key, value });
                 }
                 QxCollectionOperation::Update { key, value } => {
                     validate_key(&key)?;
-                    let Some(entry) = staged.iter_mut().find(|entry| entry.key == key) else {
+                    let Some(index) = staged_positions.get(&key).copied() else {
                         return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
                     };
+                    let entry = &mut staged[index];
                     if entry.value != value {
                         entry.value = value.clone();
                         applied.push(QxCollectionOperation::Update { key, value });
@@ -138,15 +146,18 @@ impl<T: Clone + PartialEq> QxCollection<T> {
                 }
                 QxCollectionOperation::Remove { key } => {
                     validate_key(&key)?;
-                    let Some(index) = staged.iter().position(|entry| entry.key == key) else {
+                    let Some(index) = staged_positions.remove(&key) else {
                         return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
                     };
                     staged.remove(index);
+                    for position in staged_positions.values_mut() {
+                        if *position > index { *position -= 1; }
+                    }
                     applied.push(QxCollectionOperation::Remove { key });
                 }
                 QxCollectionOperation::Move { key, to_index } => {
                     validate_key(&key)?;
-                    let Some(from_index) = staged.iter().position(|entry| entry.key == key) else {
+                    let Some(from_index) = staged_positions.get(&key).copied() else {
                         return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
                     };
                     if to_index >= staged.len() {
@@ -154,13 +165,24 @@ impl<T: Clone + PartialEq> QxCollection<T> {
                     }
                     if from_index != to_index {
                         let entry = staged.remove(from_index);
+                        if from_index < to_index {
+                            for position in staged_positions.values_mut() {
+                                if *position > from_index && *position <= to_index { *position -= 1; }
+                            }
+                        } else {
+                            for position in staged_positions.values_mut() {
+                                if *position >= to_index && *position < from_index { *position += 1; }
+                            }
+                        }
                         staged.insert(to_index, entry);
+                        staged_positions.insert(key.clone(), to_index);
                         applied.push(QxCollectionOperation::Move { key, to_index });
                     }
                 }
                 QxCollectionOperation::Clear => {
                     if !staged.is_empty() {
                         staged.clear();
+                        staged_positions.clear();
                         applied.push(QxCollectionOperation::Clear);
                     }
                 }
@@ -172,6 +194,7 @@ impl<T: Clone + PartialEq> QxCollection<T> {
             .ok_or_else(|| QxCollectionError("collection revision space exhausted".into()))?;
         let change = QxCollectionChange { revision, operations: applied };
         self.entries = staged;
+        self.positions = staged_positions;
         self.revision = revision;
         self.subscribers.retain(|subscriber| subscriber.send(change.clone()).is_ok());
         Ok(true)
@@ -242,7 +265,10 @@ mod tests {
         assert_eq!(collection.get("b").unwrap().likes, 7);
         collection.move_to("b", 0).unwrap();
         assert_eq!(collection.get_index(0).unwrap().key, "b");
+        assert_eq!(collection.index_of("b"), Some(0));
+        assert_eq!(collection.index_of("a"), Some(1));
         collection.remove("c").unwrap();
+        assert_eq!(collection.index_of("a"), Some(1));
         assert_eq!(collection.len(), 2);
         assert_eq!(collection.revision(), 6);
     }
