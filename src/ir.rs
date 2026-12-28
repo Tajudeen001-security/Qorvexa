@@ -5,7 +5,7 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
     Int(i64), Decimal(f64), Text(String), Bool(bool), Null,
-    Load(String), Declare(String, bool), Store(String), Dup,
+    Load(String), Declare(String, bool), Store(String), Dup, CheckBoolean,
     MakeList(usize), MakeStruct(String, Vec<String>), Index, GetField(String), SetField(String, Vec<String>),
     Unary(TokenKind), Binary(TokenKind), Print, Pop,
     Label(usize), Jump(usize), JumpIfFalse(usize),
@@ -25,6 +25,7 @@ impl fmt::Display for Instruction {
             Self::Declare(n, m) => write!(f, "DECLARE {} {n}", if *m { "MUT" } else { "LET" }),
             Self::Store(n) => write!(f, "STORE {n}"),
             Self::Dup => write!(f, "DUP"),
+            Self::CheckBoolean => write!(f, "CHECK_BOOLEAN"),
             Self::MakeList(n) => write!(f, "MAKE_LIST {n}"),
             Self::MakeStruct(name, fields) => write!(f, "MAKE_STRUCT {name} ({})", fields.join(", ")),
             Self::Index => write!(f, "INDEX"),
@@ -281,10 +282,12 @@ impl Lowerer {
                     TokenKind::AndAnd => {
                         let short_circuit = self.label();
                         self.expression(left)?;
+                        self.emit(Instruction::CheckBoolean);
                         self.emit(Instruction::Dup);
                         self.emit(Instruction::JumpIfFalse(short_circuit));
                         self.emit(Instruction::Pop);
                         self.expression(right)?;
+                        self.emit(Instruction::CheckBoolean);
                         self.emit(Instruction::Label(short_circuit));
                     }
                     TokenKind::OrOr => {
@@ -297,6 +300,7 @@ impl Lowerer {
                         self.emit(Instruction::Label(evaluate_right));
                         self.emit(Instruction::Pop);
                         self.expression(right)?;
+                        self.emit(Instruction::CheckBoolean);
                         self.emit(Instruction::Label(end));
                     }
                     _ => {
@@ -460,6 +464,7 @@ mod tests {
     fn lowers_logical_operators_to_short_circuit_branches() {
         let and_code = lower("print(false && true)");
         assert!(and_code.iter().any(|instruction| matches!(instruction, Instruction::Dup)));
+        assert!(and_code.iter().any(|instruction| matches!(instruction, Instruction::CheckBoolean)));
         assert!(and_code.iter().any(|instruction| matches!(instruction, Instruction::JumpIfFalse(_))));
         let or_code = lower("print(true || false)");
         assert!(or_code.iter().filter(|instruction| matches!(instruction, Instruction::Label(_))).count() >= 2);
