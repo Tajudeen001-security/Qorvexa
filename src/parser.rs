@@ -112,7 +112,7 @@ impl Parser {
         let root = self.consume_identifier("expected module or package name after 'use'")?;
         let (path, default_alias) = if self.matches(&[TokenKind::Dot]) {
             let module = self.consume_identifier("expected module name after namespace")?;
-            if root != "std" || !matches!(module.as_str(), "math" | "strings" | "encoding") {
+            if root != "std" || !matches!(module.as_str(), "math" | "strings" | "encoding" | "collections" | "time") {
                 return Err(self.error_here(&format!("unknown import module '{root}.{module}'")));
             }
             (vec![root, module.clone()], module)
@@ -294,6 +294,7 @@ impl Parser {
                 };
                 parameter_types.push(parameter_type);
                 if !self.matches(&[TokenKind::Comma]) { break; }
+                if self.check(&TokenKind::RightParen) { break; }
             }
         }
         self.consume(&TokenKind::RightParen, "expected ')' after parameters")?;
@@ -453,7 +454,7 @@ impl Parser {
 
     fn factor(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.unary()?;
-        while self.matches(&[TokenKind::Star, TokenKind::Slash]) {
+        while self.matches(&[TokenKind::Star, TokenKind::Slash, TokenKind::Percent]) {
             let operator = self.previous().kind.clone();
             let right = self.unary()?;
             expr = Expr::Binary { left: Box::new(expr), operator, right: Box::new(right) };
@@ -479,6 +480,7 @@ impl Parser {
                     loop {
                         arguments.push(self.expression()?);
                         if !self.matches(&[TokenKind::Comma]) { break; }
+                        if self.check(&TokenKind::RightParen) { break; }
                     }
                 }
                 self.consume(&TokenKind::RightParen, "expected ')' after arguments")?;
