@@ -383,7 +383,7 @@ impl Parser {
     fn expression(&mut self) -> Result<Expr, ParseError> { self.assignment() }
 
     fn assignment(&mut self) -> Result<Expr, ParseError> {
-        let expr = self.equality()?;
+        let expr = self.logical_or()?;
         if self.matches(&[TokenKind::Equal]) {
             let equals = self.previous().clone();
             let value = self.assignment()?;
@@ -420,6 +420,26 @@ impl Parser {
         let mut path = Vec::new();
         let root = collect(expr, &mut path)?;
         Some((root, path))
+    }
+
+    fn logical_or(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.logical_and()?;
+        while self.matches(&[TokenKind::OrOr]) {
+            let operator = self.previous().kind.clone();
+            let right = self.logical_and()?;
+            expr = Expr::Binary { left: Box::new(expr), operator, right: Box::new(right) };
+        }
+        Ok(expr)
+    }
+
+    fn logical_and(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.equality()?;
+        while self.matches(&[TokenKind::AndAnd]) {
+            let operator = self.previous().kind.clone();
+            let right = self.equality()?;
+            expr = Expr::Binary { left: Box::new(expr), operator, right: Box::new(right) };
+        }
+        Ok(expr)
     }
 
     fn equality(&mut self) -> Result<Expr, ParseError> {
@@ -921,4 +941,13 @@ mod tests {
         assert!(parse("enum State { Offline, Online } match State.Online { _ => print(0), State.Online => print(1) }")
             .unwrap_err().message.contains("wildcard arm must be the final"));
     }
+    #[test]
+    fn parses_logical_operators_with_and_precedence_over_or() {
+        let statements = parse("print(true || false && false)").unwrap();
+        let Stmt::Print(Expr::Binary { operator: TokenKind::OrOr, right, .. }) = &statements[0] else {
+            panic!("expected OR expression at the root");
+        };
+        assert!(matches!(right.as_ref(), Expr::Binary { operator: TokenKind::AndAnd, .. }));
+    }
+
 }
