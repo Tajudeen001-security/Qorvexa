@@ -4,7 +4,7 @@ pub enum TokenKind {
     Fn, Struct, Enum, Match, Use, As, Let, Mut, Return, If, Else, While, True, False, Null, Print,
     Component, State, On, Click, Input, Change, Submit, Button, Text, Image, TextInput, Checkbox,
     LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Dot, Arrow, FatArrow,
-    Plus, Minus, Star, Slash, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
+    Plus, Minus, Star, Slash, Percent, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
     Greater, GreaterEqual, Eof,
 }
 
@@ -53,6 +53,7 @@ impl Lexer {
                 '.' => tokens.push(self.token(TokenKind::Dot)),
                 '+' => tokens.push(self.token(TokenKind::Plus)),
                 '*' => tokens.push(self.token(TokenKind::Star)),
+                '%' => tokens.push(self.token(TokenKind::Percent)),
                 '/' if self.matches('/') => { while self.peek() != '\n' && !self.is_at_end() { self.advance(); } }
                 '/' => tokens.push(self.token(TokenKind::Slash)),
                 '-' if self.matches('>') => tokens.push(self.token(TokenKind::Arrow)),
