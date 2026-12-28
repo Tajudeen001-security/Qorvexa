@@ -7,6 +7,18 @@ Qorvexa is an experimental programming language and first-party development ecos
 
 > **Status: Experimental developer preview, not production-ready.** The core source subset and local package execution can be built and used from the repository with Cargo. The bytecode VM is not a native-code compiler; most cross-platform backends remain planned or experimental; some framework and systems modules are host-integration contracts rather than turnkey services. The hosted playground is fail-closed until its deployment security prerequisites are configured and verified. See [Getting Started](docs/GETTING_STARTED.md) and [the capability roadmap](docs/UNIVERSAL_PLATFORM_AND_CAPABILITY_ROADMAP.md).
 
+## Core boolean expressions
+
+Qorvexa supports boolean negation (`!`), logical AND (`&&`) and logical OR (`||`). AND binds more tightly than OR, and both logical operators short-circuit: `false && expression` does not evaluate the right side, while `true || expression` skips it. Both operands must be boolean values.
+
+```qvx
+let authenticated = true
+let has_access = authenticated && (false || true)
+let show_private_data = authenticated || false
+print(has_access)
+```
+
+
 
 
 
