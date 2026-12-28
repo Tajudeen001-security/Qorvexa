@@ -1009,6 +1009,46 @@ mod tests {
     }
 
     #[test]
+    fn executes_remainder_and_expanded_standard_library() {
+        let source = r#"
+            use std.collections
+            use std.time
+            use std.strings
+            use std.math
+            let values = [1, 2, 2, 3]
+            print(17 % 5)
+            print(17.5 % 5)
+            print(collections.length(values))
+            print(collections.first(values))
+            print(collections.last(values))
+            print(collections.contains(values, 2))
+            print(collections.push(values, 4))
+            print(collections.concat(values, [5]))
+            print(collections.reverse(values))
+            print(collections.slice(values, 1, 3))
+            print(time.is_leap_year(2000))
+            print(time.days_in_month(2024, 2))
+            print(time.is_valid_date(1900, 2, 29))
+            print(time.to_unix_seconds(1970, 1, 1, 0, 0, 0))
+            print(strings.to_upper("Qorvexa"))
+            print(strings.to_lower("QORVEXA"))
+            print(strings.index_of("a🙂b", "b"))
+            print(strings.char_at("a🙂b", 1))
+            print(strings.substring("a🙂bc", 1, 3))
+            print(math.is_even(-4))
+            print(math.abs(-12))
+        "#;
+        assert_eq!(execute(source).unwrap(), vec![
+            "2", "2.5", "4", "1", "3", "true", "[1, 2, 2, 3, 4]",
+            "[1, 2, 2, 3, 5]", "[3, 2, 2, 1]", "[2, 2]", "true",
+            "29", "false", "0", "QORVEXA", "qorvexa", "2", "🙂", "🙂b",
+            "true", "12"
+        ]);
+        assert!(execute("use std.collections; print(collections.first([]))").unwrap_err().contains("empty list"));
+        assert!(execute("print(5 % 0)").unwrap_err().contains("remainder by zero"));
+    }
+
+    #[test]
     fn executes_namespaced_package_functions_and_local_helpers() {
         let mut interpreter = Interpreter::new();
         interpreter.load_package_module("math", "fn double(x) { return x * 2 } fn quadruple(x) { return double(double(x)) }").unwrap();
