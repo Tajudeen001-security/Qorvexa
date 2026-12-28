@@ -18,7 +18,7 @@ The first-party standard library now has native foundations for strings, checked
 qorvexa stdlib
 ```
 
-Qualified calls to the `std.math`, `std.strings`, and `std.encoding` namespaces are available in `.qvx` programs through both the tree-walking interpreter and experimental bytecode VM, with semantic and type-checker validation. Import them with `use std.math`, `use std.strings`, or `use std.encoding as bytes`; imported aliases resolve to the same canonical standard-library calls. The generic `collections` and UTC `time` modules remain host-library-only. See `docs/STANDARD_LIBRARY.md` for callable functions and limits.
+Qualified `std.math`, `std.strings`, `std.collections`, `std.time`, and `std.encoding` functions are available directly in `.qvx` programs through both the tree-walking interpreter and experimental bytecode VM, with semantic and type-checker validation. The shared API includes checked arithmetic, Unicode-aware string operations, immutable list helpers, UTC calendar conversion, and hexadecimal encoding. See `docs/STANDARD_LIBRARY.md` for callable functions, limits, and APIs that are still host-only.
 ## Qorvexa local package manager
 
 Create a runnable local starter with:
