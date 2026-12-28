@@ -1,14 +1,27 @@
-// Qorvexa standard-library imports and source integration
+// Qorvexa source-level standard library example
 use std.math
 use std.strings
+use std.collections
+use std.time
 use std.encoding as bytes
 
+let values = [1, 2, 2, 3]
 print(math.factorial(5))
 print(math.gcd(24, 18))
+print(math.is_even(-4))
 print(strings.reverse("Qorvexa"))
+print(strings.to_upper("Qorvexa"))
 print(strings.length("café🙂"))
+print(strings.index_of("a🙂b", "b"))
+print(strings.substring("a🙂bc", 1, 3))
 print(strings.split("red,blue", ","))
-print(strings.replace("Qorvexa language", "language", "ecosystem"))
-print(strings.repeat("qx", 3))
+print(collections.push(values, 4))
+print(collections.concat(values, [5]))
+print(collections.reverse(values))
+print(collections.slice(values, 1, 3))
+print(time.is_leap_year(2000))
+print(time.days_in_month(2024, 2))
+print(time.is_valid_date(1900, 2, 29))
+print(time.to_unix_seconds(1970, 1, 1, 0, 0, 0))
 print(bytes.hex_encode("Hi"))
 print(bytes.hex_decode("4869"))
