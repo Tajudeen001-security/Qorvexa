@@ -1115,6 +1115,7 @@ mod tests {
         assert!(check_source("let enabled = true && !false; let visible = enabled || false").is_ok());
         assert!(check_source("print(false && (1 / 0 == 0))").is_ok());
         assert!(check_source("print(1 && true)").unwrap_err().contains("logical operator '&&' requires boolean operands"));
+        assert!(check_source("print(1 || true)").unwrap_err().contains("logical operator '||' requires boolean operands"));
         assert!(check_source("print(false || \"yes\")").unwrap_err().contains("logical operator '||' requires boolean operands"));
     }
 
