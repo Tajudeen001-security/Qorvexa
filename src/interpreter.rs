@@ -426,8 +426,28 @@ impl Interpreter {
             }
             Expr::Binary { left, operator, right } => {
                 let lhs = self.evaluate(left)?;
-                let rhs = self.evaluate(right)?;
-                self.binary(lhs, operator, rhs)
+                match operator {
+                    TokenKind::AndAnd => match lhs {
+                        Value::Boolean(false) => Ok(Value::Boolean(false)),
+                        Value::Boolean(true) => match self.evaluate(right)? {
+                            Value::Boolean(value) => Ok(Value::Boolean(value)),
+                            _ => Err(RuntimeError { message: "logical '&&' requires boolean operands".into() }),
+                        },
+                        _ => Err(RuntimeError { message: "logical '&&' requires boolean operands".into() }),
+                    },
+                    TokenKind::OrOr => match lhs {
+                        Value::Boolean(true) => Ok(Value::Boolean(true)),
+                        Value::Boolean(false) => match self.evaluate(right)? {
+                            Value::Boolean(value) => Ok(Value::Boolean(value)),
+                            _ => Err(RuntimeError { message: "logical '||' requires boolean operands".into() }),
+                        },
+                        _ => Err(RuntimeError { message: "logical '||' requires boolean operands".into() }),
+                    },
+                    _ => {
+                        let rhs = self.evaluate(right)?;
+                        self.binary(lhs, operator, rhs)
+                    }
+                }
             }
             Expr::Call { callee, arguments } => {
                 let name = qualified_callee_name(callee).ok_or_else(|| RuntimeError {
@@ -1264,4 +1284,11 @@ mod tests {
         let wildcard = "enum State { Offline, Online } match State.Offline { State.Online => print(1), _ => print(0) }";
         assert_eq!(execute(wildcard).unwrap(), vec!["0"]);
     }
+    #[test]
+    fn evaluates_logical_operators_with_short_circuit_semantics() {
+        assert_eq!(execute("print(true && false); print(false || true); print(true || false && false)").unwrap(), vec!["false", "true", "true"]);
+        assert_eq!(execute("print(false && (1 / 0 == 0)); print(true || (1 / 0 == 0))").unwrap(), vec!["false", "true"]);
+        assert!(execute("print(1 && true)").unwrap_err().contains("requires boolean operands"));
+    }
+
 }
