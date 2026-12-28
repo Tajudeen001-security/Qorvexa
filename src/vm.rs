@@ -795,4 +795,17 @@ mod tests {
             assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap(), "enum VM mismatch: {source}");
         }
     }
+    #[test]
+    fn vm_matches_interpreter_for_short_circuit_logical_operators() {
+        let programs = [
+            "print(true && false); print(false || true)",
+            "print(true || false && false)",
+            "print(false && (1 / 0 == 0)); print(true || (1 / 0 == 0))",
+        ];
+        for source in programs {
+            assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap(), "logical VM mismatch: {source}");
+        }
+        assert_eq!(run_source("print(false && (1 / 0 == 0)); print(true || (1 / 0 == 0))").unwrap(), vec!["false", "true"]);
+    }
+
 }
