@@ -5,7 +5,7 @@ pub enum TokenKind {
     Component, State, On, Click, Input, Change, Submit, Button, Text, Image, TextInput, Checkbox,
     LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket, Comma, Semicolon, Colon, Dot, Arrow, FatArrow,
     Plus, Minus, Star, Slash, Percent, Equal, EqualEqual, Bang, BangEqual, Less, LessEqual,
-    Greater, GreaterEqual, Eof,
+    Greater, GreaterEqual, AndAnd, OrOr, Eof,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +67,10 @@ impl Lexer {
                 '<' => tokens.push(self.token(TokenKind::Less)),
                 '>' if self.matches('=') => tokens.push(self.token(TokenKind::GreaterEqual)),
                 '>' => tokens.push(self.token(TokenKind::Greater)),
+                '&' if self.matches('&') => tokens.push(self.token(TokenKind::AndAnd)),
+                '&' => return Err(LexError { message: "expected '&&' for logical AND".into(), line: self.token_line, column: self.token_column }),
+                '|' if self.matches('|') => tokens.push(self.token(TokenKind::OrOr)),
+                '|' => return Err(LexError { message: "expected '||' for logical OR".into(), line: self.token_line, column: self.token_column }),
                 '"' => tokens.push(self.string_literal()?),
                 c if c.is_ascii_digit() => tokens.push(self.number()),
                 c if is_identifier_start(c) => tokens.push(self.identifier()),
@@ -169,4 +173,13 @@ mod tests {
         assert!(tokens.iter().any(|token| token.kind == TokenKind::Match));
         assert!(tokens.iter().any(|token| token.kind == TokenKind::FatArrow));
     }
+    #[test]
+    fn tokenizes_logical_operators_and_rejects_single_character_forms() {
+        let tokens = Lexer::new("true && false || !false").scan_tokens().unwrap();
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::AndAnd));
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::OrOr));
+        assert!(Lexer::new("true & false").scan_tokens().unwrap_err().message.contains("expected '&&'"));
+        assert!(Lexer::new("true | false").scan_tokens().unwrap_err().message.contains("expected '||'"));
+    }
+
 }
