@@ -557,31 +557,124 @@ impl TypeChecker {
             Expr::Call { callee, arguments } => {
                 if let Some(name) = qualified_callee_name(callee) {
                     if name.starts_with("std.") {
+                        if name.starts_with("std.collections.") {
+                            let expected_arity = match name.as_str() {
+                                "std.collections.length" | "std.collections.is_empty" |
+                                "std.collections.first" | "std.collections.last" |
+                                "std.collections.reverse" => 1,
+                                "std.collections.contains" | "std.collections.push" |
+                                "std.collections.concat" => 2,
+                                "std.collections.slice" => 3,
+                                _ => return Err(TypeError { message: format!("unknown Qorvexa standard-library function '{name}'") }),
+                            };
+                            if arguments.len() != expected_arity {
+                                return Err(TypeError { message: format!(
+                                    "{name} expects {expected_arity} arguments, received {}", arguments.len()
+                                ) });
+                            }
+                            let argument_types = arguments.iter()
+                                .map(|argument| self.infer(argument))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            let element_type = match &argument_types[0] {
+                                Type::List(element) => Some((**element).clone()),
+                                Type::Unknown => None,
+                                other => return Err(TypeError { message: format!(
+                                    "argument 1 of {name} must be a list, got {}", other.name()
+                                ) }),
+                            };
+                            match name.as_str() {
+                                "std.collections.length" => return Ok(Type::Integer),
+                                "std.collections.is_empty" => return Ok(Type::Boolean),
+                                "std.collections.first" | "std.collections.last" => {
+                                    return Ok(element_type.unwrap_or(Type::Unknown));
+                                }
+                                "std.collections.reverse" | "std.collections.slice" => {
+                                    if name == "std.collections.slice" {
+                                        for index in 1..3 {
+                                            if argument_types[index] != Type::Integer && argument_types[index] != Type::Unknown {
+                                                return Err(TypeError { message: format!(
+                                                    "argument {} of {name} must be integer, got {}", index + 1, argument_types[index].name()
+                                                ) });
+                                            }
+                                        }
+                                    }
+                                    return Ok(argument_types[0].clone());
+                                }
+                                "std.collections.contains" => {
+                                    if let Some(expected) = element_type {
+                                        let actual = &argument_types[1];
+                                        if !expected.compatible(actual) && !actual.compatible(&expected) {
+                                            return Err(TypeError { message: format!(
+                                                "argument 2 of {name} must be compatible with list element type {}, got {}",
+                                                expected.name(), actual.name()
+                                            ) });
+                                        }
+                                    }
+                                    return Ok(Type::Boolean);
+                                }
+                                "std.collections.push" => {
+                                    let merged = match element_type {
+                                        Some(element) => Type::merge(element, argument_types[1].clone())?,
+                                        None => argument_types[1].clone(),
+                                    };
+                                    return Ok(Type::List(Box::new(merged)));
+                                }
+                                "std.collections.concat" => {
+                                    let other_element = match &argument_types[1] {
+                                        Type::List(element) => (**element).clone(),
+                                        Type::Unknown => Type::Unknown,
+                                        other => return Err(TypeError { message: format!(
+                                            "argument 2 of {name} must be a list, got {}", other.name()
+                                        ) }),
+                                    };
+                                    let merged = match element_type {
+                                        Some(element) => Type::merge(element, other_element)?,
+                                        None => other_element,
+                                    };
+                                    return Ok(Type::List(Box::new(merged)));
+                                }
+                                _ => unreachable!("all supported collection functions handled"),
+                            }
+                        }
                         let result_type = match name.as_str() {
                             "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
                             "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" |
                             "std.math.factorial" | "std.math.pow_i64" |
-                            "std.strings.byte_length" | "std.strings.length" => Type::Integer,
+                            "std.math.abs" | "std.math.min" | "std.math.max" |
+                            "std.strings.byte_length" | "std.strings.length" |
+                            "std.strings.index_of" | "std.time.days_in_month" |
+                            "std.time.to_unix_seconds" => Type::Integer,
                             "std.math.clamp" => Type::Decimal,
-                            "std.math.approximately_equal" | "std.strings.is_empty" |
-                            "std.strings.contains" | "std.strings.starts_with" |
-                            "std.strings.ends_with" => Type::Boolean,
+                            "std.math.approximately_equal" | "std.math.is_even" | "std.math.is_odd" |
+                            "std.strings.is_empty" | "std.strings.contains" |
+                            "std.strings.starts_with" | "std.strings.ends_with" |
+                            "std.time.is_leap_year" | "std.time.is_valid_date" => Type::Boolean,
                             "std.strings.split" | "std.strings.split_whitespace" => Type::List(Box::new(Type::String)),
                             "std.strings.trim" | "std.strings.reverse" | "std.strings.replace" |
-                            "std.strings.repeat" | "std.encoding.hex_encode" | "std.encoding.hex_decode" => Type::String,
+                            "std.strings.repeat" | "std.strings.to_upper" | "std.strings.to_lower" |
+                            "std.strings.char_at" | "std.strings.substring" |
+                            "std.encoding.hex_encode" | "std.encoding.hex_decode" => Type::String,
                             _ => return Err(TypeError { message: format!("unknown Qorvexa standard-library function '{name}'") }),
                         };
                         let expected_arity = match name.as_str() {
                             "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
                             "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" |
-                            "std.math.pow_i64" | "std.strings.contains" | "std.strings.starts_with" |
-                            "std.strings.ends_with" | "std.strings.split" => 2,
+                            "std.math.pow_i64" | "std.math.min" | "std.math.max" |
+                            "std.strings.contains" | "std.strings.starts_with" |
+                            "std.strings.ends_with" | "std.strings.split" |
+                            "std.strings.index_of" | "std.strings.char_at" => 2,
+                            "std.time.days_in_month" => 2,
+                            "std.time.is_valid_date" => 3,
+                            "std.time.to_unix_seconds" => 6,
                             "std.math.factorial" | "std.strings.byte_length" | "std.strings.length" |
                             "std.strings.is_empty" | "std.strings.trim" | "std.strings.reverse" |
-                            "std.strings.split_whitespace" | "std.encoding.hex_encode" |
-                            "std.encoding.hex_decode" => 1,
+                            "std.strings.split_whitespace" | "std.strings.to_upper" |
+                            "std.strings.to_lower" | "std.encoding.hex_encode" |
+                            "std.encoding.hex_decode" | "std.math.abs" |
+                            "std.math.is_even" | "std.math.is_odd" |
+                            "std.time.is_leap_year" => 1,
                             "std.math.clamp" | "std.math.approximately_equal" |
-                            "std.strings.replace" => 3,
+                            "std.strings.replace" | "std.strings.substring" => 3,
                             "std.strings.repeat" => 2,
                             _ => 0,
                         };
@@ -597,9 +690,15 @@ impl TypeChecker {
                             let expected = match name.as_str() {
                                 "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
                                 "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" |
-                                "std.math.factorial" | "std.math.pow_i64" => "integer",
+                                "std.math.factorial" | "std.math.pow_i64" |
+                                "std.math.abs" | "std.math.min" | "std.math.max" |
+                                "std.math.is_even" | "std.math.is_odd" |
+                                "std.time.is_leap_year" | "std.time.days_in_month" |
+                                "std.time.is_valid_date" | "std.time.to_unix_seconds" => "integer",
                                 "std.math.clamp" | "std.math.approximately_equal" => "numeric",
                                 "std.strings.repeat" if index == 1 => "integer",
+                                "std.strings.char_at" if index == 1 => "integer",
+                                "std.strings.substring" if index > 0 => "integer",
                                 _ => "string",
                             };
                             let compatible = match expected {
