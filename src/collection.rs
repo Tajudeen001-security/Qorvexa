@@ -84,6 +84,14 @@ impl<T: Clone + PartialEq> QxCollection<T> {
         self.entries.clone()
     }
 
+    /// Copy a validated subrange for a virtual-list window without exposing mutable storage.
+    pub fn window(&self, start: usize, end: usize) -> Result<Vec<QxCollectionEntry<T>>, QxCollectionError> {
+        if start > end || end > self.entries.len() {
+            return Err(QxCollectionError("collection window range is out of bounds".into()));
+        }
+        Ok(self.entries[start..end].to_vec())
+    }
+
     /// Subscribe to committed change batches. Disconnected receivers are pruned
     /// automatically on the next successful mutation.
     pub fn subscribe(&mut self) -> Receiver<QxCollectionChange<T>> {
@@ -169,6 +177,10 @@ impl<T: Clone + PartialEq> QxCollection<T> {
         Ok(true)
     }
 
+    pub fn insert(&mut self, index: usize, key: impl Into<String>, value: T) -> Result<bool, QxCollectionError> {
+        self.apply(vec![QxCollectionOperation::Insert { index, key: key.into(), value }])
+    }
+
     pub fn push(&mut self, key: impl Into<String>, value: T) -> Result<bool, QxCollectionError> {
         self.apply(vec![QxCollectionOperation::Insert {
             index: self.entries.len(), key: key.into(), value,
@@ -185,6 +197,10 @@ impl<T: Clone + PartialEq> QxCollection<T> {
 
     pub fn move_to(&mut self, key: impl Into<String>, to_index: usize) -> Result<bool, QxCollectionError> {
         self.apply(vec![QxCollectionOperation::Move { key: key.into(), to_index }])
+    }
+
+    pub fn clear(&mut self) -> Result<bool, QxCollectionError> {
+        self.apply(vec![QxCollectionOperation::Clear])
     }
 }
 
@@ -217,7 +233,7 @@ mod tests {
         let mut collection = QxCollection::new();
         collection.push("a", post("First")).unwrap();
         collection.push("b", post("Second")).unwrap();
-        collection.insert_for_test(1, "c", post("Middle"));
+        collection.insert(1, "c", post("Middle")).unwrap();
         assert_eq!(collection.len(), 3);
         assert_eq!(collection.index_of("c"), Some(1));
         assert_eq!(collection.get("b").unwrap().title, "Second");
@@ -229,12 +245,6 @@ mod tests {
         collection.remove("c").unwrap();
         assert_eq!(collection.len(), 2);
         assert_eq!(collection.revision(), 6);
-    }
-
-    impl<T: Clone + PartialEq> QxCollection<T> {
-        fn insert_for_test(&mut self, index: usize, key: &str, value: T) {
-            self.apply(vec![QxCollectionOperation::Insert { index, key: key.into(), value }]).unwrap();
-        }
     }
 
     #[test]
@@ -293,6 +303,20 @@ mod tests {
         assert!(collection.update("missing", post("Nope")).is_err());
         assert!(collection.remove("missing").is_err());
         assert!(collection.move_to("missing", 0).is_err());
+    }
+
+    #[test]
+    fn collection_window_returns_only_the_requested_visible_range() {
+        let mut collection = QxCollection::new();
+        for index in 0..20 {
+            collection.push(format!("post-{index}"), post("Post")).unwrap();
+        }
+        let visible = collection.window(7, 12).unwrap();
+        assert_eq!(visible.len(), 5);
+        assert_eq!(visible[0].key, "post-7");
+        assert_eq!(visible[4].key, "post-11");
+        assert!(collection.window(12, 7).is_err());
+        assert!(collection.window(0, 21).is_err());
     }
 
     #[test]
