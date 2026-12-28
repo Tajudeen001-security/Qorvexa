@@ -219,6 +219,11 @@ impl Vm {
                     let value = stack.last().cloned().ok_or_else(|| self.error(pc, "DUP requires a stack value"))?;
                     stack.push(value);
                 }
+                Instruction::CheckBoolean => match stack.last() {
+                    Some(Value::Boolean(_)) => {}
+                    Some(_) => return Err(self.error(pc, "logical operators require boolean operands")),
+                    None => return Err(self.error(pc, "CHECK_BOOLEAN requires a stack value")),
+                },
                 Instruction::Unary(operator) => {
                     let value = pop(&mut stack).map_err(|m| self.error(pc, &m))?;
                     stack.push(unary(value, operator).map_err(|m| self.error(pc, &m))?);
@@ -806,6 +811,12 @@ mod tests {
             assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap(), "logical VM mismatch: {source}");
         }
         assert_eq!(run_source("print(false && (1 / 0 == 0)); print(true || (1 / 0 == 0))").unwrap(), vec!["false", "true"]);
+    }
+
+    #[test]
+    fn vm_rejects_non_boolean_logical_operands() {
+        assert!(run_source("print(1 && true)").unwrap_err().contains("require boolean operands"));
+        assert!(run_source("print(true && 1)").unwrap_err().contains("require boolean operands"));
     }
 
 }
