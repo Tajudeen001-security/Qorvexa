@@ -195,3 +195,9 @@ Collections expose stable string keys backed by a key-to-position hash index, or
 The default limits are one million records, 256 UTF-8 bytes per key and 10,000 operations per batch. The store is in-memory and uses Rust's standard-channel notifications. `visible_window(&QxVirtualList)` connects the collection's typed range read directly to the UI list's calculated viewport window. Applications still need to connect it to an authenticated backend/data source and marshal notifications to their UI thread. It is not a database, a durable event log, or automatic `.qvx` source-level collection binding. A browser host can use the emitted changes to update `QorvexaWeb.mountVirtualList` and call `window(start, end)` for the active viewport.
 
 The transactional collection behavior, subscriber notifications, no-op handling, range reads and validation limits are covered by focused Rust tests in `src/collection.rs`.
+
+### Core type-checker safety
+
+The static type checker now requires `if` and `while` conditions to resolve to booleans. It rejects non-boolean conditions such as `if (1)` and `while ("yes")`, while leaving conditions based on unannotated parameters as `unknown` until their type can be resolved. Equality and inequality operators require compatible operand types, including the supported integer-to-decimal compatibility; unrelated types such as `integer` and `string` are rejected before execution. The type checker also tracks function nesting independently from return annotations, so `return` outside a function is rejected even when using the type checker directly without the separate semantic checker.
+
+These checks complement the existing rules for typed function return values, complete return paths, structure fields and nested list element types. Focused regression tests are in `src/type_checker.rs` and are run by the hosted application build.
