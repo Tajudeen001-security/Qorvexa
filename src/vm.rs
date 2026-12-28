@@ -575,6 +575,41 @@ mod tests {
     }
 
     #[test]
+    fn vm_executes_remainder_and_expanded_standard_library_like_interpreter() {
+        let source = r#"
+            use std.collections
+            use std.time
+            use std.strings
+            use std.math
+            let values = [1, 2, 2, 3]
+            print(17 % 5)
+            print(17.5 % 5)
+            print(collections.length(values))
+            print(collections.first(values))
+            print(collections.last(values))
+            print(collections.contains(values, 2))
+            print(collections.push(values, 4))
+            print(collections.concat(values, [5]))
+            print(collections.reverse(values))
+            print(collections.slice(values, 1, 3))
+            print(time.is_leap_year(2000))
+            print(time.days_in_month(2024, 2))
+            print(time.is_valid_date(1900, 2, 29))
+            print(time.to_unix_seconds(1970, 1, 1, 0, 0, 0))
+            print(strings.to_upper("Qorvexa"))
+            print(strings.to_lower("QORVEXA"))
+            print(strings.index_of("a🙂b", "b"))
+            print(strings.char_at("a🙂b", 1))
+            print(strings.substring("a🙂bc", 1, 3))
+            print(math.is_even(-4))
+            print(math.abs(-12))
+        "#;
+        assert_eq!(run_source(source).unwrap(), interpreter_output(source).unwrap());
+        assert!(run_source("print(5 % 0)").unwrap_err().contains("remainder by zero"));
+        assert!(run_source("use std.collections; print(collections.slice([1], 0, 2))").unwrap_err().contains("out of bounds"));
+    }
+
+    #[test]
     fn executes_arithmetic_and_print() {
         assert_eq!(run_source("print(2 + 3 * 4)").unwrap(), vec!["14"]);
     }
