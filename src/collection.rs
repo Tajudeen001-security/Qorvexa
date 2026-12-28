@@ -284,7 +284,7 @@ mod tests {
         let event = receiver.recv().unwrap();
         assert_eq!(event.revision, 1);
         assert_eq!(event.operations.len(), 2);
-        assert!(matches!(event.operations[0], QxCollectionOperation::Insert { index: 0, .. }));
+        assert!(matches!(&event.operations[0], QxCollectionOperation::Insert { index: 0, .. }));
     }
 
     #[test]
