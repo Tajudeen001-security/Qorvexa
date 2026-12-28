@@ -6,6 +6,7 @@ pub mod interpreter;
 pub mod vm;
 pub mod form_validation;
 pub mod reactive;
+pub mod collection;
 pub mod ui_library;
 pub mod ui_dsl;
 pub mod qx_text;
