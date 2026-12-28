@@ -102,12 +102,110 @@ impl<T: Clone + PartialEq> QxCollection<T> {
         receiver
     }
 
+    fn next_revision(&self) -> Result<u64, QxCollectionError> {
+        self.revision.checked_add(1)
+            .ok_or_else(|| QxCollectionError("collection revision space exhausted".into()))
+    }
+
+    fn commit_change(&mut self, revision: u64, operations: Vec<QxCollectionOperation<T>>) {
+        self.revision = revision;
+        let change = QxCollectionChange { revision, operations };
+        self.subscribers.retain(|subscriber| subscriber.send(change.clone()).is_ok());
+    }
+
+    /// Fast path for one mutation: avoids cloning the full collection before commit.
+    fn apply_one(&mut self, operation: QxCollectionOperation<T>) -> Result<bool, QxCollectionError> {
+        match operation {
+            QxCollectionOperation::Insert { index, key, value } => {
+                validate_key(&key)?;
+                if self.entries.len() >= MAX_COLLECTION_ITEMS {
+                    return Err(QxCollectionError("collection exceeds the maximum item count".into()));
+                }
+                if self.positions.contains_key(&key) {
+                    return Err(QxCollectionError(format!("collection key '{key}' already exists")));
+                }
+                if index > self.entries.len() {
+                    return Err(QxCollectionError("collection insertion index is out of range".into()));
+                }
+                let revision = self.next_revision()?;
+                self.entries.insert(index, QxCollectionEntry { key: key.clone(), value: value.clone() });
+                for position in self.positions.values_mut() {
+                    if *position >= index { *position += 1; }
+                }
+                self.positions.insert(key.clone(), index);
+                self.commit_change(revision, vec![QxCollectionOperation::Insert { index, key, value }]);
+                Ok(true)
+            }
+            QxCollectionOperation::Update { key, value } => {
+                validate_key(&key)?;
+                let Some(index) = self.positions.get(&key).copied() else {
+                    return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
+                };
+                if self.entries[index].value == value { return Ok(false); }
+                let revision = self.next_revision()?;
+                self.entries[index].value = value.clone();
+                self.commit_change(revision, vec![QxCollectionOperation::Update { key, value }]);
+                Ok(true)
+            }
+            QxCollectionOperation::Remove { key } => {
+                validate_key(&key)?;
+                let Some(index) = self.positions.get(&key).copied() else {
+                    return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
+                };
+                let revision = self.next_revision()?;
+                self.entries.remove(index);
+                self.positions.remove(&key);
+                for position in self.positions.values_mut() {
+                    if *position > index { *position -= 1; }
+                }
+                self.commit_change(revision, vec![QxCollectionOperation::Remove { key }]);
+                Ok(true)
+            }
+            QxCollectionOperation::Move { key, to_index } => {
+                validate_key(&key)?;
+                let Some(from_index) = self.positions.get(&key).copied() else {
+                    return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
+                };
+                if to_index >= self.entries.len() {
+                    return Err(QxCollectionError("collection move index is out of range".into()));
+                }
+                if from_index == to_index { return Ok(false); }
+                let revision = self.next_revision()?;
+                let entry = self.entries.remove(from_index);
+                if from_index < to_index {
+                    for position in self.positions.values_mut() {
+                        if *position > from_index && *position <= to_index { *position -= 1; }
+                    }
+                } else {
+                    for position in self.positions.values_mut() {
+                        if *position >= to_index && *position < from_index { *position += 1; }
+                    }
+                }
+                self.entries.insert(to_index, entry);
+                self.positions.insert(key.clone(), to_index);
+                self.commit_change(revision, vec![QxCollectionOperation::Move { key, to_index }]);
+                Ok(true)
+            }
+            QxCollectionOperation::Clear => {
+                if self.entries.is_empty() { return Ok(false); }
+                let revision = self.next_revision()?;
+                self.entries.clear();
+                self.positions.clear();
+                self.commit_change(revision, vec![QxCollectionOperation::Clear]);
+                Ok(true)
+            }
+        }
+    }
+
     /// Apply a group of operations atomically and emit one revisioned change.
     /// Returns false when every requested operation is a no-op.
-    pub fn apply(&mut self, operations: Vec<QxCollectionOperation<T>>) -> Result<bool, QxCollectionError> {
+    pub fn apply(&mut self, mut operations: Vec<QxCollectionOperation<T>>) -> Result<bool, QxCollectionError> {
         if operations.is_empty() { return Ok(false); }
         if operations.len() > MAX_COLLECTION_BATCH_OPERATIONS {
             return Err(QxCollectionError("collection batch exceeds the operation limit".into()));
+        }
+        if operations.len() == 1 {
+            return self.apply_one(operations.remove(0));
         }
 
         let mut staged = self.entries.clone();
@@ -190,13 +288,10 @@ impl<T: Clone + PartialEq> QxCollection<T> {
         }
 
         if applied.is_empty() { return Ok(false); }
-        let revision = self.revision.checked_add(1)
-            .ok_or_else(|| QxCollectionError("collection revision space exhausted".into()))?;
-        let change = QxCollectionChange { revision, operations: applied };
+        let revision = self.next_revision()?;
         self.entries = staged;
         self.positions = staged_positions;
-        self.revision = revision;
-        self.subscribers.retain(|subscriber| subscriber.send(change.clone()).is_ok());
+        self.commit_change(revision, applied);
         Ok(true)
     }
 
