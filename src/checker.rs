@@ -249,10 +249,18 @@ fn is_known_standard_library_function(name: &str) -> bool {
         "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" |
         "std.math.checked_div" | "std.math.gcd" | "std.math.lcm" | "std.math.factorial" |
         "std.math.pow_i64" | "std.math.clamp" | "std.math.approximately_equal" |
+        "std.math.abs" | "std.math.min" | "std.math.max" | "std.math.is_even" | "std.math.is_odd" |
         "std.strings.byte_length" | "std.strings.length" | "std.strings.is_empty" |
         "std.strings.trim" | "std.strings.reverse" | "std.strings.split_whitespace" |
         "std.strings.contains" | "std.strings.starts_with" | "std.strings.ends_with" |
         "std.strings.replace" | "std.strings.split" | "std.strings.repeat" |
+        "std.strings.to_upper" | "std.strings.to_lower" | "std.strings.index_of" |
+        "std.strings.char_at" | "std.strings.substring" |
+        "std.collections.length" | "std.collections.is_empty" | "std.collections.contains" |
+        "std.collections.first" | "std.collections.last" | "std.collections.push" |
+        "std.collections.concat" | "std.collections.reverse" | "std.collections.slice" |
+        "std.time.is_leap_year" | "std.time.days_in_month" |
+        "std.time.is_valid_date" | "std.time.to_unix_seconds" |
         "std.encoding.hex_encode" | "std.encoding.hex_decode"
     )
 }
