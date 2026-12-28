@@ -538,7 +538,7 @@ impl Interpreter {
                 (a, Value::String(b)) => Ok(Value::String(a.to_string() + &b)),
                 _ => Err(RuntimeError { message: "addition requires numbers or strings".into() }),
             },
-            Minus | Star | Slash => numeric_binary(lhs, operator, rhs),
+            Minus | Star | Slash | Percent => numeric_binary(lhs, operator, rhs),
             EqualEqual => Ok(Value::Boolean(lhs == rhs)),
             BangEqual => Ok(Value::Boolean(lhs != rhs)),
             Greater | GreaterEqual | Less | LessEqual => compare(lhs, operator, rhs),
@@ -615,6 +615,13 @@ pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Valu
             None => Err(RuntimeError { message: format!("{name} is missing argument {}", index + 1) }),
         }
     }
+    fn list_arg<'a>(name: &str, args: &'a [Value], index: usize) -> Result<&'a [Value], RuntimeError> {
+        match args.get(index) {
+            Some(Value::List(values)) => Ok(values.as_slice()),
+            Some(value) => Err(RuntimeError { message: format!("{name} argument {} must be a list, got {}", index + 1, value.type_name()) }),
+            None => Err(RuntimeError { message: format!("{name} is missing argument {}", index + 1) }),
+        }
+    }
     fn integer_arg(name: &str, args: &[Value], index: usize) -> Result<i64, RuntimeError> {
         match args.get(index) {
             Some(Value::Integer(value)) => Ok(*value),
@@ -631,6 +638,26 @@ pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Valu
         }
     }
     match name {
+        "std.math.abs" => {
+            arity(name, &args, 1)?;
+            crate::stdlib::math::abs(integer_arg(name, &args, 0)?).map(Value::Integer)
+                .map_err(|message| RuntimeError { message })
+        }
+        "std.math.is_even" | "std.math.is_odd" => {
+            arity(name, &args, 1)?;
+            let value = integer_arg(name, &args, 0)?;
+            Ok(Value::Boolean(if name == "std.math.is_even" {
+                crate::stdlib::math::is_even(value)
+            } else { crate::stdlib::math::is_odd(value) }))
+        }
+        "std.math.min" | "std.math.max" => {
+            arity(name, &args, 2)?;
+            let a = integer_arg(name, &args, 0)?;
+            let b = integer_arg(name, &args, 1)?;
+            Ok(Value::Integer(if name == "std.math.min" {
+                crate::stdlib::math::min(a, b)
+            } else { crate::stdlib::math::max(a, b) }))
+        }
         "std.math.checked_add" | "std.math.checked_sub" | "std.math.checked_mul" | "std.math.checked_div" => {
             arity(name, &args, 2)?;
             let a = integer_arg(name, &args, 0)?;
@@ -686,7 +713,8 @@ pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Valu
             )))
         }
         "std.strings.byte_length" | "std.strings.length" | "std.strings.is_empty" |
-        "std.strings.trim" | "std.strings.reverse" | "std.strings.split_whitespace" => {
+        "std.strings.trim" | "std.strings.reverse" | "std.strings.split_whitespace" |
+        "std.strings.to_upper" | "std.strings.to_lower" => {
             arity(name, &args, 1)?;
             let value = string_arg(name, &args, 0)?;
             match name {
@@ -695,6 +723,8 @@ pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Valu
                 "std.strings.is_empty" => Ok(Value::Boolean(crate::stdlib::strings::is_empty(value))),
                 "std.strings.trim" => Ok(Value::String(crate::stdlib::strings::trim(value))),
                 "std.strings.reverse" => Ok(Value::String(crate::stdlib::strings::reverse(value))),
+                "std.strings.to_upper" => Ok(Value::String(crate::stdlib::strings::to_upper(value))),
+                "std.strings.to_lower" => Ok(Value::String(crate::stdlib::strings::to_lower(value))),
                 _ => Ok(Value::List(Arc::new(crate::stdlib::strings::split_whitespace(value)
                     .into_iter().map(Value::String).collect()))),
             }
@@ -709,6 +739,30 @@ pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Valu
                 _ => crate::stdlib::strings::ends_with(value, other),
             };
             Ok(Value::Boolean(result))
+        }
+        "std.strings.index_of" => {
+            arity(name, &args, 2)?;
+            Ok(Value::Integer(crate::stdlib::strings::index_of(
+                string_arg(name, &args, 0)?, string_arg(name, &args, 1)?
+            )))
+        }
+        "std.strings.char_at" => {
+            arity(name, &args, 2)?;
+            let value = string_arg(name, &args, 0)?;
+            let index = usize::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "character index must be a non-negative integer".into() })?;
+            crate::stdlib::strings::char_at(value, index).map(Value::String)
+                .map_err(|message| RuntimeError { message })
+        }
+        "std.strings.substring" => {
+            arity(name, &args, 3)?;
+            let value = string_arg(name, &args, 0)?;
+            let start = usize::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "substring start must be a non-negative integer".into() })?;
+            let end = usize::try_from(integer_arg(name, &args, 2)?)
+                .map_err(|_| RuntimeError { message: "substring end must be a non-negative integer".into() })?;
+            crate::stdlib::strings::substring(value, start, end).map(Value::String)
+                .map_err(|message| RuntimeError { message })
         }
         "std.strings.replace" => {
             arity(name, &args, 3)?;
@@ -730,6 +784,102 @@ pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Valu
             crate::stdlib::strings::repeat(value, count).map(Value::String)
                 .map_err(|message| RuntimeError { message })
         }
+        "std.collections.length" | "std.collections.is_empty" |
+        "std.collections.first" | "std.collections.last" |
+        "std.collections.reverse" => {
+            arity(name, &args, 1)?;
+            let values = list_arg(name, &args, 0)?;
+            match name {
+                "std.collections.length" => Ok(Value::Integer(values.len() as i64)),
+                "std.collections.is_empty" => Ok(Value::Boolean(values.is_empty())),
+                "std.collections.first" => values.first().cloned().ok_or_else(|| RuntimeError {
+                    message: "first cannot read an empty list".into()
+                }),
+                "std.collections.last" => values.last().cloned().ok_or_else(|| RuntimeError {
+                    message: "last cannot read an empty list".into()
+                }),
+                _ => Ok(Value::List(Arc::new(values.iter().rev().cloned().collect()))),
+            }
+        }
+        "std.collections.contains" => {
+            arity(name, &args, 2)?;
+            Ok(Value::Boolean(list_arg(name, &args, 0)?.contains(&args[1])))
+        }
+        "std.collections.push" => {
+            arity(name, &args, 2)?;
+            let mut values = list_arg(name, &args, 0)?.to_vec();
+            if values.len() >= 1_000_000 {
+                return Err(RuntimeError { message: "collection exceeds the maximum item count".into() });
+            }
+            values.push(args[1].clone());
+            Ok(Value::List(Arc::new(values)))
+        }
+        "std.collections.concat" => {
+            arity(name, &args, 2)?;
+            let left = list_arg(name, &args, 0)?;
+            let right = list_arg(name, &args, 1)?;
+            let size = left.len().checked_add(right.len())
+                .filter(|size| *size <= 1_000_000)
+                .ok_or_else(|| RuntimeError { message: "collection exceeds the maximum item count".into() })?;
+            let mut values = Vec::with_capacity(size);
+            values.extend_from_slice(left);
+            values.extend_from_slice(right);
+            Ok(Value::List(Arc::new(values)))
+        }
+        "std.collections.slice" => {
+            arity(name, &args, 3)?;
+            let values = list_arg(name, &args, 0)?;
+            let start = usize::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "slice start must be a non-negative integer".into() })?;
+            let end = usize::try_from(integer_arg(name, &args, 2)?)
+                .map_err(|_| RuntimeError { message: "slice end must be a non-negative integer".into() })?;
+            if start > end || end > values.len() {
+                return Err(RuntimeError { message: format!("slice range {start}..{end} is out of bounds for list length {}", values.len()) });
+            }
+            Ok(Value::List(Arc::new(values[start..end].to_vec())))
+        }
+        "std.time.is_leap_year" => {
+            arity(name, &args, 1)?;
+            let year = i32::try_from(integer_arg(name, &args, 0)?)
+                .map_err(|_| RuntimeError { message: "year is outside the supported integer range".into() })?;
+            Ok(Value::Boolean(crate::stdlib::time::is_leap_year(year)))
+        }
+        "std.time.days_in_month" => {
+            arity(name, &args, 2)?;
+            let year = i32::try_from(integer_arg(name, &args, 0)?)
+                .map_err(|_| RuntimeError { message: "year is outside the supported integer range".into() })?;
+            let month = u8::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "month must be between 1 and 12".into() })?;
+            Ok(Value::Integer(crate::stdlib::time::days_in_month(year, month).unwrap_or(0) as i64))
+        }
+        "std.time.is_valid_date" => {
+            arity(name, &args, 3)?;
+            let year = i32::try_from(integer_arg(name, &args, 0)?)
+                .map_err(|_| RuntimeError { message: "year is outside the supported integer range".into() })?;
+            let month = u8::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "month must be between 1 and 12".into() })?;
+            let day = u8::try_from(integer_arg(name, &args, 2)?)
+                .map_err(|_| RuntimeError { message: "day must be between 1 and 31".into() })?;
+            Ok(Value::Boolean(crate::stdlib::time::is_valid_date(year, month, day)))
+        }
+        "std.time.to_unix_seconds" => {
+            arity(name, &args, 6)?;
+            let year = i32::try_from(integer_arg(name, &args, 0)?)
+                .map_err(|_| RuntimeError { message: "year is outside the supported integer range".into() })?;
+            let month = u8::try_from(integer_arg(name, &args, 1)?)
+                .map_err(|_| RuntimeError { message: "month must be between 1 and 12".into() })?;
+            let day = u8::try_from(integer_arg(name, &args, 2)?)
+                .map_err(|_| RuntimeError { message: "day must be between 1 and 31".into() })?;
+            let hour = u8::try_from(integer_arg(name, &args, 3)?)
+                .map_err(|_| RuntimeError { message: "hour must be between 0 and 23".into() })?;
+            let minute = u8::try_from(integer_arg(name, &args, 4)?)
+                .map_err(|_| RuntimeError { message: "minute must be between 0 and 59".into() })?;
+            let second = u8::try_from(integer_arg(name, &args, 5)?)
+                .map_err(|_| RuntimeError { message: "second must be between 0 and 59".into() })?;
+            crate::stdlib::time::to_unix_seconds(crate::stdlib::time::UtcDateTime {
+                year, month, day, hour, minute, second
+            }).map(Value::Integer).map_err(|message| RuntimeError { message })
+        }
         "std.encoding.hex_encode" => {
             arity(name, &args, 1)?;
             Ok(Value::String(crate::stdlib::encoding::hex_encode(string_arg(name, &args, 0)?.as_bytes())))
@@ -747,17 +897,18 @@ pub(crate) fn call_standard_library(name: &str, args: Vec<Value>) -> Result<Valu
 
 fn numeric_binary(lhs: Value, operator: &TokenKind, rhs: Value) -> Result<Value, RuntimeError> {
     if let (Value::Integer(a), Value::Integer(b)) = (&lhs, &rhs) {
-        if *operator == TokenKind::Slash && *b == 0 {
-            return Err(RuntimeError { message: "division by zero".into() });
+        if (*operator == TokenKind::Slash || *operator == TokenKind::Percent) && *b == 0 {
+            return Err(RuntimeError { message: if *operator == TokenKind::Slash { "division by zero" } else { "remainder by zero" }.into() });
         }
         let result = match operator {
             TokenKind::Minus => a.checked_sub(*b),
             TokenKind::Star => a.checked_mul(*b),
             TokenKind::Slash => a.checked_div(*b),
+            TokenKind::Percent => a.checked_rem(*b),
             _ => None,
         };
         return result.map(Value::Integer).ok_or_else(|| RuntimeError {
-            message: if *operator == TokenKind::Minus || *operator == TokenKind::Star || *operator == TokenKind::Slash {
+            message: if *operator == TokenKind::Minus || *operator == TokenKind::Star || *operator == TokenKind::Slash || *operator == TokenKind::Percent {
                 "integer overflow in arithmetic operation".into()
             } else {
                 "unsupported arithmetic operation".into()
@@ -771,13 +922,14 @@ fn numeric_binary(lhs: Value, operator: &TokenKind, rhs: Value) -> Result<Value,
         (Value::Decimal(a), Value::Decimal(b)) => (a, b),
         _ => return Err(RuntimeError { message: "arithmetic requires numeric values".into() }),
     };
-    if *operator == TokenKind::Slash && b == 0.0 {
-        return Err(RuntimeError { message: "division by zero".into() });
+    if (*operator == TokenKind::Slash || *operator == TokenKind::Percent) && b == 0.0 {
+        return Err(RuntimeError { message: if *operator == TokenKind::Slash { "division by zero" } else { "remainder by zero" }.into() });
     }
     let result = match operator {
         TokenKind::Minus => a - b,
         TokenKind::Star => a * b,
         TokenKind::Slash => a / b,
+        TokenKind::Percent => a % b,
         _ => return Err(RuntimeError { message: "unsupported arithmetic operation".into() }),
     };
     Ok(Value::Decimal(result))
