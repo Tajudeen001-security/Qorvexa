@@ -277,7 +277,34 @@ impl Lowerer {
                 self.expression(right)?; self.emit(Instruction::Unary(operator.clone()));
             }
             Expr::Binary { left, operator, right } => {
-                self.expression(left)?; self.expression(right)?; self.emit(Instruction::Binary(operator.clone()));
+                match operator {
+                    TokenKind::AndAnd => {
+                        let short_circuit = self.label();
+                        self.expression(left)?;
+                        self.emit(Instruction::Dup);
+                        self.emit(Instruction::JumpIfFalse(short_circuit));
+                        self.emit(Instruction::Pop);
+                        self.expression(right)?;
+                        self.emit(Instruction::Label(short_circuit));
+                    }
+                    TokenKind::OrOr => {
+                        let evaluate_right = self.label();
+                        let end = self.label();
+                        self.expression(left)?;
+                        self.emit(Instruction::Dup);
+                        self.emit(Instruction::JumpIfFalse(evaluate_right));
+                        self.emit(Instruction::Jump(end));
+                        self.emit(Instruction::Label(evaluate_right));
+                        self.emit(Instruction::Pop);
+                        self.expression(right)?;
+                        self.emit(Instruction::Label(end));
+                    }
+                    _ => {
+                        self.expression(left)?;
+                        self.expression(right)?;
+                        self.emit(Instruction::Binary(operator.clone()));
+                    }
+                }
             }
             Expr::Grouping(inner) => self.expression(inner)?,
             Expr::Call { callee, arguments } => {
@@ -427,6 +454,17 @@ mod tests {
     fn validator_rejects_empty_structure_field_assignment_path() {
         let error = validate(&[Instruction::SetField("student".into(), vec![])]).unwrap_err();
         assert!(error.message.contains("non-empty field path"));
+    }
+
+    #[test]
+    fn lowers_logical_operators_to_short_circuit_branches() {
+        let and_code = lower("print(false && true)");
+        assert!(and_code.iter().any(|instruction| matches!(instruction, Instruction::Dup)));
+        assert!(and_code.iter().any(|instruction| matches!(instruction, Instruction::JumpIfFalse(_))));
+        let or_code = lower("print(true || false)");
+        assert!(or_code.iter().filter(|instruction| matches!(instruction, Instruction::Label(_))).count() >= 2);
+        assert!(validate(&and_code).is_ok());
+        assert!(validate(&or_code).is_ok());
     }
 
 }
