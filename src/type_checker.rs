@@ -976,6 +976,20 @@ mod tests {
     }
 
     #[test]
+    fn typechecks_remainder_and_expanded_standard_library_signatures() {
+        assert!(check_source("let r: integer = 17 % 5; let d: decimal = 17.5 % 5;").is_ok());
+        assert!(check_source("use std.collections; let values = [1, 2]; let next: list<integer> = collections.push(values, 3); let item: integer = collections.first(next);").is_ok());
+        assert!(check_source("use std.collections; let items = collections.concat([1], [2, 3]); let part: list<integer> = collections.slice(items, 0, 2);").is_ok());
+        assert!(check_source("use std.time; let leap: boolean = time.is_leap_year(2000); let seconds: integer = time.to_unix_seconds(1970, 1, 1, 0, 0, 0);").is_ok());
+        assert!(check_source("use std.strings; let upper: string = strings.to_upper(\"hello\"); let char: string = strings.char_at(\"abc\", 1);").is_ok());
+        assert!(check_source("use std.collections; print(collections.push([1], \"wrong\"))").unwrap_err().contains("compatible"));
+        assert!(check_source("use std.collections; print(collections.slice([1], 0, \"end\"))").unwrap_err().contains("must be integer"));
+        assert!(check_source("use std.time; print(time.is_leap_year(\"2000\"))").unwrap_err().contains("must be integer"));
+        assert!(check_source("use std.strings; print(strings.substring(\"abc\", 0, \"end\"))").unwrap_err().contains("must be integer"));
+        assert!(check_source("print(5 % \"two\")").unwrap_err().contains("numeric operands"));
+    }
+
+    #[test]
     fn infers_types_for_standard_library_functions() {
         assert!(check_source("let result: integer = std.math.factorial(5)").is_ok());
         assert!(check_source("let result: string = std.strings.reverse(\"abc\")").is_ok());
