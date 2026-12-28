@@ -146,6 +146,7 @@ mod tests {
         let tokens = Lexer::new("fn main() { let n = 2 + 3; print(n) }").scan_tokens().unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::Fn));
         assert!(tokens.iter().any(|t| t.kind == TokenKind::Plus));
+        assert!(Lexer::new("print(17 % 5)").scan_tokens().unwrap().iter().any(|t| t.kind == TokenKind::Percent));
         assert!(Lexer::new("let nothing = null").scan_tokens().unwrap().iter().any(|t| t.kind == TokenKind::Null));
         assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
     }
