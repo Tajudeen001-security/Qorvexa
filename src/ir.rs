@@ -294,6 +294,7 @@ impl Lowerer {
                         let evaluate_right = self.label();
                         let end = self.label();
                         self.expression(left)?;
+                        self.emit(Instruction::CheckBoolean);
                         self.emit(Instruction::Dup);
                         self.emit(Instruction::JumpIfFalse(evaluate_right));
                         self.emit(Instruction::Jump(end));
