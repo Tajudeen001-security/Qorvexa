@@ -441,6 +441,21 @@ mod tests {
     }
 
     #[test]
+    fn clear_resets_key_index_and_collection_can_be_reused() {
+        let mut collection = QxCollection::new();
+        collection.push("one", post("One")).unwrap();
+        collection.push("two", post("Two")).unwrap();
+        assert!(collection.clear().unwrap());
+        assert!(collection.is_empty());
+        assert_eq!(collection.index_of("one"), None);
+        assert_eq!(collection.index_of("two"), None);
+        assert!(!collection.clear().unwrap());
+        collection.push("one", post("New One")).unwrap();
+        assert_eq!(collection.index_of("one"), Some(0));
+        assert_eq!(collection.get("one").unwrap().title, "New One");
+    }
+
+    #[test]
     fn collection_snapshots_are_isolated_from_mutations() {
         let mut collection = QxCollection::new();
         collection.push("a", post("A")).unwrap();
