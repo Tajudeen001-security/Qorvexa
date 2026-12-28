@@ -1,0 +1,307 @@
+//! Bounded, typed, keyed collections for reactive Qorvexa applications.
+//!
+//! Mutations are applied transactionally: a failed operation leaves the collection,
+//! revision and subscribers untouched. Subscribers receive one batch event per
+//! committed transaction, allowing UI hosts to synchronize keyed virtual lists.
+
+use std::fmt;
+use std::sync::mpsc::{self, Receiver, Sender};
+
+pub const MAX_COLLECTION_ITEMS: usize = 1_000_000;
+pub const MAX_COLLECTION_KEY_BYTES: usize = 256;
+pub const MAX_COLLECTION_BATCH_OPERATIONS: usize = 10_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxCollectionEntry<T> {
+    pub key: String,
+    pub value: T,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum QxCollectionOperation<T> {
+    Insert { index: usize, key: String, value: T },
+    Update { key: String, value: T },
+    Remove { key: String },
+    Move { key: String, to_index: usize },
+    Clear,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QxCollectionChange<T> {
+    pub revision: u64,
+    pub operations: Vec<QxCollectionOperation<T>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QxCollectionError(pub String);
+
+impl fmt::Display for QxCollectionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for QxCollectionError {}
+
+/// An ordered, typed collection addressed by stable application-defined keys.
+///
+/// The collection is host-neutral. A host can subscribe to revisioned batches
+/// and apply insert/update/remove/move operations to a browser or native list.
+pub struct QxCollection<T> {
+    entries: Vec<QxCollectionEntry<T>>,
+    revision: u64,
+    subscribers: Vec<Sender<QxCollectionChange<T>>>,
+}
+
+impl<T> Default for QxCollection<T> {
+    fn default() -> Self {
+        Self { entries: Vec::new(), revision: 0, subscribers: Vec::new() }
+    }
+}
+
+impl<T: Clone + PartialEq> QxCollection<T> {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn len(&self) -> usize { self.entries.len() }
+
+    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
+
+    pub fn revision(&self) -> u64 { self.revision }
+
+    pub fn get(&self, key: &str) -> Option<&T> {
+        self.entries.iter().find(|entry| entry.key == key).map(|entry| &entry.value)
+    }
+
+    pub fn get_index(&self, index: usize) -> Option<&QxCollectionEntry<T>> {
+        self.entries.get(index)
+    }
+
+    pub fn index_of(&self, key: &str) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.key == key)
+    }
+
+    pub fn snapshot(&self) -> Vec<QxCollectionEntry<T>> {
+        self.entries.clone()
+    }
+
+    /// Subscribe to committed change batches. Disconnected receivers are pruned
+    /// automatically on the next successful mutation.
+    pub fn subscribe(&mut self) -> Receiver<QxCollectionChange<T>> {
+        let (sender, receiver) = mpsc::channel();
+        self.subscribers.push(sender);
+        receiver
+    }
+
+    /// Apply a group of operations atomically and emit one revisioned change.
+    /// Returns false when every requested operation is a no-op.
+    pub fn apply(&mut self, operations: Vec<QxCollectionOperation<T>>) -> Result<bool, QxCollectionError> {
+        if operations.is_empty() { return Ok(false); }
+        if operations.len() > MAX_COLLECTION_BATCH_OPERATIONS {
+            return Err(QxCollectionError("collection batch exceeds the operation limit".into()));
+        }
+
+        let mut staged = self.entries.clone();
+        let mut applied = Vec::with_capacity(operations.len());
+        for operation in operations {
+            match operation {
+                QxCollectionOperation::Insert { index, key, value } => {
+                    validate_key(&key)?;
+                    if staged.len() >= MAX_COLLECTION_ITEMS {
+                        return Err(QxCollectionError("collection exceeds the maximum item count".into()));
+                    }
+                    if staged.iter().any(|entry| entry.key == key) {
+                        return Err(QxCollectionError(format!("collection key '{key}' already exists")));
+                    }
+                    if index > staged.len() {
+                        return Err(QxCollectionError("collection insertion index is out of range".into()));
+                    }
+                    staged.insert(index, QxCollectionEntry { key: key.clone(), value: value.clone() });
+                    applied.push(QxCollectionOperation::Insert { index, key, value });
+                }
+                QxCollectionOperation::Update { key, value } => {
+                    validate_key(&key)?;
+                    let Some(entry) = staged.iter_mut().find(|entry| entry.key == key) else {
+                        return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
+                    };
+                    if entry.value != value {
+                        entry.value = value.clone();
+                        applied.push(QxCollectionOperation::Update { key, value });
+                    }
+                }
+                QxCollectionOperation::Remove { key } => {
+                    validate_key(&key)?;
+                    let Some(index) = staged.iter().position(|entry| entry.key == key) else {
+                        return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
+                    };
+                    staged.remove(index);
+                    applied.push(QxCollectionOperation::Remove { key });
+                }
+                QxCollectionOperation::Move { key, to_index } => {
+                    validate_key(&key)?;
+                    let Some(from_index) = staged.iter().position(|entry| entry.key == key) else {
+                        return Err(QxCollectionError(format!("collection key '{key}' does not exist")));
+                    };
+                    if to_index >= staged.len() {
+                        return Err(QxCollectionError("collection move index is out of range".into()));
+                    }
+                    if from_index != to_index {
+                        let entry = staged.remove(from_index);
+                        staged.insert(to_index, entry);
+                        applied.push(QxCollectionOperation::Move { key, to_index });
+                    }
+                }
+                QxCollectionOperation::Clear => {
+                    if !staged.is_empty() {
+                        staged.clear();
+                        applied.push(QxCollectionOperation::Clear);
+                    }
+                }
+            }
+        }
+
+        if applied.is_empty() { return Ok(false); }
+        let revision = self.revision.checked_add(1)
+            .ok_or_else(|| QxCollectionError("collection revision space exhausted".into()))?;
+        let change = QxCollectionChange { revision, operations: applied };
+        self.entries = staged;
+        self.revision = revision;
+        self.subscribers.retain(|subscriber| subscriber.send(change.clone()).is_ok());
+        Ok(true)
+    }
+
+    pub fn push(&mut self, key: impl Into<String>, value: T) -> Result<bool, QxCollectionError> {
+        self.apply(vec![QxCollectionOperation::Insert {
+            index: self.entries.len(), key: key.into(), value,
+        }])
+    }
+
+    pub fn update(&mut self, key: impl Into<String>, value: T) -> Result<bool, QxCollectionError> {
+        self.apply(vec![QxCollectionOperation::Update { key: key.into(), value }])
+    }
+
+    pub fn remove(&mut self, key: impl Into<String>) -> Result<bool, QxCollectionError> {
+        self.apply(vec![QxCollectionOperation::Remove { key: key.into() }])
+    }
+
+    pub fn move_to(&mut self, key: impl Into<String>, to_index: usize) -> Result<bool, QxCollectionError> {
+        self.apply(vec![QxCollectionOperation::Move { key: key.into(), to_index }])
+    }
+}
+
+fn validate_key(key: &str) -> Result<(), QxCollectionError> {
+    if key.trim().is_empty() {
+        return Err(QxCollectionError("collection keys cannot be empty".into()));
+    }
+    if key.len() > MAX_COLLECTION_KEY_BYTES {
+        return Err(QxCollectionError("collection key exceeds the configured size limit".into()));
+    }
+    if key.chars().any(char::is_control) {
+        return Err(QxCollectionError("collection keys cannot contain control characters".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Post { title: String, likes: u32 }
+
+    fn post(title: &str) -> Post {
+        Post { title: title.into(), likes: 0 }
+    }
+
+    #[test]
+    fn keyed_collection_supports_typed_ordered_crud_and_reordering() {
+        let mut collection = QxCollection::new();
+        collection.push("a", post("First")).unwrap();
+        collection.push("b", post("Second")).unwrap();
+        collection.insert_for_test(1, "c", post("Middle"));
+        assert_eq!(collection.len(), 3);
+        assert_eq!(collection.index_of("c"), Some(1));
+        assert_eq!(collection.get("b").unwrap().title, "Second");
+
+        collection.update("b", Post { title: "Second".into(), likes: 7 }).unwrap();
+        assert_eq!(collection.get("b").unwrap().likes, 7);
+        collection.move_to("b", 0).unwrap();
+        assert_eq!(collection.get_index(0).unwrap().key, "b");
+        collection.remove("c").unwrap();
+        assert_eq!(collection.len(), 2);
+        assert_eq!(collection.revision(), 6);
+    }
+
+    impl<T: Clone + PartialEq> QxCollection<T> {
+        fn insert_for_test(&mut self, index: usize, key: &str, value: T) {
+            self.apply(vec![QxCollectionOperation::Insert { index, key: key.into(), value }]).unwrap();
+        }
+    }
+
+    #[test]
+    fn subscribers_receive_one_revisioned_batch_per_commit() {
+        let mut collection = QxCollection::new();
+        let receiver = collection.subscribe();
+        collection.apply(vec![
+            QxCollectionOperation::Insert { index: 0, key: "a".into(), value: post("A") },
+            QxCollectionOperation::Insert { index: 1, key: "b".into(), value: post("B") },
+        ]).unwrap();
+        let event = receiver.recv().unwrap();
+        assert_eq!(event.revision, 1);
+        assert_eq!(event.operations.len(), 2);
+        assert!(matches!(event.operations[0], QxCollectionOperation::Insert { index: 0, .. }));
+    }
+
+    #[test]
+    fn failed_batch_rolls_back_data_revision_and_notifications() {
+        let mut collection = QxCollection::new();
+        collection.push("a", post("A")).unwrap();
+        let receiver = collection.subscribe();
+        let before = collection.snapshot();
+        let revision = collection.revision();
+        let result = collection.apply(vec![
+            QxCollectionOperation::Insert { index: 1, key: "b".into(), value: post("B") },
+            QxCollectionOperation::Insert { index: 2, key: "a".into(), value: post("Duplicate") },
+        ]);
+        assert!(result.is_err());
+        assert_eq!(collection.snapshot(), before);
+        assert_eq!(collection.revision(), revision);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn no_op_updates_and_moves_do_not_advance_revision() {
+        let mut collection = QxCollection::new();
+        collection.push("a", post("A")).unwrap();
+        let revision = collection.revision();
+        assert!(!collection.update("a", post("A")).unwrap());
+        assert!(!collection.move_to("a", 0).unwrap());
+        assert_eq!(collection.revision(), revision);
+    }
+
+    #[test]
+    fn collection_validates_keys_indexes_counts_and_batch_limits() {
+        let mut collection = QxCollection::new();
+        assert!(collection.push(" ", post("Bad")).is_err());
+        assert!(collection.push("bad\nkey", post("Bad")).is_err());
+        assert!(collection.apply(vec![QxCollectionOperation::Insert {
+            index: 1, key: "first".into(), value: post("Bad")
+        }]).is_err());
+        assert!(collection.apply(vec![QxCollectionOperation::Insert {
+            index: 0, key: "ok".repeat(MAX_COLLECTION_KEY_BYTES), value: post("Bad")
+        }]).is_err());
+        assert!(collection.apply(vec![QxCollectionOperation::Clear; MAX_COLLECTION_BATCH_OPERATIONS + 1]).is_err());
+        assert!(collection.update("missing", post("Nope")).is_err());
+        assert!(collection.remove("missing").is_err());
+        assert!(collection.move_to("missing", 0).is_err());
+    }
+
+    #[test]
+    fn collection_snapshots_are_isolated_from_mutations() {
+        let mut collection = QxCollection::new();
+        collection.push("a", post("A")).unwrap();
+        let snapshot = collection.snapshot();
+        collection.update("a", post("B")).unwrap();
+        assert_eq!(snapshot[0].value.title, "A");
+        assert_eq!(collection.get("a").unwrap().title, "B");
+    }
+}
