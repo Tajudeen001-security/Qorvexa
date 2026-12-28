@@ -432,7 +432,7 @@ fn binary(left: Value, operator: &TokenKind, right: Value, max_string_bytes: usi
             (a, Value::String(b)) => concat_bounded(a.to_string(), b, max_string_bytes),
             _ => Err("addition requires numbers or strings".into()),
         },
-        Minus | Star | Slash => numeric(left, operator, right),
+        Minus | Star | Slash | Percent => numeric(left, operator, right),
         EqualEqual => Ok(Value::Boolean(left == right)),
         BangEqual => Ok(Value::Boolean(left != right)),
         Greater | GreaterEqual | Less | LessEqual => compare(left, operator, right),
@@ -450,11 +450,12 @@ fn concat_bounded(mut left: String, right: String, limit: usize) -> Result<Value
 
 fn numeric(left: Value, operator: &TokenKind, right: Value) -> Result<Value, String> {
     if let (Value::Integer(a), Value::Integer(b)) = (&left, &right) {
-        if *operator == TokenKind::Slash && *b == 0 { return Err("division by zero".into()); }
+        if (*operator == TokenKind::Slash || *operator == TokenKind::Percent) && *b == 0 { return Err(if *operator == TokenKind::Slash { "division by zero" } else { "remainder by zero" }.into()); }
         let value = match operator {
             TokenKind::Minus => a.checked_sub(*b),
             TokenKind::Star => a.checked_mul(*b),
             TokenKind::Slash => a.checked_div(*b),
+            TokenKind::Percent => a.checked_rem(*b),
             _ => None,
         };
         return value.map(Value::Integer).ok_or_else(|| "integer overflow or invalid arithmetic".into());
@@ -465,11 +466,12 @@ fn numeric(left: Value, operator: &TokenKind, right: Value) -> Result<Value, Str
         (Value::Decimal(a), Value::Decimal(b)) => (a, b),
         _ => return Err("arithmetic requires numeric values".into()),
     };
-    if operator == &TokenKind::Slash && b == 0.0 { return Err("division by zero".into()); }
+    if (operator == &TokenKind::Slash || operator == &TokenKind::Percent) && b == 0.0 { return Err(if operator == &TokenKind::Slash { "division by zero" } else { "remainder by zero" }.into()); }
     finite_decimal(match operator {
         TokenKind::Minus => a - b,
         TokenKind::Star => a * b,
         TokenKind::Slash => a / b,
+        TokenKind::Percent => a % b,
         _ => return Err("unsupported arithmetic operation".into()),
     })
 }
