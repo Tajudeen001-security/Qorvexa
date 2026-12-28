@@ -22,6 +22,9 @@
       "include": "#constants"
     },
     {
+      "include": "#operators"
+    },
+    {
       "include": "#function-declarations"
     },
     {
@@ -71,6 +74,10 @@
     "constants": {
       "name": "constant.language.qorvexa",
       "match": "\\b(?:true|false|null)\\b"
+    },
+    "operators": {
+      "name": "keyword.operator.logical.qorvexa",
+      "match": "&&|\\\\|\\\\|"
     },
     "function-declarations": {
       "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
