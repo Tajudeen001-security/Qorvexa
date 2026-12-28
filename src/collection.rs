@@ -94,6 +94,15 @@ impl<T: Clone + PartialEq> QxCollection<T> {
         Ok(self.entries[start..end].to_vec())
     }
 
+    /// Resolve the current platform-neutral virtual-list window into typed rows.
+    pub fn visible_window(
+        &self,
+        list: &crate::qx_ui::QxVirtualList,
+    ) -> Result<Vec<QxCollectionEntry<T>>, QxCollectionError> {
+        let window = list.window();
+        self.window(window.start, window.end)
+    }
+
     /// Subscribe to committed change batches. Disconnected receivers are pruned
     /// automatically on the next successful mutation.
     pub fn subscribe(&mut self) -> Receiver<QxCollectionChange<T>> {
@@ -453,6 +462,20 @@ mod tests {
         collection.push("one", post("New One")).unwrap();
         assert_eq!(collection.index_of("one"), Some(0));
         assert_eq!(collection.get("one").unwrap().title, "New One");
+    }
+
+    #[test]
+    fn collection_reads_typed_rows_from_the_virtual_list_window() {
+        let mut collection = QxCollection::new();
+        for index in 0..100 {
+            collection.push(format!("post-{index}"), post(&format!("Post {index}"))).unwrap();
+        }
+        let mut list = crate::qx_ui::QxVirtualList::new(100, 20.0, 100.0, 1).unwrap();
+        list.set_scroll_offset(140.0).unwrap();
+        let rows = collection.visible_window(&list).unwrap();
+        assert_eq!(rows.first().unwrap().key, "post-6");
+        assert_eq!(rows.last().unwrap().key, "post-12");
+        assert_eq!(rows.len(), 7);
     }
 
     #[test]
