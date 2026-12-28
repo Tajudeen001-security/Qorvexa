@@ -815,6 +815,14 @@ mod tests {
     }
 
     #[test]
+    fn parses_remainder_and_trailing_commas_in_function_calls() {
+        let statements = parse("fn add(a: integer, b: integer,) -> integer { return a + b } print(add(17, 5,))").unwrap();
+        assert_eq!(statements.len(), 2);
+        let imports = parse("use std.collections; use std.time").unwrap();
+        assert!(imports.is_empty());
+    }
+
+    #[test]
     fn parses_function_parameters_and_body() {
         let statements = parse("fn sum(a, b) { return a + b }").unwrap();
         assert!(matches!(&statements[0], Stmt::Function { name, parameters, .. } if name == "sum" && parameters.len() == 2));
